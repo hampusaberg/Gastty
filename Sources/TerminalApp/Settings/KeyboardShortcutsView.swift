@@ -119,12 +119,11 @@ final class KeyboardShortcutsView: NSView {
         recorder.setContentHuggingPriority(.required, for: .horizontal)
         rowButtons[entry.id] = recorder
 
-        let reset = NSButton(
-            image: NSImage(systemSymbolName: "arrow.uturn.backward.circle",
-                           accessibilityDescription: "Reset to default")!,
-            target: self,
-            action: #selector(resetClicked(_:))
-        )
+        let reset = NSButton(title: "Reset", target: self, action: #selector(resetClicked(_:)))
+        if let icon = NSImage(systemSymbolName: "arrow.uturn.backward.circle", accessibilityDescription: "Reset to default") {
+            reset.image = icon
+            reset.imagePosition = .imageOnly
+        }
         reset.bezelStyle = .accessoryBarAction
         reset.isBordered = false
         reset.imageScaling = .scaleProportionallyDown

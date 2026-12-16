@@ -174,7 +174,9 @@ final class ShortcutConflictDetector {
         )
 
         // Find any registered entry currently bound to this combo.
-        let matches = registry.entries.filter { registry.binding(for: $0.id) == pressed }
+        // Only delegate actions report noteActionFired. Responder-chain
+        // actions still participate in the exact App Shortcuts scan.
+        let matches = registry.entries.filter { !$0.usesResponderChain && registry.binding(for: $0.id) == pressed }
         guard !matches.isEmpty else { return }
 
         let now = Date()

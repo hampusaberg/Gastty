@@ -98,6 +98,8 @@ struct ShortcutEntry: Identifiable {
     /// Section header in the Settings pane — keeps related actions
     /// grouped (Tabs & Windows, Connections, View, etc.).
     let category: String
+    // Contextual actions may legitimately be disabled outside the terminal.
+    var usesResponderChain = false
 }
 
 // MARK: - Registry
@@ -140,13 +142,13 @@ final class ShortcutRegistry {
 
         .init(id: "zoomIn",           menuTitle: "Zoom In",
               default: .init(key: "+", mods: [.command]),
-              category: "View"),
+              category: "View", usesResponderChain: true),
         .init(id: "zoomOut",          menuTitle: "Zoom Out",
               default: .init(key: "-", mods: [.command]),
-              category: "View"),
+              category: "View", usesResponderChain: true),
         .init(id: "zoomReset",        menuTitle: "Actual Size",
               default: .init(key: "0", mods: [.command]),
-              category: "View"),
+              category: "View", usesResponderChain: true),
         // No default shortcut — leaves the slot open for users to
         // assign whatever fits their muscle memory. Common picks are
         // ⌥⌘R or ⌘⇧K (Terminal.app uses ⌘K for the same idea, but

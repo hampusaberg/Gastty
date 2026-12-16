@@ -125,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // monitor stays running for the whole session and surfaces
         // event-tap interceptors as they happen.
         pendingConflictDiagnostics = conflictDetector.scanForKnownConflicts()
+        flushPendingConflictsIfPossible()
         conflictDetector.startBehaviouralMonitoring()
         NotificationCenter.default.addObserver(
             self,
@@ -692,8 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func addRegistryItem(
         to menu: NSMenu,
         id: String,
-        action: Selector,
-        target: AnyObject? = nil
+        action: Selector
     ) -> NSMenuItem {
         guard let entry = ShortcutRegistry.shared.entry(for: id) else {
             // Defensive — registering an unknown id is a programmer
@@ -706,7 +706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 action: action,
                                 keyEquivalent: binding.key)
         item.keyEquivalentModifierMask = binding.mods.eventFlags
-        item.target = (target ?? self)
+        item.target = entry.usesResponderChain ? nil : self
         return item
     }
 
@@ -788,14 +788,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // pass `nil` for the menu-item target — AppKit will route via
         // the chain rather than directly at AppDelegate.
         addRegistryItem(to: viewMenu, id: "zoomIn",
-                        action: #selector(SurfaceHostView.zoomIn(_:)),
-                        target: nil)
+                        action: #selector(SurfaceHostView.zoomIn(_:)))
         addRegistryItem(to: viewMenu, id: "zoomOut",
-                        action: #selector(SurfaceHostView.zoomOut(_:)),
-                        target: nil)
+                        action: #selector(SurfaceHostView.zoomOut(_:)))
         addRegistryItem(to: viewMenu, id: "zoomReset",
-                        action: #selector(SurfaceHostView.zoomReset(_:)),
-                        target: nil)
+                        action: #selector(SurfaceHostView.zoomReset(_:)))
         viewMenu.addItem(.separator())
         addRegistryItem(to: viewMenu, id: "resetTerminal",
                         action: #selector(resetActiveTerminal(_:)))
