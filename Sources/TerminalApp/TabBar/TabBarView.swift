@@ -567,6 +567,7 @@ final class TabBarView: NSView {
               let stackIndex = stack.arrangedSubviews.firstIndex(of: drag.placeholder),
               let logicalIndex = sessions.firstIndex(where: { $0 === drag.item.session }) else { return }
         clearPlaceholder(for: drag)
+        drag.item.layer?.removeAllAnimations()
         drag.item.removeFromSuperview()
         drag.item.layer?.shadowOpacity = 0
         drag.item.layer?.zPosition = 0

@@ -800,9 +800,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "toggleSidebar",
                         action: #selector(toggleConnectionsSidebar(_:)))
         viewMenu.addItem(.separator())
-        // Zoom actions target the responder chain (SurfaceHostView), so
-        // pass `nil` for the menu-item target — AppKit will route via
-        // the chain rather than directly at AppDelegate.
+        // ShortcutRegistry sets usesResponderChain for zoom actions so
+        // AppKit routes them to the focused SurfaceHostView.
         addRegistryItem(to: viewMenu, id: "zoomIn",
                         action: #selector(SurfaceHostView.zoomIn(_:)))
         addRegistryItem(to: viewMenu, id: "zoomOut",
