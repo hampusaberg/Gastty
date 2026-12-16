@@ -112,3 +112,17 @@ spawn /bin/zsh -fic {
 }
 check_exit 0
 puts "PASS zsh used system ssh without launcher"
+
+# A disconnected helper must reject a negative or ambiguous TTY confirmation.
+unset -nocomplain env(GASTTY_PROMPT_PORT) env(GASTTY_PROMPT_KEY)
+set env(SSH_ASKPASS_PROMPT) confirm
+foreach {answer status} {no 1 "" 1 y 1 "yes please" 1 "  YeS  " 0} {
+    spawn "$env(RESOURCES)/../MacOS/GasttyAskpass" "Confirm fixture?"
+    expect {
+        -exact "Confirm fixture?" {send -- "$answer\r"}
+        timeout {error "missing fallback prompt"}
+        eof {error "helper exited before fallback"}
+    }
+    check_exit $status
+}
+puts "PASS TTY confirmation required an explicit yes"

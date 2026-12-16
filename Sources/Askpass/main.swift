@@ -9,7 +9,13 @@ func fallback(_ prompt: AskpassMessage) -> Never {
     var bytes = [CChar](repeating: 0, count: 4096)
     let flags = RPP_REQUIRE_TTY | (kind == .confirm ? RPP_ECHO_ON : 0)
     guard readpassphrase(prompt.text, &bytes, bytes.count, flags) != nil else { exit(1) }
-    print(String(cString: bytes))
+    let response = String(cString: bytes)
+    if prompt.hint == "confirm" {
+        guard response.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "yes" else { exit(1) }
+        print("yes")
+    } else {
+        print(response)
+    }
     exit(0)
 }
 
