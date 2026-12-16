@@ -527,6 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ConnectionStore.shared.flushPending()
         // Snapshot tabs / splits / cwds so the next launch can rebuild
         // them. Saved to `state.json` in our App Support folder.
         AppPersistence.save(snapshotState())

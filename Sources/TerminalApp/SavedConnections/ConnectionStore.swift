@@ -335,17 +335,24 @@ final class ConnectionStore {
 
     // Includes unmigrated legacy workspaces and any edits awaiting a retry.
     private var pendingWorkspaces: Set<UUID> = []
-    private var globalNeedsSave = false
+    private enum GlobalSave { case migration, edit }
+    private var pendingGlobalSave: GlobalSave?
+    private var reportedFailure = false
+    private let onSaveFailure: (String, URL?) -> Void
 
-    init(directory: URL?, workspaceIDs: [UUID], activeWorkspaceID: @escaping () -> UUID) {
+    init(directory: URL?, workspaceIDs: [UUID],
+         onSaveFailure: @escaping (String, URL?) -> Void = { _, _ in },
+         activeWorkspaceID: @escaping () -> UUID) {
         self.directory = directory
+        self.onSaveFailure = onSaveFailure
         self.activeWorkspaceID = activeWorkspaceID
         loadAll(workspaceIDs)
     }
 
     private convenience init() {
         let store = WorkspaceStore.shared
-        self.init(directory: Self.supportDir(), workspaceIDs: store.workspaces.map(\.id)) { store.activeID }
+        self.init(directory: Self.supportDir(), workspaceIDs: store.workspaces.map(\.id),
+                  onSaveFailure: Self.showSaveFailure) { store.activeID }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(activeWorkspaceDidSwitch(_:)),
@@ -446,34 +453,56 @@ final class ConnectionStore {
         }
 
         if !pendingWorkspaces.isEmpty {
-            globalNeedsSave = true
-            persist()
+            pendingGlobalSave = .migration
+            flushPending()
         }
     }
 
-    /// Keep records and refs pending together if the global write fails.
-    /// Only an explicit global edit may replace a protected global file.
     private func persist(_ workspaces: Set<UUID> = [], globalChanged: Bool = false) {
         pendingWorkspaces.formUnion(workspaces)
-        if globalChanged { globalNeedsSave = true }
-        if globalNeedsSave {
-            guard let url = globalURL(),
-                  globalChanged || !protectedFiles.contains(url),
-                  saveGlobal(to: url) else { return }
-            globalNeedsSave = false
+        if globalChanged { pendingGlobalSave = .edit }
+        flushPending()
+    }
+
+    /// Keep records and refs pending together, including the intent of an
+    /// explicit edit if the first attempt to replace a protected file failed.
+    func flushPending() {
+        if let pendingGlobalSave {
+            guard saveGlobal(pendingGlobalSave) else { return }
+            self.pendingGlobalSave = nil
         }
         for id in pendingWorkspaces where saveWorkspace(id) {
             pendingWorkspaces.remove(id)
         }
+        if pendingWorkspaces.isEmpty { reportedFailure = false }
     }
 
-    private func saveGlobal(to url: URL) -> Bool {
-        let payload = GlobalConnectionsFile(version: 1, connections: allConnections)
-        return write(payload, to: url)
+    private func saveGlobal(_ reason: GlobalSave) -> Bool {
+        guard let url = globalURL() else { return deferSave(nil, "No Application Support directory") }
+        var records = allConnections
+        if reason == .migration, protectedFiles.contains(url) {
+            // A migration cannot replace an unknown format. If the user
+            // repaired the file, merge it with the same precedence as loadAll.
+            do {
+                let data = try Data(contentsOf: url)
+                let file = try JSONDecoder().decode(GlobalConnectionsFile.self, from: data)
+                guard file.version == 1 else { return deferSave(url, "Unsupported global file version") }
+                let known = Set(file.connections.map(\.id))
+                records = file.connections + records.filter { !known.contains($0.id) }
+            } catch CocoaError.fileReadNoSuchFile {
+                // The user removed the protected file. Migration can proceed.
+            } catch {
+                return deferSave(url, error.localizedDescription)
+            }
+        }
+        let payload = GlobalConnectionsFile(version: 1, connections: records)
+        guard write(payload, to: url) else { return false }
+        allConnections = records
+        return true
     }
 
     private func saveWorkspace(_ id: UUID) -> Bool {
-        guard let url = workspaceURL(id) else { return false }
+        guard let url = workspaceURL(id) else { return deferSave(nil, "No Application Support directory") }
         let payload = WorkspaceConnectionsFileV3(
             version: 3,
             folders: foldersByWorkspace[id] ?? [],
@@ -531,23 +560,73 @@ final class ConnectionStore {
         return dir.appendingPathComponent("connections.json")
     }
 
+    // Atomic writes replace the last path component. Follow even dangling
+    // links, which resolvingSymlinksInPath() can leave unresolved.
+    private func writeTarget(_ url: URL) throws -> (url: URL, exists: Bool) {
+        let fm = FileManager.default
+        var target = url.resolvingSymlinksInPath()
+        for _ in 0...MAXSYMLINKS {
+            let attributes: [FileAttributeKey: Any]
+            do {
+                attributes = try fm.attributesOfItem(atPath: target.path)
+            } catch CocoaError.fileReadNoSuchFile {
+                return (target, false)
+            }
+            switch attributes[.type] as? FileAttributeType {
+            case .typeRegular:
+                return (target, true)
+            case .typeSymbolicLink:
+                let path = try fm.destinationOfSymbolicLink(atPath: target.path)
+                target = URL(fileURLWithPath: path, relativeTo: target.deletingLastPathComponent()).absoluteURL
+            default:
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "Not a regular file at \(target.path)"])
+            }
+        }
+        throw POSIXError(.ELOOP)
+    }
+
     private func write<T: Encodable>(_ value: T, to url: URL) -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        var backup: URL?
         do {
             let data = try encoder.encode(value)
-            if protectedFiles.contains(url) {
-                guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return false }
-                let backup = url.appendingPathExtension("backup-\(UUID().uuidString)")
-                try FileManager.default.copyItem(at: url, to: backup)
-                os_log("Backed up connections to %{public}@", type: .default, backup.path)
+            let target = try writeTarget(url)
+            if protectedFiles.contains(url), target.exists {
+                let copy = target.url.appendingPathExtension("backup-\(UUID().uuidString)")
+                try FileManager.default.copyItem(at: target.url, to: copy)
+                backup = copy
+                os_log("Backed up connections to %{public}@", type: .default, copy.path)
             }
-            try data.write(to: url, options: .atomic)
+            try data.write(to: target.url, options: .atomic)
             protectedFiles.remove(url)
             return true
         } catch {
-            NSLog("Could not save connections at %@: %@", url.path, error.localizedDescription)
-            return false
+            return deferSave(url, error.localizedDescription, backup: backup)
+        }
+    }
+
+    private func deferSave(_ url: URL?, _ reason: String, backup: URL? = nil) -> Bool {
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
+        let path = url?.path ?? "~/Library/Application Support/\(bundleID)/connections.json"
+        NSLog("Deferred saving connections at %@: %@", path, reason)
+        if !reportedFailure {
+            reportedFailure = true
+            onSaveFailure(path, backup)
+        }
+        return false
+    }
+
+    private static func showSaveFailure(path: String, backup: URL?) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Gastty couldn’t write your saved connection changes."
+            alert.informativeText = "File: \(path)"
+            if let backup { alert.informativeText += "\nBackup: \(backup.path)" }
+            alert.informativeText += "\n\nGastty will retry on the next edit and when you quit. "
+                + "If saving still fails, you’ll lose unsaved changes when you quit."
+            alert.runModal()
         }
     }
 }
