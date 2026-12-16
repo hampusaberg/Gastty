@@ -56,7 +56,7 @@ final class GhosttyRuntime: ObservableObject {
             // Most actions still no-op. We handle splits and goto-split so
             // the user's ⌘D / ⌘⇧D / ⌘[ / ⌘] (Ghostty's defaults) actually
             // create panes in our UI.
-            guard let surfacePtr = target.target.surface else { return true }
+            guard target.tag == GHOSTTY_TARGET_SURFACE, let surfacePtr = target.target.surface else { return true }
             guard let userdata = ghostty_surface_userdata(surfacePtr) else { return true }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
 
