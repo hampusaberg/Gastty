@@ -62,7 +62,7 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen
 
-      - name: Build Gastty (Debug)
+      - name: Build and test Gastty (Debug)
         run: |
           set -o pipefail
           xcodebuild \
@@ -72,9 +72,7 @@ jobs:
             -derivedDataPath build/ \
             -destination 'platform=macOS' \
             CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            build | xcbeautify --renderer github-actions
+            build test | xcbeautify --renderer github-actions
 
   lint:
     name: SwiftLint

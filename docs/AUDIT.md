@@ -11,7 +11,7 @@ for data loss and credential exposure.**
 
 | ID / status | Location | Problem → fix | Expected impact / risk |
 |---|---|---|---|
-| Q1 Planned | project.yml:24, .github/workflows/ci.yml:65 | Only build and lint run. Add a hostless XCTest bundle to the generated scheme and run it in CI. | Catch config, session and model regressions without launching shells. Low, keep test products out of Release. |
+| Q1 Done | project.yml:24, .github/workflows/ci.yml:65 | Only build and lint run. Add a hostless XCTest bundle to the generated scheme and run it in CI. | Catch config, session and model regressions without launching shells. Low, keep test products out of Release. |
 | Q2 Planned | Settings/AppSettings.swift:35–50, Settings/SettingsWindowController.swift:174 | Large valid JSON numbers can trap during Int conversion. Bound restored values to UI ranges and isolate invalid fields. | Prevent a launch crash and preserve other preferences. Low, out-of-range manual values change. |
 | Q3 Planned | GhosttyRuntime.swift:59, SurfaceInput.swift:15–28 | Callback accesses the surface member before checking its union tag. Modifier-only events also reach text extraction. Guard both boundaries. | Keep app actions and non-text events out of surface/text-only paths. Low, check real input. |
 | Q4 Planned | AppDelegate.swift:711,789, Settings/KeyboardShortcutsView.swift:123 | Explicit nil targets become the delegate, which lacks the zoom selectors. The shortcut recorder also force-unwraps an optional symbol. Route through AppKit, acknowledge successful actions and supply a fallback. | Restore menu zoom without spurious diagnostics. Low, verify key-window focus. |

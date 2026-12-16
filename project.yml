@@ -77,3 +77,33 @@ targets:
           - UserNotifications
         FRAMEWORK_SEARCH_PATHS:
           - "$(PROJECT_DIR)/Frameworks"
+
+  GasttyTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests
+      - Sources/TerminalApp/Settings/AppSettings.swift
+      - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
+      - Sources/TerminalApp/Persistence
+      - Sources/TerminalApp/Workspaces/Workspace.swift
+      - Sources/TerminalApp/Workspaces/WorkspaceStore.swift
+      - Sources/TerminalApp/SavedConnections/SavedConnection.swift
+      - Sources/TerminalApp/SavedConnections/CredentialStore.swift
+      - Sources/TerminalApp/SavedConnections/ConnectionStore.swift
+    settings:
+      base:
+        PRODUCT_NAME: GasttyTests
+        # Xcode 26 ships XCTest binaries built for macOS 14.
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.hampusaberg.GasttyTests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  Gastty:
+    build:
+      targets:
+        Gastty: all
+    test:
+      targets:
+        - GasttyTests
