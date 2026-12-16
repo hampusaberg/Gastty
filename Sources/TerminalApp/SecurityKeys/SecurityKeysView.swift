@@ -58,7 +58,7 @@ struct SecurityKeysView: View {
                 Spacer()
                 if !model.busy, let device = model.device {
                     Menu("Reset…") {
-                        if device.pinAttemptsRemaining != nil { Button("Erase PIV…") { model.reset(device, app: "PIV") } }
+                        if device.slots.first?.publicKey == nil && device.pinAttemptsRemaining != nil { Button("Erase PIV…") { model.reset(device, app: "PIV") } }
                         if device.fidoPINState != .unavailable { Button("Erase FIDO…") { model.reset(device, app: "FIDO") } }
                     }.fixedSize()
                 }
@@ -193,6 +193,7 @@ struct SecurityKeysView: View {
                     ForEach(model.identities) { Text($0.label).tag($0.id) }
                 }
                 if let primary = model.primary {
+                    Button("Remove…") { model.remove(primary) }
                     Text("SHA256:" + primary.key.fingerprint).textSelection(.enabled).font(.system(.callout, design: .monospaced))
                 }
             }
@@ -218,7 +219,8 @@ struct SecurityKeysView: View {
                 ForEach(model.connections) { Text($0.displayName).tag($0.id.uuidString) }
             }
             if destination == "address" { TextField("user@host:port or IP address", text: $address) }
-            Text("Use real host names. Installation and verification skip SSH config aliases and saved passwords. "
+            ForEach(model.results.indices, id: \.self) { Text(model.results[$0]) }
+            Text("SSH config aliases are supported. Keep an existing session open for recovery. "
                  + "You’ll see a result for each server in a new tab.").foregroundStyle(.secondary)
             let targets = model.connections.filter { destination == "all" || $0.id.uuidString == destination }
             Button(model.backup.isEmpty ? "Install Key…" : "Install Both Keys…") {
@@ -239,9 +241,11 @@ struct SecurityKeysView: View {
         block("Amazon EC2") {
             Text("EC2 accepts RSA and ordinary Ed25519 (Linux only). ECDSA and FIDO2 keys aren’t supported.")
             if primary.key.ec2Compatible {
+                Text("Finder may not inherit AWS_PROFILE or region settings. Check the active account before importing.").foregroundStyle(.secondary)
                 let cmd = "aws " + KeyTools.command(primary.awsArguments)
                 Text(cmd).textSelection(.enabled).font(.system(.caption, design: .monospaced))
                 HStack {
+                    Button("Run in Terminal Tab") { model.terminal(KeyInstaller.terminal(cmd)) }
                     Button("Copy Command") { model.copy(cmd) }
                     Button("Import into EC2…") { model.importAWS(primary) }.disabled(KeyTools.find("aws") == nil)
                 }

@@ -67,12 +67,20 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     /// `-s -s -h`, blowing up with "unknown exec flag -s" and killing the
     /// jumphost tunnel. Prefixing with `env` puts argv[0] back to `ssh`.
     var sshCommand: String {
+        command(jump: jumphostConnectionID.flatMap { id in
+            ConnectionStore.shared.allConnections.first { $0.id == id }
+        }, identities: KeyIdentity.load())
+    }
+
+    func command(jump: SavedConnection?, identities: [KeyIdentity]) -> String {
         var parts: [String] = []
+        var binary: String?
         if let securityKeyID {
-            guard let identity = KeyIdentity.load().first(where: { $0.id == securityKeyID }),
-                  identity.ssh != nil else {
+            guard let identity = identities.first(where: { $0.id == securityKeyID }),
+                  let ssh = identity.ssh else {
                 return KeyInstaller.terminal("echo 'Missing YubiKey identity or OpenSSH. Check File → Security Keys.'")
             }
+            binary = ssh
             parts += identity.args
         }
         // Keep idle connections alive — without these, a NAT/firewall on
@@ -94,30 +102,45 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         if securityKeyID == nil, let identityFile, !identityFile.isEmpty {
             parts += ["-i", expandedIdentity(identityFile)]
         }
-        // ProxyJump (`-J`) — OpenSSH 7.3+ syntax. Port is encoded inside
-        // the spec (`user@host:port`) so it doesn't conflict with `-p`,
-        // which targets the final host.
-        if let jumpHost, !jumpHost.isEmpty,
-           let jumpUser, !jumpUser.isEmpty {
-            var spec = "\(jumpUser)@\(jumpHost)"
-            if let jumpPort, jumpPort != 22 {
-                spec += ":\(jumpPort)"
-            }
-            // -t forces PTY allocation on the target. Without it, some SSH
-            // server configurations don't put the remote PTY in raw mode
-            // when the connection is tunnelled via ProxyJump, which breaks
-            // paste (and can cause other terminal-mode oddities).
-            parts += ["-t", "-J", spec]
-        }
+        do {
+            let route = try jumpArguments(jump, identities: identities)
+            if !route.isEmpty { parts += ["-t"] + route }
+        } catch { return KeyInstaller.terminal("echo 'Check your saved jump host and its identity.'") }
         parts += ["--", "\(user)@\(host)"]
         // libghostty passes a command string to bash. Keep paths with spaces,
         // quoted names and other user-entered values as single arguments.
         let arguments = parts.map(Self.shellQuote).joined(separator: " ")
         guard let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) else {
-            return "env TERM=xterm-256color ssh \(arguments)"
+            return "env TERM=xterm-256color \(Self.shellQuote(binary ?? "ssh")) \(arguments)"
         }
         let mode = (compatibility ?? .auto).rawValue
-        return "env /bin/bash \(Self.shellQuote(helper)) \(mode) \(arguments)"
+        let override = binary.map { "GASTTY_SSH_BIN=" + Self.shellQuote($0) + " " } ?? ""
+        return "env \(override)/bin/bash \(Self.shellQuote(helper)) \(mode) \(arguments)"
+    }
+
+    func jumpArguments(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> [String] {
+        let credential = jump?.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+        guard jumphostConnectionID == nil || jump != nil else { throw KeyFailure("Missing saved jump host.") }
+        guard let host = jump?.host ?? jumpHost, !host.isEmpty,
+              let user = credential?.user ?? jump?.user ?? jumpUser, !user.isEmpty else { return [] }
+        let port = jump?.port ?? jumpPort ?? 22
+        let target = try InstallTarget(user: user, host: host, port: port)
+        var ssh = "/usr/bin/ssh", options = [String]()
+        if let key = jump?.securityKeyID {
+            guard let identity = identities.first(where: { $0.id == key }), let tool = identity.ssh else {
+                throw KeyFailure("Missing jump host key.")
+            }
+            ssh = tool
+            options = identity.args
+        } else if let file = [credential?.identityFile, jump?.identityFile].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+            options = ["-o", "IdentitiesOnly=yes", "-i", expandedIdentity(file)]
+        }
+        let suffix = port == 22 ? "" : ":\(port)"
+        if options.isEmpty { return ["-J", "\(user)@\(target.bracketedHost)\(suffix)"] }
+        if port != 22 { options += ["-p", String(port)] }
+        // OpenSSH expands percent tokens even within quoted ProxyCommand values.
+        let prefix = KeyTools.command([ssh] + options).replacingOccurrences(of: "%", with: "%%")
+        return ["-o", "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + Self.shellQuote("\(user)@\(host)")]
     }
 
     private static func shellQuote(_ value: String) -> String {

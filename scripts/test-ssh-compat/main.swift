@@ -1,6 +1,14 @@
 // Exercise the app's real command construction without launching the GUI.
 import Foundation
 
+struct ConnectionStore {
+    static let shared = ConnectionStore()
+    let allConnections: [SavedConnection] = []
+}
+struct CredentialStore {
+    static let shared = CredentialStore()
+    func credential(id: UUID) -> SavedCredential? { nil }
+}
 struct SavedCredential {
     let user: String
     let identityFile: String?

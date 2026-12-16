@@ -1,11 +1,13 @@
 #!/bin/bash
 # Runs locally under macOS Bash 3.2, from both saved sessions and Ghostty's
 # interactive shell functions. Only the fixed sh command below runs remotely.
+ssh_bin=${GASTTY_SSH_BIN:-ssh}
+unset GASTTY_SSH_BIN
 mode=$1
 shift
 features=,${GHOSTTY_SHELL_FEATURES-},
 if [[ $mode == shell && $features != *,ssh-env,* && $features != *,ssh-terminfo,* ]]; then
-    exec ssh "$@"
+    exec "$ssh_bin" "$@"
 fi
 
 export TERM=xterm-256color
@@ -15,7 +17,7 @@ if [[ $mode != shell || $features == *,ssh-env,* ]]; then
     options+=(-o 'SendEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION')
 fi
 if [[ $mode == xterm || ( $mode == shell && $features != *,ssh-terminfo,* ) || ! -t 0 ]]; then
-    exec ssh "${options[@]}" "$@"
+    exec "$ssh_bin" "${options[@]}" "$@"
 fi
 
 # Only probe ordinary logins. A command with a PTY can use a cached result,
@@ -23,23 +25,23 @@ fi
 # on the real session (including -t used with ProxyJump).
 probe=()
 config=
-while getopts ':46AaCqvXxYytD:L:R:F:i:J:l:o:p:S:' flag; do
+while getopts ':46AaCqvXxYytD:L:R:F:i:I:J:l:o:p:S:' flag; do
     case $flag in
         t|D|L|R) ;;
         F) config=$OPTARG; probe+=(-F "$config") ;;
-        i|J|l|o|p|S) probe+=("-$flag" "$OPTARG") ;;
-        '?'|:) exec ssh "${options[@]}" "$@" ;;
+        i|I|J|l|o|p|S) probe+=("-$flag" "$OPTARG") ;;
+        '?'|:) exec "$ssh_bin" "${options[@]}" "$@" ;;
         *) probe+=("-$flag") ;;
     esac
 done
 if [[ $OPTIND -gt $# || ${!OPTIND} == -* || $config == - ]]; then
-    exec ssh "${options[@]}" "$@"
+    exec "$ssh_bin" "${options[@]}" "$@"
 fi
 host=${!OPTIND}
 
 # Resolve aliases locally. Keep control settings out of the cache key so
 # changing the multiplexing policy doesn't invalidate a host's terminfo.
-resolved=$(command ssh -G "$@" 2>/dev/null | /usr/bin/awk '
+resolved=$(command "$ssh_bin" -G "$@" 2>/dev/null | /usr/bin/awk '
     /^(user|hostname|port|proxyjump|proxycommand) / {target = target $0 "\n"}
     /^controlmaster / {master = $2}
     /^controlpath / {path = substr($0, 13)}
@@ -53,7 +55,7 @@ resolved=$(command ssh -G "$@" 2>/dev/null | /usr/bin/awk '
     }
 ')
 if [[ $? != 0 || ! $resolved ]]; then
-    exec ssh "${options[@]}" "$@"
+    exec "$ssh_bin" "${options[@]}" "$@"
 fi
 master=${resolved%%$'\n'*}
 resolved=${resolved#*$'\n'}
@@ -61,7 +63,7 @@ socket=${resolved%%$'\n'*}
 target=${resolved#*$'\n'}
 
 live_socket() {
-    [[ -S $1 ]] && command ssh -F /dev/null -S "$1" -O check localhost >/dev/null 2>&1
+    [[ -S $1 ]] && command "$ssh_bin" -F /dev/null -S "$1" -O check localhost >/dev/null 2>&1
 }
 
 # Auto modes already reuse live masters and replace stale sockets. Only
@@ -86,15 +88,15 @@ now=$(/bin/date +%s)
 if [[ $mode != install && -f $entry ]] && read -r term expires < "$entry" &&
     [[ $expires =~ ^[0-9]+$ && $expires -gt $now ]]; then
     [[ $term == xterm-ghostty ]] && export TERM=xterm-ghostty
-    exec ssh "${options[@]}" "$@"
+    exec "$ssh_bin" "${options[@]}" "$@"
 fi
 if [[ $OPTIND != $# ]]; then
-    exec ssh "${options[@]}" "$@"
+    exec "$ssh_bin" "${options[@]}" "$@"
 fi
 
 if ! info=$(/usr/bin/infocmp -x xterm-ghostty 2>/dev/null) &&
     ! info=$(TERMINFO="${0%/*}/terminfo" /usr/bin/infocmp -x xterm-ghostty 2>/dev/null); then
-    exec ssh "${options[@]}" "$@"
+    exec "$ssh_bin" "${options[@]}" "$@"
 fi
 # Drop only infocmp's optional comment containing the local path.
 [[ $info == '#'* ]] && info=${info#*$'\n'}
@@ -120,7 +122,7 @@ $include
 Match final all
     ControlPath /gastty-default
 CONFIG
-    command ssh -G "${probe[@]}" -F "$dir/config" -- "$host" 2>/dev/null |
+    command "$ssh_bin" -G "${probe[@]}" -F "$dir/config" -- "$host" 2>/dev/null |
         /usr/bin/grep -qx 'controlpath /gastty-default'
 }
 
@@ -130,7 +132,7 @@ cleanup() {
     dir=
     if [[ $d ]]; then
         if [[ -S $d/socket ]]; then
-            command ssh -F /dev/null -S "$d/socket" -O exit localhost >/dev/null 2>&1
+            command "$ssh_bin" -F /dev/null -S "$d/socket" -O exit localhost >/dev/null 2>&1
         fi
         /bin/rm -rf "$d"
     fi
@@ -148,7 +150,7 @@ trap 'interrupted HUP' HUP
 # Never change persistence or close a socket managed by the user.
 mux=()
 if [[ ! $socket ]]; then
-    dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX) || exec ssh "${options[@]}" "$@"
+    dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX) || exec "$ssh_bin" "${options[@]}" "$@"
     if default_control_path; then
         /bin/rm -f "$dir/config"
         socket=$dir/socket
@@ -168,7 +170,7 @@ setup+='{ command -v tic >/dev/null && mkdir -p "$HOME/.terminfo" && '
 setup+='tic -x -o "$HOME/.terminfo" - >/dev/null && '
 setup+='if command -v infocmp >/dev/null; then infocmp xterm-ghostty >/dev/null; fi; }'
 setup+=' && printf %s%s gastty-terminfo- ok'
-result=$(command ssh "${options[@]}" -T "${mux[@]}" -o ClearAllForwardings=yes \
+result=$(command "$ssh_bin" "${options[@]}" -T "${mux[@]}" -o ClearAllForwardings=yes \
     "${probe[@]}" -- "$host" "sh -c '$setup'" <<< "$info")
 status=$?
 if [[ $status -ge 128 ]] && ! live_socket "$socket"; then
@@ -193,4 +195,4 @@ fi
 if [[ $dir ]] || { [[ $master == true || $master == ask ]] && live_socket "$socket"; }; then
     options+=(-o ControlMaster=no)
 fi
-command ssh "${options[@]}" "$@"
+command "$ssh_bin" "${options[@]}" "$@"

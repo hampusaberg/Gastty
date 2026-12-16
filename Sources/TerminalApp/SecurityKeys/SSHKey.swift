@@ -85,15 +85,18 @@ struct KeyIdentity: Identifiable, Hashable {
     var file: String { key.isFIDO ? url.deletingPathExtension().path : url.path }
     var usesYubicoProvider: Bool { id.hasPrefix("YKCS11-") }
     var ssh: String? {
-        if key.isFIDO { return KeyTools.fidoDirectory.map { $0 + "/ssh" } }
+        if key.isFIDO {
+            guard FileManager.default.fileExists(atPath: file) else { return nil }
+            return KeyTools.fidoDirectory.map { $0 + "/ssh" }
+        }
         if usesYubicoProvider && KeyTools.yubicoProvider == nil { return nil }
         return "/usr/bin/ssh"
     }
     var args: [String] {
         let library = usesYubicoProvider ? KeyTools.yubicoProvider : KeyTools.appleProvider
-        let provider = key.isFIDO ? [] : ["-I", library ?? KeyTools.appleProvider]
+        let provider = key.isFIDO ? [] : ["-o", "PKCS11Provider=" + (library ?? KeyTools.appleProvider)]
         return provider + ["-i", file, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
-                           "-o", "PreferredAuthentications=publickey", "-o", "ControlPath=none"]
+                           "-o", "PreferredAuthentications=publickey"]
     }
 
     var awsArguments: [String] {

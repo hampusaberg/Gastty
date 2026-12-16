@@ -5,6 +5,10 @@ struct InstallTarget {
     let host: String
     let port: Int
     var bootstrapFile: String?
+    var name = ""
+    var bootstrapSSH = "/usr/bin/ssh"
+    var bootstrapArgs = [String]()
+    var route: [String] = []
     var jump: String?
 
     init(user: String, host: String, port: Int, bootstrapFile: String? = nil, jump: String? = nil) throws {
@@ -15,7 +19,7 @@ struct InstallTarget {
         self.user = user
         self.host = host
         self.port = port
-        self.bootstrapFile = bootstrapFile
+        self.bootstrapFile = bootstrapFile.flatMap { $0.isEmpty ? nil : $0 }
         self.jump = jump
     }
 
@@ -33,9 +37,14 @@ struct InstallTarget {
                       port: url.port ?? 22)
     }
 
-    var label: String { "\(user)@\(host):\(port)" }
+    var bracketedHost: String { host.contains(":") ? "[\(host)]" : host }
+    var label: String { "\(user)@\(bracketedHost):\(port)" }
     var args: [String] {
-        ["-T", "-o", "ConnectTimeout=15", "-p", String(port)] + (jump.map { ["-J", $0] } ?? [])
+        var result = ["-T", "-a", "-x", "-o", "ConnectTimeout=15", "-o", "ClearAllForwardings=yes",
+                      "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "RemoteCommand=none",
+                      "-o", "NumberOfPasswordPrompts=1"]
+        if port != 22 { result += ["-p", String(port)] }
+        return result + route + (jump.map { ["-J", $0] } ?? [])
     }
 }
 
@@ -68,12 +77,13 @@ enum KeyInstaller {
 
     static func installationSSH(_ target: InstallTarget) -> [String] {
         let identity = target.bootstrapFile.map { ["-i", ($0 as NSString).expandingTildeInPath] } ?? []
-        return ["/usr/bin/ssh", "-F", "none"] + target.args + identity + ["--", "\(target.user)@\(target.host)"]
+        return [target.bootstrapSSH, "-o", "StrictHostKeyChecking=ask"] + target.bootstrapArgs + target.args + identity + ["--", "\(target.user)@\(target.host)"]
     }
 
     static func verify(_ target: InstallTarget, ssh: String, identity: [String]) -> [String] {
         // Never reuse a master connection or a configured fallback identity.
-        [ssh, "-F", "none"] + target.args + identity + ["--", "\(target.user)@\(target.host)", "true"]
+        [ssh, "-o", "StrictHostKeyChecking=yes", "-o", "PreferredAuthentications=publickey",
+         "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "BatchMode=no"] + target.args + identity + ["--", "\(target.user)@\(target.host)", "true"]
     }
 
     static func session(targets: [InstallTarget], primary: KeyIdentity, backup: KeyIdentity?) throws -> String {

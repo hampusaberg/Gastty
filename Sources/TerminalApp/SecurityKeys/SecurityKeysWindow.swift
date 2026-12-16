@@ -42,6 +42,7 @@ final class SecurityKeysWindow: NSWindowController {
     @Published var identities = [KeyIdentity]()
     @Published var selected = "" { didSet { if selected != oldValue { backup = "" } } }
     @Published var backup = ""
+    @Published var results = [String]()
     @Published var connections = [SavedConnection]()
     var terminal: (String) -> Void = { _ in }
     var primary: KeyIdentity? { identities.first { $0.id == selected } }
@@ -102,16 +103,26 @@ final class SecurityKeysWindow: NSWindowController {
         let id = UUID()
         request = id
         message = status
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000_000)
+            guard let self, self.busy, self.request == id else { return }
+            self.cancel()
+        }
+        let previous = operation
         operation = Task {
+            await previous?.value
+            guard request == id else { return }
             do {
                 let value = try await run()
                 guard request == id else { return }
                 busy = false
                 message = ""
+                operation = nil
                 done(value)
             } catch {
                 guard request == id else { return }
                 busy = false
+                operation = nil
                 if invalidateOnFailure { devices = []; residents = nil }
                 message = (error as? KeyFailure)?.message ?? "Operation failed. Refresh to check the device and attempts before trying again."
             }
@@ -129,6 +140,14 @@ final class SecurityKeysWindow: NSWindowController {
             reloadLibrary()
             selected = identities.first { $0.key == key && $0.usesYubicoProvider == false }?.id ?? ""
             message = "Public key saved. Select it in Use YubiKey when editing a connection."
+        }
+    }
+
+    func remove(_ identity: KeyIdentity) {
+        guard confirm("Remove \(identity.label)?", "Remove only the saved public file. Existing connections that use it will stop opening. The card and server are unchanged.", button: "Remove") else { return }
+        attempt {
+            try FileManager.default.removeItem(at: identity.url)
+            reloadLibrary()
         }
     }
 
@@ -166,14 +185,23 @@ final class SecurityKeysWindow: NSWindowController {
             }
             alert.accessoryView = scroll
         }
-        alert.addButton(withTitle: "Cancel")
+        let cancel = alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: button).hasDestructiveAction = typed != nil
-        return alert.runModal() == .alertSecondButtonReturn && (typed == nil || field.stringValue == typed)
+        if typed != nil {
+            cancel.keyEquivalent = "\u{1b}"
+            alert.buttons[1].keyEquivalent = "\r"
+        }
+        while alert.runModal() == .alertSecondButtonReturn {
+            guard let typed, field.stringValue != typed else { return true }
+            alert.informativeText = detail + "\n\nText didn’t match. Type exactly " + typed
+            field.selectText(nil)
+        }
+        return false
     }
 
     func reset(_ device: KeyDevice, app: String) {
         let detail = app == "PIV" ? "All smart card keys and certificates, including any used for Mac login, will be lost."
-            : "All FIDO2 passkeys and U2F registrations will be lost. Follow the reinsertion and touch prompts."
+            : "All FIDO2 passkeys and U2F registrations will be lost. Reinsert this key just before confirming, then touch it when it flashes."
         guard confirm("Erase \(app) on \(device.model)?", detail + " This cannot be undone. Check your recovery options first.",
                       button: "Erase \(app)", typed: "ERASE \(app) \(device.serial)") else { return }
         change(app == "PIV" ? .resetPIV : .resetFIDO, device: device)
@@ -196,16 +224,29 @@ final class SecurityKeysWindow: NSWindowController {
     func install(_ targets: [SavedConnection], address: String?) {
         guard let primary else { return }
         attempt {
-            var servers = try targets.map { c -> InstallTarget in
-                let credential = c.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
-                var jump: String?
-                if let user = c.jumpUser, let host = c.jumpHost {
-                    jump = "\(user)@\(host):\(c.jumpPort ?? 22)"
-                }
-                return try InstallTarget(user: credential?.user ?? c.user, host: c.host, port: c.port,
-                                         bootstrapFile: credential?.identityFile ?? c.identityFile, jump: jump)
+            results = []
+            var servers = [InstallTarget]()
+            for connection in targets {
+                do {
+                    let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+                    let jump = connections.first { $0.id == connection.jumphostConnectionID }
+                    var target = try InstallTarget(user: credential?.user ?? connection.user, host: connection.host,
+                                                   port: connection.port, bootstrapFile: credential?.identityFile ?? connection.identityFile)
+                    target.route = try connection.jumpArguments(jump, identities: identities)
+                    if let id = connection.securityKeyID {
+                        guard let key = identities.first(where: { $0.id == id }), let tool = key.ssh else {
+                            throw KeyFailure("Missing bootstrap key.")
+                        }
+                        target.bootstrapFile = nil
+                        target.bootstrapArgs = key.args
+                        target.bootstrapSSH = tool
+                    }
+                    target.name = connection.displayName
+                    servers.append(target)
+                } catch { results.append(connection.displayName + " — " + error.localizedDescription) }
             }
             if let address { servers = [try InstallTarget(address: address)] }
+            guard !servers.isEmpty else { return }
             let second = identities.first { $0.id == backup && $0.key != primary.key }
             let session = try KeyInstaller.session(targets: servers, primary: primary, backup: second)
             let names = [primary.label, second?.label].compactMap { $0 }.joined(separator: " and ")
@@ -221,9 +262,11 @@ final class SecurityKeysWindow: NSWindowController {
               confirm("Import \(identity.label) into EC2?", "Uses the AWS CLI’s current account and region.", button: "Import")
         else { return }
         work("Importing public key…", run: {
-            try KeyCommandRunner().run(aws, identity.awsArguments + ["--no-cli-pager"])
+            try await KeyCommandRunner().run(aws, identity.awsArguments + ["--no-cli-pager"])
         }, done: { result in
-            self.message = result.status == 0 ? "Imported into EC2." : "Import failed. Check your AWS profile, region and key name."
+            let code = result.error.range(of: #"(?<=An error occurred \()[A-Za-z0-9._-]{1,64}(?=\))"#, options: .regularExpression)
+                .map { String(result.error[$0]) } ?? "exit \(result.status)"
+            self.message = result.status == 0 ? "Imported into EC2." : "Import failed (\(code)). Check your AWS profile and region."
         })
     }
 }

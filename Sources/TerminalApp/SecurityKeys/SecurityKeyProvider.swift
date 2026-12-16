@@ -99,7 +99,7 @@ protocol SecurityKeyProvider {
 
 struct SSHAvailability {
     func keys() async throws -> [SSHPublicKey] {
-        let result = try KeyCommandRunner().run("/usr/bin/ssh-keygen", ["-D", KeyTools.appleProvider])
+        let result = try await KeyCommandRunner().run("/usr/bin/ssh-keygen", ["-D", KeyTools.appleProvider])
         return result.status == 0 ? result.output.components(separatedBy: .newlines).compactMap(SSHPublicKey.init) : []
     }
 }
@@ -204,30 +204,55 @@ extension KeyDevice {
         }
     }
 
-    func update(_ session: CTAP2.Session, _ action: DeviceAction, _ current: String, _ new: String) async throws -> [Resident] {
+    func update(_ session: FIDOCommands, _ action: DeviceAction, _ current: String, _ new: String) async throws -> [Resident] {
         switch action {
         case .fidoPIN:
-            if fidoPINState == .unset { try await session.setPin(new) }
-            else { try await session.changePin(from: current, to: new) }
-        case .resetFIDO: try await session.reset().value
+            if fidoPINState == .unset { try await session.setCode(new) }
+            else { try await session.changeCode(current, new) }
+        case .resetFIDO: try await session.erase()
         case .list, .delete:
-            let token = try await session.getPinUVToken(using: .pin(current), permissions: .credentialManagement)
-            let manager = try await session.credentialManagement(token: token)
-            if case .delete(let item) = action {
-                try Task.checkCancellation()
-                try await manager.deleteCredential(.init(id: item.id))
-            } else {
-                var entries = [Resident]()
-                guard try await manager.getMetadata().existingCredentialsCount > 0 else { return [] }
-                for try await rp in manager.rps {
-                    for try await entry in manager.credentials(for: rp.rpIdHash) {
-                        entries.append(Resident(id: entry.credentialId.id, name: rp.rp.id + " · " + (entry.user.name ?? "Passkey")))
-                    }
-                }
-                return entries
-            }
+            let manager = try await session.credentials(current)
+            try Task.checkCancellation()
+            if case .delete(let item) = action { try await manager.remove(item.id) }
+            else { return try await manager.all() }
         default: throw YubiKeyProvider.changed
         }
         return []
+    }
+}
+
+protocol DiscoverableCredentials {
+    func all() async throws -> [Resident]
+    func remove(_ id: Data) async throws
+}
+
+protocol FIDOCommands {
+    func setCode(_ pin: String) async throws
+    func changeCode(_ old: String, _ new: String) async throws
+    func erase() async throws
+    func credentials(_ pin: String) async throws -> DiscoverableCredentials
+}
+
+extension CTAP2.Session: FIDOCommands {
+    func setCode(_ pin: String) async throws { try await setPin(pin) }
+    func changeCode(_ old: String, _ new: String) async throws { try await changePin(from: old, to: new) }
+    func erase() async throws { try await reset().value }
+    func credentials(_ pin: String) async throws -> DiscoverableCredentials {
+        let token = try await getPinUVToken(using: .pin(pin), permissions: .credentialManagement)
+        return try await credentialManagement(token: token)
+    }
+}
+
+extension CTAP2.CredentialManagement: DiscoverableCredentials {
+    func remove(_ id: Data) async throws { try await deleteCredential(.init(id: id)) }
+    func all() async throws -> [Resident] {
+        var entries = [Resident]()
+        guard try await getMetadata().existingCredentialsCount > 0 else { return [] }
+        for try await rp in rps {
+            for try await entry in credentials(for: rp.rpIdHash) {
+                entries.append(Resident(id: entry.credentialId.id, name: rp.rp.id + " · " + (entry.user.name ?? "Passkey")))
+            }
+        }
+        return entries
     }
 }

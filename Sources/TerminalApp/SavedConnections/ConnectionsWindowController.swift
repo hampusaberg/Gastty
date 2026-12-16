@@ -637,7 +637,7 @@ final class ConnectionEditor: NSObject {
             securityKeyPicker.autoenablesItems = false
             securityKeyPicker.lastItem?.isEnabled = false
         }
-        securityKeyPicker.toolTip = "Replaces the identity file and password. Use a real host name instead of an SSH config alias."
+        securityKeyPicker.toolTip = "Replaces the identity file and password. SSH config aliases are supported."
         Self.popupRow(stack, label: "Use YubiKey", popup: securityKeyPicker)
         configureCredentialPicker(currentID: existing?.credentialID)
         Self.popupRow(stack, label: "Credential", popup: credentialPicker)

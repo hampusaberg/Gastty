@@ -1,0 +1,173 @@
+import Foundation
+import CryptoKit
+import XCTest
+import YubiKit
+
+private final class FakeCard: PIVCommands, FIDOCommands, DiscoverableCredentials {
+    var log = [String]()
+    var slot = CardSlot(slot: .signature)
+    var objects = [Data: Data]()
+    var interrupt = false
+    var failAuth = false
+    let signer = P256.Signing.PrivateKey()
+    func inspect(_ slot: PIV.Slot) async -> CardSlot {
+        log.append("inspect \(slot.rawValue)")
+        return self.slot
+    }
+    func create(_ slot: PIV.Slot, _ type: Enrollment) async throws -> PublicKey {
+        log.append("create \(slot.rawValue) \(type.rawValue)")
+        let key = PublicKey.ec(EC.PublicKey(x963: signer.publicKey.x963Representation, curve: .secp256r1)!)
+        self.slot.publicKey = key
+        return key
+    }
+    func signature(_ data: Data, _ slot: PIV.Slot, _ type: Enrollment) async throws -> Data {
+        log.append("sign \(slot.rawValue)")
+        if interrupt { throw CancellationError() }
+        return try signer.signature(for: data).derRepresentation
+    }
+    func store(_ cert: X509Cert, _ slot: PIV.Slot) async throws {
+        log.append("store \(slot.rawValue)")
+        self.slot.certificate = cert
+    }
+    func changePin(from: String, to: String) async throws { log.append("pin \(from) \(to)") }
+    func changePuk(from: String, to: String) async throws { log.append("puk \(from) \(to)") }
+    func reset() async throws { log.append("reset") }
+    func authenticate(with: Data) async throws {
+        log.append("auth \(with.count)")
+        if failAuth { throw KeyFailure("Denied") }
+    }
+    func checkPIN(_ pin: String) async throws { log.append("verify \(pin)") }
+    func object(_ id: Data) async throws -> Data? { log.append("read"); return objects[id] }
+    func putObject(_ data: Data, objectId: Data) async throws {
+        log.append("write \(objectId.last!) \(data.count)")
+        objects[objectId] = data
+    }
+    func managementType() async throws -> PIV.ManagementKeyType { log.append("type"); return .aes192 }
+    func setManagementKey(_ data: Data, type: PIV.ManagementKeyType, requiresTouch: Bool) async throws {
+        XCTAssertEqual(objects[PIV.ObjectId.pivmanProtected]?.suffix(24), data)
+        log.append("rotate \(type) \(requiresTouch)")
+    }
+    func setCode(_ pin: String) async throws { log.append("set \(pin)") }
+    func changeCode(_ old: String, _ new: String) async throws { log.append("change \(old) \(new)") }
+    func erase() async throws { log.append("erase") }
+    func credentials(_ pin: String) async throws -> DiscoverableCredentials { log.append("unlock \(pin)"); return self }
+    func all() async throws -> [Resident] { log.append("list"); return [] }
+    func remove(_ id: Data) async throws { log.append("delete \(id.first!)") }
+}
+
+final class SecurityKeyTests: XCTestCase {
+    private var device = KeyDevice(model: "fake", serial: "42", firmware: "5.7.1", apps: ["PIV", "FIDO2"],
+                                   pinAttemptsRemaining: 2, pukAttemptsRemaining: 3, managementKeyState: .factory,
+                                   slots: [PIV.Slot.authentication,.signature,.keyManagement,.cardAuth].map { CardSlot(slot: $0) })
+
+    func testPIVOperations() async throws {
+        let card = FakeCard()
+        for action in [DeviceAction.pin, .puk, .management, .resetPIV] {
+            try await device.update(card, action, "before", "after", "")
+        }
+        XCTAssertEqual(card.log, ["pin before after", "puk before after", "auth 24", "verify before",
+                                  "read", "type", "write 9 28", "read", "write 0 5", "rotate aes192 false", "reset"])
+        device.managementKeyState = .custom(24)
+        card.log = []
+        card.failAuth = true
+        do {
+            try await device.update(card, .generate(.rsa, "9c"), "before", "", String(repeating: "a1", count: 24))
+            XCTFail()
+        } catch { XCTAssertEqual(card.log, ["auth 24"]) }
+    }
+
+    func testFIDOOperations() async throws {
+        let card = FakeCard()
+        device.fidoPINState = .unset
+        _ = try await device.update(card, .fidoPIN, "", "first")
+        device.fidoPINState = .set(2)
+        for action in [DeviceAction.fidoPIN, .list, .delete(.init(id: Data([17]), name: "test")), .resetFIDO] {
+            _ = try await device.update(card, action, "first", "second")
+        }
+        XCTAssertEqual(card.log, ["set first", "change first second", "unlock first", "list", "unlock first", "delete 17", "erase"])
+    }
+
+    func testNoOverwriteAndResume() async throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let card = FakeCard()
+        XCTAssertEqual(device.slots.first(where: \.free)?.id, "9c")
+        card.interrupt = true
+        do { try await device.provision(card.slot, type: .ecc, card: card, defaults: defaults); XCTFail() }
+        catch is CancellationError {}
+        XCTAssertEqual(card.log, ["inspect 156","create 156 P-256","sign 156"])
+        card.log = []
+        card.interrupt = false
+        try await device.provision(card.slot, type: .ecc, card: card, defaults: defaults)
+        XCTAssertEqual(card.log, ["inspect 156","sign 156","inspect 156","store 156","inspect 156"])
+        for slot in [card.slot, CardSlot(slot: .authentication), CardSlot(slot: .signature, unknown: true),
+                     CardSlot(slot: .signature, publicKey: card.slot.publicKey)] {
+            card.log = []
+            card.slot = slot
+            do { try await device.provision(slot, type: .rsa, card: card, defaults: defaults); XCTFail() }
+            catch { XCTAssertEqual(card.log, ["inspect \(slot.slot.rawValue)"]) }
+        }
+    }
+
+    func testRSAAndEdCertificates() async throws {
+        let rsa = SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048] as CFDictionary, nil)!
+        let testBytes = SecKeyCopyExternalRepresentation(rsa, nil)! as Data
+        let publicKey = PublicKey.rsa(RSA.PrivateKey(pkcs1: testBytes)!.publicKey)
+        let rsaCert = try await Enrollment.rsa.certificate(key: publicKey) {
+            SecKeyCreateSignature(rsa, .rsaSignatureMessagePKCS1v15SHA256, $0 as CFData, nil)! as Data
+        }
+        XCTAssertEqual(rsaCert.publicKey, publicKey)
+        XCTAssertEqual(SSHPublicKey(publicKey)?.ec2Compatible, true)
+        let ed = Curve25519.Signing.PrivateKey()
+        let edKey = PublicKey.ed25519(Ed25519.PublicKey(keyData: ed.publicKey.rawRepresentation)!)
+        let edCert = try await Enrollment.ed.certificate(key: edKey) { try ed.signature(for: $0) }
+        XCTAssertEqual(edCert.publicKey, edKey)
+    }
+
+    func testBlockedAndChangedDevice() {
+        var other = device
+        other.pinAttemptsRemaining = 1
+        XCTAssertFalse(other.validSnapshot(device, for: .pin))
+        other.pinAttemptsRemaining = 0
+        XCTAssertFalse(DeviceAction.pin.valid(other, current: "123456", new: "654321"))
+        XCTAssertFalse(DeviceAction.puk.valid(device, current: "123456", new: "123456"))
+        XCTAssertFalse(DeviceAction.pin.valid(device, current: "123456", new: "123"))
+    }
+
+    func testSessionAndPasswordIsolation() throws {
+        let publicKey = SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)!))!
+        let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("demo.pub"), key: publicKey)
+        var target = SavedConnection(name: "", host: "alias", user: "me")
+        target.compatibility = .install
+        target.securityKeyID = identity.id
+        target.credentialID = UUID()
+        let command = target.command(jump: nil, identities: [identity])
+        XCTAssertTrue(command.contains("PKCS11Provider=" + KeyTools.appleProvider))
+        XCTAssertFalse(command.contains("ControlPath=none"))
+        XCTAssertFalse(command.contains("'-F'"))
+        XCTAssertEqual(try JSONDecoder().decode(SavedConnection.self, from: JSONEncoder().encode(target)), target)
+        let hop = target
+        XCTAssertEqual(CredentialStore.applyPasswordInjection(to: "ssh", connection: target,
+            account: { _ in XCTFail(); return nil }), "ssh")
+        target.securityKeyID = nil
+        target.jumphostConnectionID = hop.id
+        XCTAssertTrue(target.command(jump: hop, identities: [identity]).contains("ProxyCommand="))
+        XCTAssertEqual(CredentialStore.applyPasswordInjection(to: "ssh", connection: target, lookup: { _ in hop },
+            account: { _ in XCTFail(); return nil }), "ssh")
+        target.jumphostConnectionID = nil
+        target.jumpHost = "::1"
+        target.jumpUser = "jump"
+        XCTAssertEqual(try target.jumpArguments(nil, identities: []), ["-J","jump@[::1]"])
+        target.jumpUser = ""
+        XCTAssertEqual(try target.jumpArguments(nil, identities: []), [])
+    }
+
+    func testProcessSafety() async throws {
+        let result = try await KeyCommandRunner().run("/bin/sh", ["-c", "exec 0<&-; echo out; echo err >&2"], input: String(repeating: "a", count: 200000))
+        XCTAssertEqual(result.output, "out\n")
+        XCTAssertEqual(result.error, "err\n")
+        do { _ = try await KeyCommandRunner().run("/bin/sleep", ["5"], timeout: 0.1); XCTFail() }
+        catch { XCTAssertTrue(error.localizedDescription.contains("timed out")) }
+    }
+}

@@ -55,7 +55,7 @@ extension KeyDevice {
         return TKBERTLVRecord.sequenceOfRecords(from: record.value)?.first(where: { $0.tag == tag })?.value
     }
 
-    func update(_ session: PIVSession, _ action: DeviceAction, _ current: String, _ new: String,
+    func update(_ session: PIVCommands, _ action: DeviceAction, _ current: String, _ new: String,
                 _ management: String) async throws {
         switch action {
         case .pin: try await session.changePin(from: current, to: new)
@@ -69,7 +69,7 @@ extension KeyDevice {
             try await session.authenticate(with: Data((0..<24).map { UInt8($0 % 8 + 1) }))
             try await session.checkPIN(current)
             guard try await session.object(PIV.ObjectId.pivmanProtected) == nil else { throw YubiKeyProvider.changed }
-            let type = try await session.getManagementKeyMetadata().keyType
+            let type = try await session.managementType()
             guard type == .aes192 || type == .tripleDES else { throw YubiKeyProvider.changed }
             let random = Data((0..<24).map { _ in UInt8.random(in: 0...255) })
             let protected = Data([0x88,26,0x89,24]) + random
@@ -173,4 +173,20 @@ extension PIVSession: ProvisioningCard {
         }
     }
     func store(_ cert: X509Cert, _ slot: PIV.Slot) async throws { try await putCertificate(cert, in: slot) }
+}
+
+protocol PIVCommands: ProvisioningCard {
+    func changePin(from: String, to: String) async throws
+    func changePuk(from: String, to: String) async throws
+    func reset() async throws
+    func authenticate(with: Data) async throws
+    func checkPIN(_ pin: String) async throws
+    func object(_ id: Data) async throws -> Data?
+    func putObject(_ data: Data, objectId: Data) async throws
+    func managementType() async throws -> PIV.ManagementKeyType
+    func setManagementKey(_ data: Data, type: PIV.ManagementKeyType, requiresTouch: Bool) async throws
+}
+
+extension PIVSession: PIVCommands {
+    func managementType() async throws -> PIV.ManagementKeyType { try await getManagementKeyMetadata().keyType }
 }
