@@ -39,6 +39,7 @@ The build script:
 1. Builds `libghostty` as an xcframework via Ghostty's own `zig build`
 2. Copies it to `Frameworks/GhosttyKit.xcframework/`
 3. Copies the terminfo file, shell-integration scripts, and themes into `Resources/`
+4. Routes the bundled shell scripts’ SSH functions through Gastty’s launcher. Re-run the build script after updating Ghostty or the integration adapter.
 
 ## Status
 
@@ -64,6 +65,16 @@ Daily-driver feature-complete. The small / medium polish items from the original
 | Connections sidebar (⌘S) — folders, drag-reorder, double-click to open as new tab | ✅ |
 | SSH jumphost / ProxyJump support per connection (with the `env`-prefix workaround for libghostty's `exec -l` argv[0] mangling) | ✅ |
 | A single connection can opt into multiple workspaces — manage memberships from the Connections settings | ✅ |
+
+#### SSH compatibility
+
+Saved connections and plain `ssh host` in a Ghostty-integrated shell use **Automatic** by default. On the first login, Gastty checks for `xterm-ghostty` and uses `tic` to install a missing entry under the remote user’s `~/.terminfo`. Setup and login share an SSH connection. The login uses the account’s normal shell. If installation fails, Gastty uses `xterm-256color`. The server controls whether it accepts `COLORTERM`, `TERM_PROGRAM`, and `TERM_PROGRAM_VERSION` through `AcceptEnv`.
+
+Gastty caches successes for 30 days and fallbacks for one day in `~/Library/Caches/com.hampusaberg.Gastty/ssh`. After rebuilding a host, choose **Check on every login** in the connection editor to refresh the cache. For appliances or accounts that disallow remote commands, choose **Always use xterm-256color** to skip setup entirely.
+
+For typed commands, set `shell-integration-features = ssh-env,no-ssh-terminfo` in your Ghostty config to skip installation. Use `command ssh` to bypass the shell function. Ghostty skips automatic integration for Apple’s `/bin/bash`. You can source `"$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"` manually in that shell.
+
+After a Debug build, run `./scripts/test-ssh-compat/run.sh` with Docker running. It creates temporary SSH targets on loopback ports, checks saved connections and interactive zsh logins, and removes the containers, network, keys, and test cache on exit.
 
 ### Workspaces
 | Feature | Status |

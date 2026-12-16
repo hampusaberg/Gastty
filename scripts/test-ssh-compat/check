@@ -1,0 +1,14 @@
+#!/bin/sh
+# Run inside an actual login PTY, independent of the user's login shell.
+set -eu
+test -t 0
+test -t 1
+test "$COLORTERM" = truecolor
+test "$TERM_PROGRAM" = ghostty
+infocmp "$TERM" >/dev/null
+test "$(tput colors)" -ge 256
+test -n "$(tput kbs)"
+clear
+less -FX /etc/hostname
+vi -c 'q!' /etc/hostname
+echo "PASSED $TERM"
