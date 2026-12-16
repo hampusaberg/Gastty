@@ -47,6 +47,9 @@ targets:
         link: true
       - package: Sparkle
     settings:
+      configs:
+        Release:
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.hampusaberg.Gastty
         # We ship a static Info.plist (not GENERATE_INFOPLIST_FILE) because
