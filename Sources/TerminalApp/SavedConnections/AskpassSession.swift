@@ -16,6 +16,30 @@ struct PINSubmissions {
     mutating func record(_ pid: Int32) { submitted.insert(pid) }
 }
 
+// With ControlPath none, setup and login authenticate in separate ssh processes.
+// Each account may be offered once per process, for at most those two processes.
+struct SavedPasswordSubmissions {
+    private let accounts: [String: UUID]
+    private var submitted = [String: Set<Int32>]()
+
+    init(accounts: [String: UUID]) { self.accounts = accounts }
+
+    private func allows(_ account: String, from pid: Int32) -> Bool {
+        let processes = submitted[account] ?? []
+        return pid > 0 && processes.count < 2 && !processes.contains(pid)
+    }
+
+    func availableAccounts(for pid: Int32) -> [String] {
+        accounts.keys.filter { allows($0, from: pid) }
+    }
+
+    mutating func consume(_ account: String, from pid: Int32) -> UUID? {
+        guard let id = accounts[account], allows(account, from: pid) else { return nil }
+        submitted[account, default: []].insert(pid)
+        return id
+    }
+}
+
 /// One short-lived capability per SSH invocation. A shared serial queue lets
 /// only one prompt reach AppKit at a time, including across saved sessions.
 final class AskpassSession: NSObject, NSTextFieldDelegate {
@@ -34,7 +58,8 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         let count = field.stringValue.utf8.count
         button.isEnabled = expectsPIN ? (currentAttempts == nil ? (4...63) : (6...8)).contains(count) : count > 0
     }
-    private var accounts: [String: UUID]
+    private var passwords: SavedPasswordSubmissions
+    private var timeout: Timer?
     private let attempts: Int?
     private let jumpAttempts: Int?
     private let target: String
@@ -53,7 +78,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
           helper: String? = AskpassSession.bundledHelper) {
         guard Thread.isMainThread, let helper, FileManager.default.isExecutableFile(atPath: helper) else { return nil }
         self.target = target
-        self.accounts = accounts
+        passwords = SavedPasswordSubmissions(accounts: accounts)
         self.attempts = attempts
         self.jumpAttempts = jumpAttempts
         pins = PINSubmissions(hopCount: hopCount)
@@ -74,11 +99,14 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         let timeout = Timer(timeInterval: 60, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         }
+        self.timeout = timeout
         RunLoop.main.add(timeout, forMode: .common)
         RunLoop.main.add(timeout, forMode: .modalPanel)
     }
 
     @MainActor func close() {
+        timeout?.invalidate()
+        timeout = nil
         // AppKit may still have the alert queued behind another sheet.
         pendingReply?.finish(nil)
         pendingReply = nil
@@ -94,7 +122,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         }
         sheet = nil
         environment.removeAll()
-        accounts = [:]
+        passwords = SavedPasswordSubmissions(accounts: [:])
     }
 
     private func receive(_ data: Data) -> Data? {
@@ -135,7 +163,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             close()
             return
         }
-        let kind = request.classify(accounts: Array(accounts.keys))
+        let kind = request.classify(accounts: passwords.availableAccounts(for: request.parentPID))
         if kind == .notification { answer.finish(""); return }
         if kind == .changedHost { cancelled = true; answer.finish(nil); return }
         let destination = pins.hopCount == 1 || request.parentPID == targetPID
@@ -184,7 +212,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
                 field.stringValue = ""
                 answer.finish(value.isEmpty ? nil : value)
             } else if response == .alertThirdButtonReturn, case .saved(let name) = kind,
-                      let id = self.accounts.removeValue(forKey: name) {
+                      let id = self.passwords.consume(name, from: request.parentPID) {
                 answer.finish(CredentialStore.shared.password(for: id))
             } else {
                 self.cancelled = true

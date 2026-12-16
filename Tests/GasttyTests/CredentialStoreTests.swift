@@ -32,6 +32,27 @@ final class CredentialStoreTests: XCTestCase {
         XCTAssertNil(inbox.receive(try request.encode(with: key), with: key))
     }
 
+    func testSavedPasswordOncePerProcessForProbeAndLogin() {
+        let target = UUID(), jump = UUID()
+        var passwords = SavedPasswordSubmissions(accounts: ["me@host": target, "sam@gate": jump])
+        let request = AskpassMessage(id: UUID(), text: "me@host's password: ", hint: "")
+        func prompt(_ pid: Int32) -> AskpassMessage.Kind {
+            request.classify(accounts: passwords.availableAccounts(for: pid))
+        }
+        XCTAssertEqual(prompt(0), .input)
+        XCTAssertNil(passwords.consume("me@host", from: 0))
+        for pid: Int32 in [101, 102] {
+            XCTAssertEqual(prompt(pid), .saved("me@host"))
+            XCTAssertEqual(passwords.consume("me@host", from: pid), target)
+            XCTAssertEqual(prompt(pid), .input)
+            XCTAssertNil(passwords.consume("me@host", from: pid))
+        }
+        XCTAssertEqual(prompt(103), .input)
+        XCTAssertNil(passwords.consume("me@host", from: 103))
+        XCTAssertEqual(passwords.consume("sam@gate", from: 101), jump)
+        XCTAssertNil(passwords.consume("unknown", from: 102))
+    }
+
     func testOnePINPerSSHProcessWithinRoute() {
         for hops in 1...3 {
             var pins = PINSubmissions(hopCount: hops)
