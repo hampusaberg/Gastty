@@ -107,12 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // (no network, slow feed, malformed XML) so first launch
             // stays snappy even when offline.
             checkForUpdateThenOnboard()
-        } else if let saved = AppPersistence.load(), !saved.windows.isEmpty {
-            restoreWindows(from: saved)
-            NSApp.activate(ignoringOtherApps: true)
         } else {
-            openNewWindow(self)
-            NSApp.activate(ignoringOtherApps: true)
+            openInitialWindows()
         }
 
         // Any change in Settings → regenerate config and broadcast to every
@@ -171,6 +167,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didBecomeActiveNotification,
             object: nil
         )
+    }
+
+    private func openInitialWindows() {
+        if let saved = AppPersistence.load(), !saved.windows.isEmpty {
+            restoreWindows(from: saved)
+        } else {
+            openNewWindow(self)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+
+        // Wait until the update check and onboarding have both finished.
+        ConnectionStore.shared.onSaveFailure = Self.showSaveFailure
+    }
+
+    private nonisolated static func showSaveFailure(path: String, backup: URL?) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Gastty couldn’t write your saved connection changes."
+            alert.informativeText = "File: \(path)"
+            if let backup { alert.informativeText += "\nBackup: \(backup.path)" }
+            alert.informativeText += "\n\nGastty will retry on the next edit and when you quit. "
+                + "If saving still fails, you’ll lose unsaved changes when you quit."
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
     }
 
     // MARK: - Workspace switching
@@ -349,13 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let proceedToOnboarding: () -> Void = { [weak self] in
             guard let self else { return }
             self.showOnboarding { [weak self] in
-                guard let self else { return }
-                if let saved = AppPersistence.load(), !saved.windows.isEmpty {
-                    self.restoreWindows(from: saved)
-                } else {
-                    self.openNewWindow(self)
-                }
-                NSApp.activate(ignoringOtherApps: true)
+                self?.openInitialWindows()
             }
         }
 

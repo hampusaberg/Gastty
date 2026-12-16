@@ -61,6 +61,12 @@ unwrap in Session.swift:189 have no demonstrated failure path.
   after finding a window. M8 assigns the session owner before adding each
   new or restored tab, including background tabs that have never been active.
 * M1, Q6 and Q9 follow-up results and remaining limits are recorded below.
+* M1 now resolves the parent directory before following a dangling relative
+  link. A retry reuses the backup for each unchanged target, and deleting the
+  last failed workspace clears the warning if no global write is pending.
+  The app installs the save warning handler after opening the initial terminal
+  windows, including after first-run onboarding. It activates Gastty before
+  showing the alert and drops failures resolved before the handler was ready.
 
 ## Verification
 
@@ -76,7 +82,7 @@ xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
 ```
 
 * Each implementation group passed Debug build and the then-current suite.
-  The review follow-up passed 19 tests with zero failures. Only the test
+  The latest review follow-up passed 23 tests with zero failures. Only the test
   target requires macOS 14 for the installed XCTest libraries. The application
   still targets 13.
 * Q1–Q3 and Q9 have regression coverage for legacy splits, frame round trips,
@@ -98,6 +104,11 @@ xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
   atomic writes follow symlinks. Tests check the global file and v3 workspace
   before relaunch, same-session recovery, relative links with present and
   missing targets, and a fresh warning after a successful retry.
+  Four further tests cover a dangling `../shared.json` inside a symlinked
+  directory, delayed warning delivery and recovery, deletion of the only
+  failed workspace, and an immutable file. The last case produced three
+  backups before the fix and one after retry and recovery. The hostless
+  tests exercise the warning callback. The signed Sparkle flow remains untested.
 * M1 logs each deferral and warns once per failure episode with the affected
   path and any backup made before the write failed. The next edit and
   applicationWillTerminate retry pending writes. In a separate temporary

@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import OSLog
 
@@ -337,11 +336,21 @@ final class ConnectionStore {
     private var pendingWorkspaces: Set<UUID> = []
     private enum GlobalSave { case migration, edit }
     private var pendingGlobalSave: GlobalSave?
-    private var reportedFailure = false
-    private let onSaveFailure: (String, URL?) -> Void
+    private var backups: [URL: URL] = [:]
+    private var currentFailure: (path: String, backup: URL?)?
+
+    // Migration can fail before the first terminal window opens. Deliver
+    // the first unresolved failure when the app is ready to present it.
+    var onSaveFailure: ((String, URL?) -> Void)? {
+        didSet {
+            if oldValue == nil, let currentFailure {
+                onSaveFailure?(currentFailure.path, currentFailure.backup)
+            }
+        }
+    }
 
     init(directory: URL?, workspaceIDs: [UUID],
-         onSaveFailure: @escaping (String, URL?) -> Void = { _, _ in },
+         onSaveFailure: ((String, URL?) -> Void)? = nil,
          activeWorkspaceID: @escaping () -> UUID) {
         self.directory = directory
         self.onSaveFailure = onSaveFailure
@@ -351,8 +360,7 @@ final class ConnectionStore {
 
     private convenience init() {
         let store = WorkspaceStore.shared
-        self.init(directory: Self.supportDir(), workspaceIDs: store.workspaces.map(\.id),
-                  onSaveFailure: Self.showSaveFailure) { store.activeID }
+        self.init(directory: Self.supportDir(), workspaceIDs: store.workspaces.map(\.id)) { store.activeID }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(activeWorkspaceDidSwitch(_:)),
@@ -376,11 +384,14 @@ final class ConnectionStore {
     }
 
     @objc private func workspacesDidChange(_ note: Notification) {
+        syncWorkspaces(Set(WorkspaceStore.shared.workspaces.map(\.id)))
+    }
+
+    func syncWorkspaces(_ known: Set<UUID>) {
         // A workspace was added or removed. If added, prepare empty
         // refs/folders so saves don't no-op. If removed, drop its
         // data (the workspace's folder on disk was already cleaned up
         // by `WorkspaceStore`).
-        let known = Set(WorkspaceStore.shared.workspaces.map { $0.id })
         for wsID in known where refsByWorkspace[wsID] == nil {
             refsByWorkspace[wsID] = []
             foldersByWorkspace[wsID] = []
@@ -390,6 +401,7 @@ final class ConnectionStore {
             refsByWorkspace[wsID] = nil
             foldersByWorkspace[wsID] = nil
         }
+        clearFailureIfRecovered()
         notify()
     }
 
@@ -474,7 +486,13 @@ final class ConnectionStore {
         for id in pendingWorkspaces where saveWorkspace(id) {
             pendingWorkspaces.remove(id)
         }
-        if pendingWorkspaces.isEmpty { reportedFailure = false }
+        clearFailureIfRecovered()
+    }
+
+    private func clearFailureIfRecovered() {
+        guard pendingGlobalSave == nil, pendingWorkspaces.isEmpty else { return }
+        currentFailure = nil
+        backups.removeAll()
     }
 
     private func saveGlobal(_ reason: GlobalSave) -> Bool {
@@ -577,12 +595,28 @@ final class ConnectionStore {
                 return (target, true)
             case .typeSymbolicLink:
                 let path = try fm.destinationOfSymbolicLink(atPath: target.path)
-                target = URL(fileURLWithPath: path, relativeTo: target.deletingLastPathComponent()).absoluteURL
+                // Resolve the directory before ".." can discard a symlinked component.
+                let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
+                target = URL(fileURLWithPath: path, relativeTo: parent).absoluteURL
             default:
                 throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "Not a regular file at \(target.path)"])
             }
         }
         throw POSIXError(.ELOOP)
+    }
+
+    // Atomic replacement can fail after a successful copy. Reuse it on
+    // retries unless the original or the backup has changed.
+    private func backupIfNeeded(_ target: URL) throws -> URL {
+        let fm = FileManager.default
+        if let backup = backups[target], fm.contentsEqual(atPath: target.path, andPath: backup.path) {
+            return backup
+        }
+        let copy = target.appendingPathExtension("backup-\(UUID().uuidString)")
+        try fm.copyItem(at: target, to: copy)
+        backups[target] = copy
+        os_log("Backed up connections to %{public}@", type: .default, copy.path)
+        return copy
     }
 
     private func write<T: Encodable>(_ value: T, to url: URL) -> Bool {
@@ -593,10 +627,7 @@ final class ConnectionStore {
             let data = try encoder.encode(value)
             let target = try writeTarget(url)
             if protectedFiles.contains(url), target.exists {
-                let copy = target.url.appendingPathExtension("backup-\(UUID().uuidString)")
-                try FileManager.default.copyItem(at: target.url, to: copy)
-                backup = copy
-                os_log("Backed up connections to %{public}@", type: .default, copy.path)
+                backup = try backupIfNeeded(target.url)
             }
             try data.write(to: target.url, options: .atomic)
             protectedFiles.remove(url)
@@ -610,23 +641,10 @@ final class ConnectionStore {
         let bundleID = Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
         let path = url?.path ?? "~/Library/Application Support/\(bundleID)/connections.json"
         NSLog("Deferred saving connections at %@: %@", path, reason)
-        if !reportedFailure {
-            reportedFailure = true
-            onSaveFailure(path, backup)
+        if currentFailure == nil {
+            currentFailure = (path, backup)
+            onSaveFailure?(path, backup)
         }
         return false
-    }
-
-    private static func showSaveFailure(path: String, backup: URL?) {
-        DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Gastty couldn’t write your saved connection changes."
-            alert.informativeText = "File: \(path)"
-            if let backup { alert.informativeText += "\nBackup: \(backup.path)" }
-            alert.informativeText += "\n\nGastty will retry on the next edit and when you quit. "
-                + "If saving still fails, you’ll lose unsaved changes when you quit."
-            alert.runModal()
-        }
     }
 }

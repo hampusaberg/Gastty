@@ -188,6 +188,89 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertEqual(load().connections, [added])
     }
 
+    func testDanglingRelativeLinkUsesPhysicalParentOfLinkedDirectory() throws {
+        let fm = FileManager.default
+        let actual = directory.appendingPathComponent("dotfiles/gastty", isDirectory: true)
+        let linked = directory.appendingPathComponent("support", isDirectory: true)
+        try fm.createDirectory(at: actual, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linked, withDestinationURL: actual)
+        let link = linked.appendingPathComponent("connections.json")
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "../shared.json")
+        func reload() -> ConnectionStore {
+            ConnectionStore(directory: linked, workspaceIDs: [workspace]) { [workspace] in workspace }
+        }
+        let added = SavedConnection(name: "New", host: "new.test", user: "alex")
+        reload().add(added)
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: link.path), "../shared.json")
+        XCTAssertTrue(fm.fileExists(atPath: directory.appendingPathComponent("dotfiles/shared.json").path))
+        XCTAssertFalse(fm.fileExists(atPath: directory.appendingPathComponent("shared.json").path))
+        XCTAssertEqual(reload().connections, [added])
+    }
+
+    func testMigrationFailureWaitsForPresenterUnlessAlreadyRecovered() throws {
+        let file = try workspaceFile(workspace)
+        try Data("[\(record)]".utf8).write(to: file)
+        try Data("invalid".utf8).write(to: global)
+        var failures: [String] = []
+        let store = load()
+        store.flushPending()
+        store.onSaveFailure = { path, _ in failures.append(path) }
+        XCTAssertEqual(failures, [global.path])
+        store.flushPending()
+        XCTAssertEqual(failures.count, 1)
+
+        let recovered = load()
+        try FileManager.default.removeItem(at: global)
+        recovered.flushPending()
+        recovered.onSaveFailure = { _, _ in XCTFail("Already recovered") }
+        XCTAssertEqual(load().connections.map(\.id), [recordID])
+    }
+
+    func testDeletingOnlyFailedWorkspaceAllowsNextWarning() throws {
+        let second = UUID()
+        let firstFile = try workspaceFile(workspace)
+        let secondFile = try workspaceFile(second)
+        for file in [firstFile, secondFile] {
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        }
+        var active = workspace
+        var failures: [String] = []
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace, second],
+                                    onSaveFailure: { path, _ in failures.append(path) }) { active }
+        store.addFolder(name: "First")
+        active = second
+        store.syncWorkspaces([second])
+        store.addFolder(name: "Second")
+        store.flushPending()
+        XCTAssertEqual(failures, [firstFile.path, secondFile.path])
+    }
+
+    func testProtectedFileGetsOneBackupAcrossFailedReplacements() throws {
+        let fm = FileManager.default
+        let file = try workspaceFile(workspace)
+        let folder = file.deletingLastPathComponent()
+        let original = Data("invalid".utf8)
+        try original.write(to: file)
+        try fm.setAttributes([.immutable: true], ofItemAtPath: file.path)
+        defer {
+            // The backup may also inherit the immutable flag.
+            for item in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+                try? fm.setAttributes([.immutable: false], ofItemAtPath: item.path)
+            }
+        }
+        let store = load()
+        store.addFolder(name: "Pending")
+        store.flushPending()
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        try fm.setAttributes([.immutable: false], ofItemAtPath: file.path)
+        store.flushPending()
+        let files = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        let backups = files.filter { $0.pathExtension.hasPrefix("backup-") }
+        XCTAssertEqual(backups.count, 1)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), original)
+        XCTAssertEqual(load().folders.map(\.name), ["Pending"])
+    }
+
     func testFailedGlobalWriteDoesNotCommitAddedOrRemovedRefs() throws {
         let second = UUID()
         let files = try [workspaceFile(workspace), workspaceFile(second)]
