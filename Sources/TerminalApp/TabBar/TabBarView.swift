@@ -280,9 +280,8 @@ final class TabBarView: NSView {
         items[session.id] = item
         stack.addArrangedSubview(item)
         applySizeConstraints(to: item)
-        if activate { setActive(session: session) }
         updateVisibility()
-        scrollActiveTabIntoView()
+        if activate { setActive(session: session) }
     }
 
     func remove(session: Session) {
@@ -306,10 +305,15 @@ final class TabBarView: NSView {
     }
 
     func setActive(session: Session) {
-        activeSession = session
-        for (id, item) in items {
-            item.isActive = (id == session.id)
+        guard let item = items[session.id] else { return }
+        if activeSession === session {
+            window?.makeFirstResponder(session.activeSurface)
+            scrollActiveTabIntoView()
+            return
         }
+        if let previous = activeSession { items[previous.id]?.isActive = false }
+        activeSession = session
+        item.isActive = true
         delegate?.tabBar(self, didActivate: session)
         scrollActiveTabIntoView()
     }
@@ -330,7 +334,7 @@ final class TabBarView: NSView {
         setActive(session: sessions[next])
     }
 
-    func refreshTitles() { items.values.forEach { $0.refreshTitle() } }
+    func refreshTitle(for session: Session) { items[session.id]?.refreshTitle() }
 
     func move(session: Session, to index: Int) {
         guard let currentIndex = sessions.firstIndex(where: { $0.id == session.id }) else { return }

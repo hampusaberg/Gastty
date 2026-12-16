@@ -17,7 +17,7 @@ for data loss and credential exposure.**
 | Q4 Done | AppDelegate.swift:711,789, Settings/KeyboardShortcutsView.swift:123 | Explicit nil targets become the delegate, which lacks the zoom selectors. The shortcut recorder also force-unwraps an optional symbol. Route through AppKit, exclude contextual actions from the delegate-only monitor and supply a fallback. | Restore menu zoom without spurious diagnostics. Low, verify key-window focus. |
 | Q5 Done | SavedConnections/ConnectionsWindowController.swift:225–278 | Context rename edits the selection instead of the clicked folder. Five sheet paths unwrap the window. Pass the clicked item and guard the parent. | Avoid editing another record. Low, preserve toolbar selection behavior. |
 | Q6 Done | .github/workflows/release.yml:145–165 | DMG creation errors are suppressed and publication precedes file checks. Fail the step and require a verified disk image. | Prevent empty releases. Low, previously tolerated packaging failures will stop a tag. |
-| Q7 Planned | TerminalWindowController.swift:69–83, TabBar/TabBarView.swift:277–314,333, Session.swift:29 | Double tab-bar attachment, duplicate deferred scrolling, full-tree reinstallation on reselect and all-title rewrites. Limit work to actual selection/title changes. | Fewer AppKit mutations. Low, reselect must still restore keyboard focus. |
+| Q7 Done | TerminalWindowController.swift:69–83, TabBar/TabBarView.swift:277–314,333, Session.swift:29 | Double tab-bar attachment, duplicate deferred scrolling, full-tree reinstallation on reselect and all-title rewrites. Limit work to actual selection/title changes. | Fewer AppKit mutations. Low, reselect must still restore keyboard focus. |
 
 ## Medium
 

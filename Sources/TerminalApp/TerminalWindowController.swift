@@ -66,10 +66,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         backgroundEffect.isHidden = true
         root.addSubview(backgroundEffect)
 
-        tabBar.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.delegate = self
-        root.addSubview(tabBar)
-
         surfaceContainer.translatesAutoresizingMaskIntoConstraints = false
         surfaceContainer.wantsLayer = true
         surfaceContainer.layer?.backgroundColor = NSColor.clear.cgColor
@@ -395,7 +391,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// Called after `session.title` changes so the tab UI + window title
     /// stay in sync with whatever the shell set.
     func refreshSessionTitle(_ session: Session) {
-        tabBar.refreshTitles()
+        tabBar.refreshTitle(for: session)
         if tabBar.activeSession?.id == session.id {
             window?.title = session.title
         }
