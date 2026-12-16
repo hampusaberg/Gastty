@@ -32,9 +32,12 @@ jobs:
   refresh:
     name: Refresh ${{ github.event.release.tag_name || 'all' }} notes
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      REPOSITORY: ${{ github.repository }}
     steps:
       - name: Check out main
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: main
           fetch-depth: 0
@@ -46,9 +49,9 @@ jobs:
         run: |
           # Use `printf %s` instead of `echo` to preserve the body
           # verbatim — no trailing newline, no backslash escapes.
-          mkdir -p /tmp
-          printf '%s' "$RELEASE_BODY" > /tmp/release-body.md
-          echo "Body length: $(wc -c < /tmp/release-body.md) bytes"
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9._+-]+)?$ ]] || exit 1
+          printf '%s' "$RELEASE_BODY" > "$RUNNER_TEMP/release-body.md"
+          echo "Body length: $(wc -c < "$RUNNER_TEMP/release-body.md") bytes"
 
       - name: Generate HTML
         if: github.event_name == 'release'
@@ -56,8 +59,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 scripts/generate-release-notes-html.py \
-            --tag "${{ github.event.release.tag_name }}" \
-            --body-file /tmp/release-body.md \
+            --tag "$RELEASE_TAG" \
+            --body-file "$RUNNER_TEMP/release-body.md" \
             --output-dir docs/releases/
 
       - name: Regenerate combined changelog
@@ -71,7 +74,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 scripts/generate-combined-changelog-html.py \
-            --repo "${{ github.repository }}" \
+            --repo "$REPOSITORY" \
             --output docs/releases/index.html
 
       - name: Commit + push if changed
@@ -83,7 +86,7 @@ jobs:
             echo "No changes to release notes HTML."
             exit 0
           fi
-          MSG_SUFFIX="${{ github.event.release.tag_name }}"
+          MSG_SUFFIX="$RELEASE_TAG"
           if [ -z "$MSG_SUFFIX" ]; then
             MSG_SUFFIX="(manual run)"
           fi
