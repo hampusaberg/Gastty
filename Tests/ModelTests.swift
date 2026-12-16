@@ -143,3 +143,31 @@ extension ModelTests {
         XCTAssertEqual(TerminalContent.title(String(repeating: "a", count: 1000)).count, 512)
     }
 }
+
+extension ModelTests {
+    func testConnectionFieldsUseEffectiveCredentialAndPreserveQuotedPaths() {
+        var connection = SavedConnection(name: "Display only", host: "2001:db8::1", user: "alex")
+        let credential = SavedCredential(name: "Dev", user: "sam", identityFile: "/tmp/Sam's key")
+        XCTAssertNil(connection.launchIssue(with: credential))
+        let command = connection.sshCommand(with: credential)
+        XCTAssertTrue(command.contains(#"'/tmp/Sam'\''s key'"#))
+        XCTAssertTrue(command.hasSuffix("'--' 'sam@2001:db8::1'"))
+        XCTAssertFalse(command.contains("Display only"))
+        XCTAssertNotNil(connection.launchIssue(with: SavedCredential(name: "Bad", user: "two\nlines")))
+        connection.port = 0
+        XCTAssertNotNil(connection.launchIssue(with: nil))
+        connection.port = 22
+        connection.jumpHost = "bastion"
+        connection.jumpUser = "alice"
+        XCTAssertNil(connection.launchIssue(with: nil))
+        connection.jumpPort = 65536
+        XCTAssertNotNil(connection.launchIssue(with: nil))
+    }
+
+    func testGeneratedSettingsKeepValuesOnOneLine() {
+        var settings = AppSettings()
+        settings.fontFamily = "One\nTwo"
+        settings.theme = "Three\rFour"
+        XCTAssertEqual(settings.renderConfigFile().split(separator: "\n").count, 4)
+    }
+}

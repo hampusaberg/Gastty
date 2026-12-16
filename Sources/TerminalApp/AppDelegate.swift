@@ -692,6 +692,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let credential = connection.credentialID.flatMap {
             CredentialStore.shared.credential(id: $0)
         }
+        guard connection.canLaunch(with: credential, in: controller.window) else { return }
         let command = CredentialStore.applyPasswordInjection(
             to: connection.sshCommand(with: credential),
             connection: connection)

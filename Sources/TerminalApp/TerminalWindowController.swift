@@ -99,6 +99,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             let credential = connection.credentialID.flatMap {
                 CredentialStore.shared.credential(id: $0)
             }
+            guard connection.canLaunch(with: credential, in: self.window) else { return }
             let command = CredentialStore.applyPasswordInjection(
                 to: connection.sshCommand(with: credential),
                 connection: connection)

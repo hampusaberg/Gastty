@@ -119,13 +119,43 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     /// on top of the connection's own settings. Use this at session-launch time
     /// when `credentialID` is set.
     func sshCommand(with credential: SavedCredential?) -> String {
-        guard let credential else { return sshCommand }
+        applying(credential).sshCommand
+    }
+
+    private func applying(_ credential: SavedCredential?) -> SavedConnection {
+        guard let credential else { return self }
         var copy = self
         copy.user = credential.user
         if let identity = credential.identityFile, !identity.isEmpty {
             copy.identityFile = identity
         }
-        return copy.sshCommand
+        return copy
+    }
+
+    /// Check the effective values, including credentials changed after saving.
+    /// Keep SSH aliases, IPv6 literals and identity paths with spaces intact.
+    func launchIssue(with credential: SavedCredential?) -> String? {
+        let target = applying(credential)
+        let forbidden = CharacterSet.controlCharacters.union(.whitespacesAndNewlines)
+        func validName(_ value: String) -> Bool {
+            !value.isEmpty && !value.hasPrefix("-") && value.rangeOfCharacter(from: forbidden) == nil
+        }
+        guard validName(target.host), validName(target.user) else {
+            return "Check the host and username. Neither can start with a dash or contain whitespace."
+        }
+        guard (1...65535).contains(port), (1...65535).contains(jumpPort ?? 22) else {
+            return "Use a port between 1 and 65535 for each host."
+        }
+        if let identity = target.identityFile, identity.rangeOfCharacter(from: .controlCharacters) != nil {
+            return "Choose an identity file with a single-line path."
+        }
+        if jumpHost != nil || jumpUser != nil {
+            guard let jumpHost, let jumpUser, validName(jumpHost), validName(jumpUser),
+                  !jumpHost.contains(","), !jumpUser.contains(",") else {
+                return "Enter a single jump host and username without whitespace or a leading dash."
+            }
+        }
+        return nil
     }
 
     private func expandedIdentity(_ path: String) -> String {

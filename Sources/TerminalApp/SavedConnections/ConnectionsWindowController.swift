@@ -549,6 +549,22 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     }
 }
 
+extension SavedConnection {
+    @MainActor
+    func canLaunch(with credential: SavedCredential?, in window: NSWindow?) -> Bool {
+        guard let issue = launchIssue(with: credential) else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Check your saved SSH connection"
+        alert.informativeText = issue
+        if let window {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
+        }
+        return false
+    }
+}
+
 // MARK: - Add/Edit sheet
 
 /// Sheet for adding or editing a `SavedConnection`. Lives as a class so the
