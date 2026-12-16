@@ -10,6 +10,7 @@ import Foundation
 /// theme reads the file and stores the result; subsequent calls reuse
 /// the in-memory copy. Enumeration is eager but cheap (one directory
 /// listing) so the browser can present the list immediately.
+@MainActor
 enum ThemeRepository {
 
     struct Colors {

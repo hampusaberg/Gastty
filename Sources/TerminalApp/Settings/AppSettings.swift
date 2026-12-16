@@ -31,13 +31,16 @@ struct AppSettings: Codable, Equatable {
     init() {}
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        fontFamily = try container.decodeIfPresent(String.self, forKey: .fontFamily) ?? ""
-        fontSize = try container.decodeIfPresent(Double.self, forKey: .fontSize) ?? 13
-        cursorStyle = try container.decodeIfPresent(CursorStyle.self, forKey: .cursorStyle) ?? .bar
-        theme = try container.decodeIfPresent(String.self, forKey: .theme) ?? "TokyoNight Storm"
-        backgroundOpacity = try container.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 1.0
-        blurLevel = try container.decodeIfPresent(BlurLevel.self, forKey: .blurLevel) ?? .off
-        hasCompletedOnboarding = try container.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
+        // A bad value or a newer enum case should only reset its own field.
+        fontFamily = (try? container.decode(String.self, forKey: .fontFamily)) ?? fontFamily
+        let size = (try? container.decode(Double.self, forKey: .fontSize)) ?? fontSize
+        fontSize = min(32, max(8, size))
+        cursorStyle = (try? container.decode(CursorStyle.self, forKey: .cursorStyle)) ?? cursorStyle
+        theme = (try? container.decode(String.self, forKey: .theme)) ?? theme
+        let opacity = (try? container.decode(Double.self, forKey: .backgroundOpacity)) ?? backgroundOpacity
+        backgroundOpacity = min(1, max(0.2, opacity))
+        blurLevel = (try? container.decode(BlurLevel.self, forKey: .blurLevel)) ?? blurLevel
+        hasCompletedOnboarding = (try? container.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? hasCompletedOnboarding
     }
 
     /// Render as a Ghostty config-file fragment.

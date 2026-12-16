@@ -9,6 +9,7 @@ import AppKit
 /// the other sheets use) because the icon picker needs to update
 /// selection state across many tile views on click — easier with
 /// instance methods than juggling captures.
+@MainActor
 final class WorkspaceEditor: NSObject {
 
     /// Static entry points so callers don't have to manage the editor

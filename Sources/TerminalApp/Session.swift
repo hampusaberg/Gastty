@@ -1,8 +1,12 @@
 import AppKit
 
 /// A tab in a window. Owns a tree of surfaces (one leaf per pane).
+@MainActor
 final class Session {
     let id = UUID()
+
+    // A background tab has no view in the window hierarchy.
+    weak var owner: TerminalWindowController?
 
     /// Root of the split tree. Single-pane sessions have a leaf root.
     var rootNode: SplitNode
@@ -27,8 +31,11 @@ final class Session {
     func scheduleTitleUpdate(to newTitle: String,
                              controller: TerminalWindowController) {
         pendingTitleUpdate?.cancel()
+        pendingTitleUpdate = nil
+        guard title != newTitle else { return }
         let item = DispatchWorkItem { [weak self, weak controller] in
             guard let self, let controller else { return }
+            self.pendingTitleUpdate = nil
             if self.titleLocked { return }
             self.title = newTitle
             controller.refreshSessionTitle(self)

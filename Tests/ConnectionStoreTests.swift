@@ -1,0 +1,256 @@
+import Foundation
+import XCTest
+
+final class ConnectionStoreTests: XCTestCase {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let workspace = UUID()
+    let recordID = UUID()
+
+    override func tearDownWithError() throws {
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    private func workspaceFile(_ id: UUID) throws -> URL {
+        let folder = directory.appendingPathComponent("workspaces").appendingPathComponent(id.uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("connections.json")
+    }
+
+    private var global: URL { directory.appendingPathComponent("connections.json") }
+
+    private var record: String {
+        #"{"id":"\#(recordID)","name":"Dev","host":"example.test","user":"alex","port":22}"#
+    }
+
+    private func load(_ others: [UUID] = []) -> ConnectionStore {
+        ConnectionStore(directory: directory, workspaceIDs: [workspace] + others) { [workspace] in workspace }
+    }
+
+    func testLegacyArrayAndV2MergeOncePreservingPlacement() throws {
+        let second = UUID()
+        let folder = UUID()
+        let first = try workspaceFile(workspace)
+        let placed = record.dropLast() + #","folderID":"\#(folder)"}"#
+        let v2 = """
+        {"version":2,"folders":[{"id":"\(folder)","name":"Work"}],"connections":[\(placed)]}
+        """
+        try Data(v2.utf8).write(to: first)
+        try Data("[\(record)]".utf8).write(to: workspaceFile(second))
+        for _ in 0..<2 {
+            let store = load([second])
+            XCTAssertEqual(store.allConnections.count, 1)
+            XCTAssertEqual(store.connections(in: folder).map(\.id), [recordID])
+            XCTAssertNil(store.allConnections.first?.folderID)
+            XCTAssertEqual(store.allConnections.first?.isJumphost, false)
+            XCTAssertEqual(store.workspaces(for: recordID), [workspace, second])
+        }
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: first)) as? [String: Any]
+        XCTAssertEqual(json?["version"] as? Int, 3)
+    }
+
+    func testUnknownAndInvalidWorkspacesSurviveMissingGlobal() throws {
+        let file = try workspaceFile(workspace)
+        for json in ["broken", #"{"version":4,"folders":[],"refs":[]}"#, #"{"version":3,"folders":[],"refs":[]}"#] {
+            let data = Data(json.utf8)
+            try data.write(to: file)
+            _ = load()
+            XCTAssertEqual(try Data(contentsOf: file), data)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: global.path))
+        }
+        try Data("broken".utf8).write(to: file)
+        load().addFolder(name: "New")
+        let files = try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+        let backup = try XCTUnwrap(files.first { $0.pathExtension.hasPrefix("backup-") })
+        XCTAssertEqual(try Data(contentsOf: backup), Data("broken".utf8))
+    }
+
+    func testBadGlobalPreventsDestructiveMigrationThenRetries() throws {
+        let file = try workspaceFile(workspace)
+        let original = Data("[\(record)]".utf8)
+        try original.write(to: file)
+        let bad = Data("invalid".utf8)
+        try bad.write(to: global)
+        let store = load()
+        let folder = store.addFolder(name: "New")
+        store.moveConnection(recordID, toFolder: folder.id, at: 0)
+        XCTAssertEqual(load().connections.map(\.id), [recordID])
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertEqual(try Data(contentsOf: global), bad)
+        let restored = SavedConnection(name: "Restored", host: "restored.test", user: "alex")
+        let json = String(decoding: try JSONEncoder().encode([restored]), as: UTF8.self)
+        try Data(#"{"version":1,"connections":\#(json)}"#.utf8).write(to: global)
+        store.flushPending()
+        XCTAssertNotEqual(try Data(contentsOf: file), original)
+        let recovered = load()
+        XCTAssertEqual(recovered.allConnections.map(\.id), [restored.id, recordID])
+        XCTAssertEqual(recovered.connections(in: folder.id).map(\.id), [recordID])
+    }
+
+    func testExplicitGlobalEditBacksUpFutureVersionAndFinishesMigration() throws {
+        let file = try workspaceFile(workspace)
+        let legacy = Data("[\(record)]".utf8)
+        try legacy.write(to: file)
+        let future = Data(#"{"version":2,"connections":[]}"#.utf8)
+        try future.write(to: global)
+        let store = load()
+        let folder = store.addFolder(name: "New")
+        store.moveConnection(recordID, toFolder: folder.id, at: 0)
+        XCTAssertEqual(try Data(contentsOf: global), future)
+        XCTAssertEqual(try Data(contentsOf: file), legacy)
+
+        var connection = try XCTUnwrap(store.allConnections.first)
+        connection.name = "Updated"
+        store.update(connection)
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let backup = try XCTUnwrap(files.first { $0.pathExtension.hasPrefix("backup-") })
+        XCTAssertEqual(try Data(contentsOf: backup), future)
+        XCTAssertEqual(load().connections(in: folder.id), [connection])
+    }
+
+    func testUnwritableGlobalKeepsV2RecordsThroughWorkspaceEdits() throws {
+        let file = try workspaceFile(workspace)
+        let original = Data(#"{"version":2,"folders":[],"connections":[\#(record)]}"#.utf8)
+        try original.write(to: file)
+        // A directory cannot be atomically replaced with a regular file.
+        try FileManager.default.createDirectory(at: global, withIntermediateDirectories: false)
+        let store = load()
+        store.addFolder(name: "New")
+        store.setWorkspaces([], for: recordID)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertEqual(load().connections.map(\.id), [recordID])
+        try FileManager.default.removeItem(at: global)
+        store.addFolder(name: "Recovered")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: global.path))
+        let rewritten = try Data(contentsOf: file)
+        XCTAssertNotEqual(rewritten, original)
+        let json = try JSONSerialization.jsonObject(with: rewritten) as? [String: Any]
+        XCTAssertEqual(json?["version"] as? Int, 3)
+        let recovered = load()
+        XCTAssertEqual(recovered.allConnections.map(\.id), [recordID])
+        XCTAssertTrue(recovered.connections.isEmpty)
+        XCTAssertEqual(recovered.folders.map(\.name), ["New", "Recovered"])
+    }
+
+    func testFlushPendingRetriesProtectedEditAndReportsOnceUntilRecovery() throws {
+        let fm = FileManager.default
+        let file = try workspaceFile(workspace)
+        try fm.createDirectory(at: global, withIntermediateDirectories: false)
+        var failures: [String] = []
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace], onSaveFailure: { path, backup in
+            failures.append(path)
+            XCTAssertNil(backup)
+        }) { [workspace] in workspace }
+        let added = SavedConnection(name: "Added", host: "two.test", user: "alex")
+        store.add(added)
+        store.addFolder(name: "Pending")
+        store.flushPending()
+        XCTAssertEqual(failures, [global.path])
+        XCTAssertFalse(fm.fileExists(atPath: file.path))
+
+        try fm.removeItem(at: global)
+        store.flushPending()
+        let recovered = load()
+        XCTAssertEqual(recovered.connections, [added])
+        XCTAssertEqual(recovered.folders.map(\.name), ["Pending"])
+        try fm.removeItem(at: file)
+        try fm.createDirectory(at: file, withIntermediateDirectories: false)
+        store.addFolder(name: "Another")
+        store.flushPending()
+        XCTAssertEqual(failures, [global.path, file.path])
+        try fm.removeItem(at: file)
+        store.flushPending()
+        XCTAssertEqual(load().folders.map(\.name), ["Pending", "Another"])
+    }
+
+    func testSymlinkedGlobalBacksUpAndUpdatesTargetWithoutReplacingLink() throws {
+        let fm = FileManager.default
+        _ = try workspaceFile(workspace)
+        let target = directory.appendingPathComponent("dotfile.json")
+        let invalid = Data("invalid".utf8)
+        try invalid.write(to: target)
+        try fm.createSymbolicLink(atPath: global.path, withDestinationPath: target.lastPathComponent)
+        let store = load()
+        var added = SavedConnection(name: "Added", host: "two.test", user: "alex")
+        store.add(added)
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: global.path), target.lastPathComponent)
+        let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let backup = try XCTUnwrap(files.first { $0.pathExtension.hasPrefix("backup-") })
+        XCTAssertEqual(try Data(contentsOf: backup), invalid)
+        XCTAssertEqual(load().connections, [added])
+
+        try fm.removeItem(at: target)
+        added.name = "Updated"
+        store.update(added)
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: global.path), target.lastPathComponent)
+        XCTAssertTrue(fm.fileExists(atPath: target.path))
+        XCTAssertEqual(load().connections, [added])
+    }
+
+    func testFailedGlobalWriteDoesNotCommitAddedOrRemovedRefs() throws {
+        let second = UUID()
+        let files = try [workspaceFile(workspace), workspaceFile(second)]
+        let original = SavedConnection(name: "First", host: "one.test", user: "alex")
+        let added = SavedConnection(name: "Added", host: "two.test", user: "alex")
+        let store = load([second])
+        store.add(original, toWorkspaces: [workspace, second])
+        store.add(added)
+        let before = try files.map { try Data(contentsOf: $0) }
+        let saved = try Data(contentsOf: global)
+        try FileManager.default.removeItem(at: global)
+        try FileManager.default.createDirectory(at: global, withIntermediateDirectories: false)
+
+        store.remove(added)
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, before)
+        store.removeFromAllWorkspaces(original)
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, before)
+        store.add(added, toWorkspaces: [workspace, second])
+        store.addFolder(name: "Retry")
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, before)
+
+        try FileManager.default.removeItem(at: global)
+        try saved.write(to: global)
+        XCTAssertEqual(load([second]).connections, [original, added])
+        store.addFolder(name: "Recovered")
+        let recovered = load([second])
+        XCTAssertEqual(recovered.connections, [added])
+        XCTAssertEqual(recovered.workspaces(for: added.id), [workspace, second])
+    }
+
+}
+
+extension ConnectionStoreTests {
+    func testIndexTracksUpdatesAndRemovals() throws {
+        _ = try workspaceFile(workspace)
+        let store = load()
+        let first = SavedConnection(name: "First", host: "one.test", user: "alex")
+        var second = SavedConnection(name: "Second", host: "two.test", user: "alex")
+        store.add(first)
+        XCTAssertEqual(store.connections, [first])
+        store.add(second)
+        store.moveConnection(second.id, toFolder: nil, at: 0)
+        XCTAssertEqual(store.rootConnections, [second, first])
+        second.name = "Changed"
+        store.update(second)
+        XCTAssertEqual(store.filtered(by: "CHANGED"), [second])
+        store.remove(first)
+        XCTAssertEqual(store.connections, [second])
+        store.removeFromAllWorkspaces(second)
+        XCTAssertTrue(store.connections.isEmpty)
+    }
+
+    func testDanglingReferencesAndCyclicFolderParents() throws {
+        let a = UUID()
+        let b = UUID()
+        let json = """
+        {"version":3,"folders":[{"id":"\(a)","name":"A","parentID":"\(b)"},
+        {"id":"\(b)","name":"B","parentID":"\(a)"}],"refs":[{"connectionID":"\(recordID)"}]}
+        """
+        try Data(json.utf8).write(to: workspaceFile(workspace))
+        let store = load()
+        XCTAssertTrue(store.connections.isEmpty)
+        XCTAssertTrue(store.wouldCreateCycle(moving: UUID(), into: a))
+        XCTAssertFalse(store.wouldCreateCycle(moving: a, into: nil))
+    }
+}

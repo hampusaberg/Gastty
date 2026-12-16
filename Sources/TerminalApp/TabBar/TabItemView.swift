@@ -120,6 +120,9 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
         let startInWindow = event.locationInWindow
         var didDrag = false
+        defer {
+            if didDrag { tabBar?.endDrag() }
+        }
 
         let mask: NSEvent.EventTypeMask = [.leftMouseUp, .leftMouseDragged]
         while let next = window?.nextEvent(matching: mask) {
@@ -138,11 +141,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
                 tabBar?.updateDrag(mouseLocationInWindow: curr)
 
             case .leftMouseUp:
-                if didDrag {
-                    tabBar?.endDrag()
-                } else {
-                    tabBar?.activate(session: session)
-                }
+                if !didDrag { tabBar?.activate(session: session) }
                 return
 
             default:

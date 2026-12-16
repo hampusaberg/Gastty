@@ -63,7 +63,7 @@ final class GhosttyRuntime: ObservableObject {
             // Most actions still no-op. We handle splits and goto-split so
             // the user's ⌘D / ⌘⇧D / ⌘[ / ⌘] (Ghostty's defaults) actually
             // create panes in our UI.
-            guard let surfacePtr = target.target.surface else { return true }
+            guard target.tag == GHOSTTY_TARGET_SURFACE, let surfacePtr = target.target.surface else { return true }
             guard let userdata = ghostty_surface_userdata(surfacePtr) else { return true }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
 
@@ -215,13 +215,15 @@ final class GhosttyRuntime: ObservableObject {
         ghostty_config_finalize(cfg)
         return cfg
     }
+}
 
+// Runtime callbacks dispatch UI work to the main queue before entering here.
+@MainActor
+extension GhosttyRuntime {
     // MARK: - Split & close routing
 
-    /// Find the TerminalWindowController that owns the session containing
-    /// `host`. We look it up via the AppDelegate's controller list rather
-    /// than walking up the view hierarchy because the surface may have just
-    /// been replaced in its parent and `host.window` could be stale.
+    /// Interactive actions require a visible surface. Close and title
+    /// notifications use session ownership so detached tabs still receive them.
     private func controllerHosting(_ host: SurfaceHostView) -> TerminalWindowController? {
         return host.window?.windowController as? TerminalWindowController
     }
@@ -268,8 +270,7 @@ final class GhosttyRuntime: ObservableObject {
     }
 
     func handleSurfaceClose(_ host: SurfaceHostView) {
-        guard let controller = controllerHosting(host) else { return }
-        controller.handleSurfaceClose(host)
+        host.session?.owner?.handleSurfaceClose(host)
     }
 
     func showSearch(from host: SurfaceHostView) {
@@ -291,7 +292,7 @@ final class GhosttyRuntime: ObservableObject {
 
     func updateTitle(from host: SurfaceHostView, to title: String) {
         guard let session = host.session,
-              let controller = controllerHosting(host) else { return }
+              let controller = session.owner else { return }
         // Respect a user rename — once the user double-clicks-renames a tab,
         // OSC titles from the shell shouldn't clobber the new name.
         if session.titleLocked { return }

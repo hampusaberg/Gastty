@@ -68,15 +68,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
         tabBar.translatesAutoresizingMaskIntoConstraints = false
         tabBar.delegate = self
-        root.addSubview(tabBar)
-
-        surfaceContainer.translatesAutoresizingMaskIntoConstraints = false
-        surfaceContainer.wantsLayer = true
-        surfaceContainer.layer?.backgroundColor = NSColor.clear.cgColor
-        root.addSubview(surfaceContainer)
-
-        tabBar.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.delegate = self
         // The workspace switcher inside the tab bar needs a window
         // reference to anchor its New / Edit workspace sheets.
         tabBar.workspaceSwitcher.ownerWindow = window
@@ -192,6 +183,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             }
             for sessionState in restoreState.sessions {
                 let session = Session(runtime: runtime, restoring: sessionState)
+                session.owner = self
                 tabBar.add(session: session, activate: false)
             }
             if !restoreState.sessions.isEmpty {
@@ -213,6 +205,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     @discardableResult
     func addNewSession(title: String = "Gastty", command: String? = nil) -> Session {
         let session = Session(runtime: runtime, title: title, command: command)
+        session.owner = self
         tabBar.add(session: session, activate: true)
         // setActive (inside tabBar.add) routes through TabBarDelegate, which
         // installs the surface view for us — no manual install needed here.
@@ -310,7 +303,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
                 isSidebarVisible ? sidebarOpenWidth : 0
         }, completionHandler: { [weak self] in
             guard let self else { return }
-            if !self.isSidebarVisible {
+            DispatchQueue.main.async {
+                guard !self.isSidebarVisible else { return }
                 self.sidebar.isHidden = true
                 self.sidebarSeparator.isHidden = true
             }
@@ -349,6 +343,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - Surface plumbing
 
     private func installSurfaceView(for session: Session) {
+        if !searchBar.isHidden { searchBar.dismiss(restoreFocus: false) }
         NSLayoutConstraint.deactivate(activeSurfaceConstraints)
         surfaceContainer.subviews.forEach { $0.removeFromSuperview() }
         let view = session.renderTreeView()
@@ -374,6 +369,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - Search
 
     func showSearchBar(for host: SurfaceHostView) {
+        guard host.window === window, host.session === tabBar.activeSession else { return }
         searchBar.present(over: host)
     }
 
@@ -395,7 +391,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// Called after `session.title` changes so the tab UI + window title
     /// stay in sync with whatever the shell set.
     func refreshSessionTitle(_ session: Session) {
-        tabBar.refreshTitles()
+        tabBar.refreshTitle(for: session)
         if tabBar.activeSession?.id == session.id {
             window?.title = session.title
         }
@@ -519,6 +515,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// so the libghostty focus state is always synced with what the
     /// user sees.
     func refreshSurfaceFocus() {
+        // AppKit uses a shared field editor for Find and inline tab renaming.
+        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor { return }
         guard let active = tabBar.activeSession else { return }
         if let surface = active.activeSurface.surface {
             ghostty_surface_set_focus(surface, true)
@@ -526,22 +524,5 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         // Also kick AppKit into making the surface view the
         // firstResponder so keyDown events route correctly.
         window?.makeFirstResponder(active.activeSurface)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        if let app = NSApp.delegate as? AppDelegate {
-            app.purge(self)
-            // If this was the last terminal window, quit the app. Without
-            // this an open Settings/Connections window would keep the
-            // process alive even after the user closed every terminal.
-            let remaining = NSApp.windows.contains { other in
-                other !== window
-                    && other.windowController is TerminalWindowController
-                    && other.isVisible
-            }
-            if !remaining {
-                DispatchQueue.main.async { NSApp.terminate(nil) }
-            }
-        }
     }
 }

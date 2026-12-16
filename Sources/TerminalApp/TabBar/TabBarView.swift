@@ -1,5 +1,6 @@
 import AppKit
 
+@MainActor
 protocol TabBarDelegate: AnyObject {
     func tabBar(_ bar: TabBarView, didActivate session: Session)
     func tabBar(_ bar: TabBarView, didRequestCloseOf session: Session)
@@ -148,7 +149,9 @@ final class TabBarView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -280,9 +283,8 @@ final class TabBarView: NSView {
         items[session.id] = item
         stack.addArrangedSubview(item)
         applySizeConstraints(to: item)
-        if activate { setActive(session: session) }
         updateVisibility()
-        scrollActiveTabIntoView()
+        if activate { setActive(session: session) }
     }
 
     func remove(session: Session) {
@@ -290,7 +292,12 @@ final class TabBarView: NSView {
         if let constraints = itemSizeConstraints.removeValue(forKey: session.id) {
             NSLayoutConstraint.deactivate(constraints)
         }
-        stack.removeArrangedSubview(item)
+        if let drag = dragSession, drag.item === item {
+            // The lifted item is no longer an arranged subview.
+            clearPlaceholder(for: drag)
+        } else {
+            stack.removeArrangedSubview(item)
+        }
         item.removeFromSuperview()
         items.removeValue(forKey: session.id)
         sessions.removeAll { $0.id == session.id }
@@ -306,10 +313,15 @@ final class TabBarView: NSView {
     }
 
     func setActive(session: Session) {
-        activeSession = session
-        for (id, item) in items {
-            item.isActive = (id == session.id)
+        guard let item = items[session.id] else { return }
+        if activeSession === session {
+            window?.makeFirstResponder(session.activeSurface)
+            scrollActiveTabIntoView()
+            return
         }
+        if let previous = activeSession { items[previous.id]?.isActive = false }
+        activeSession = session
+        item.isActive = true
         delegate?.tabBar(self, didActivate: session)
         scrollActiveTabIntoView()
     }
@@ -330,7 +342,7 @@ final class TabBarView: NSView {
         setActive(session: sessions[next])
     }
 
-    func refreshTitles() { items.values.forEach { $0.refreshTitle() } }
+    func refreshTitle(for session: Session) { items[session.id]?.refreshTitle() }
 
     func move(session: Session, to index: Int) {
         guard let currentIndex = sessions.firstIndex(where: { $0.id == session.id }) else { return }
@@ -358,7 +370,9 @@ final class TabBarView: NSView {
 
     // MARK: - Lifted drag (called by TabItemView during mouseDown loop)
 
+    @MainActor
     private final class DragSession {
+        var settling = false
         let item: TabItemView
         let placeholder: NSView
         let mouseStartInBar: NSPoint
@@ -390,7 +404,12 @@ final class TabBarView: NSView {
     /// `self` (the tab bar) so it floats above the scroll view rather than
     /// being clipped by it.
     func beginDrag(_ item: TabItemView, mouseLocationInWindow: NSPoint) {
-        guard let stackIndex = stack.arrangedSubviews.firstIndex(of: item) else { return }
+        if let previous = dragSession, previous.settling {
+            finishDrag(previous)
+            // Resolve the reinserted item's stack frame before converting it.
+            layoutSubtreeIfNeeded()
+        }
+        guard dragSession == nil, let stackIndex = stack.arrangedSubviews.firstIndex(of: item) else { return }
         let originalSize = item.bounds.size
         let frameInBar = item.convert(item.bounds, to: self)
         let mouseInBar = convert(mouseLocationInWindow, from: nil)
@@ -432,7 +451,7 @@ final class TabBarView: NSView {
     }
 
     func updateDrag(mouseLocationInWindow: NSPoint) {
-        guard let drag = dragSession else { return }
+        guard let drag = dragSession, !drag.settling else { return }
         lastDragMouseInWindow = mouseLocationInWindow
         let inBar = convert(mouseLocationInWindow, from: nil)
         let dx = inBar.x - drag.mouseStartInBar.x
@@ -491,10 +510,14 @@ final class TabBarView: NSView {
             return
         }
         if autoScrollTimer != nil { return }
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.autoScrollTick()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            MainActor.assumeIsolated { self.autoScrollTick() }
         }
-        RunLoop.current.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .common)
         autoScrollTimer = timer
     }
 
@@ -513,8 +536,8 @@ final class TabBarView: NSView {
     }
 
     func endDrag() {
-        guard let drag = dragSession else { return }
-        dragSession = nil
+        guard let drag = dragSession, !drag.settling else { return }
+        drag.settling = true
         setAutoScroll(direction: 0)
         let targetFrame = drag.placeholder.convert(drag.placeholder.bounds, to: self)
 
@@ -523,31 +546,39 @@ final class TabBarView: NSView {
             ctx.allowsImplicitAnimation = true
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             drag.item.animator().frame = targetFrame
-        }, completionHandler: { [weak self, weak placeholder = drag.placeholder] in
-            guard let self, let placeholder,
-                  let stackIndex = self.stack.arrangedSubviews.firstIndex(of: placeholder) else {
-                drag.item.removeFromSuperview()
-                return
-            }
-
-            NSLayoutConstraint.deactivate(self.placeholderSizeConstraints)
-            self.placeholderSizeConstraints.removeAll()
-            self.stack.removeArrangedSubview(placeholder)
-            placeholder.removeFromSuperview()
-
-            drag.item.removeFromSuperview()
-            drag.item.layer?.shadowOpacity = 0
-            drag.item.layer?.zPosition = 0
-            drag.item.translatesAutoresizingMaskIntoConstraints = false
-            self.stack.insertArrangedSubview(drag.item, at: stackIndex)
-            self.applySizeConstraints(to: drag.item)
-
-            if let logicalIndex = self.sessions.firstIndex(where: { $0.id == drag.item.session.id }),
-               logicalIndex != stackIndex {
-                let s = self.sessions.remove(at: logicalIndex)
-                self.sessions.insert(s, at: stackIndex)
-            }
+        }, completionHandler: { [weak self] in
+            guard let self else { return }
+            DispatchQueue.main.async { self.finishDrag(drag) }
         })
+    }
+
+    private func clearPlaceholder(for drag: DragSession) {
+        setAutoScroll(direction: 0)
+        dragSession = nil
+        NSLayoutConstraint.deactivate(placeholderSizeConstraints)
+        placeholderSizeConstraints.removeAll()
+        stack.removeArrangedSubview(drag.placeholder)
+        drag.placeholder.removeFromSuperview()
+    }
+
+    private func finishDrag(_ drag: DragSession) {
+        // A close or a newer drag can supersede this animation.
+        guard dragSession === drag,
+              let stackIndex = stack.arrangedSubviews.firstIndex(of: drag.placeholder),
+              let logicalIndex = sessions.firstIndex(where: { $0 === drag.item.session }) else { return }
+        clearPlaceholder(for: drag)
+        drag.item.layer?.removeAllAnimations()
+        drag.item.removeFromSuperview()
+        drag.item.layer?.shadowOpacity = 0
+        drag.item.layer?.zPosition = 0
+        drag.item.translatesAutoresizingMaskIntoConstraints = false
+        stack.insertArrangedSubview(drag.item, at: stackIndex)
+        applySizeConstraints(to: drag.item)
+
+        if logicalIndex != stackIndex {
+            let session = sessions.remove(at: logicalIndex)
+            sessions.insert(session, at: stackIndex)
+        }
     }
 
     /// Keep the bar visible whenever there's at least one tab so the user

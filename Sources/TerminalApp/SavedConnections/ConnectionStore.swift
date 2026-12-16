@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OSLog
 
 /// Process-wide store of saved connections + per-workspace folders.
 ///
@@ -16,8 +17,7 @@ import Foundation
 ///     root). A single connection can have refs in many workspaces.
 ///
 /// Migration: existing v2 layout stored `{ folders, connections }` per
-/// workspace with no global file. On first launch with v3 code,
-/// `migrateIfNeeded` collects all per-workspace connections into the new
+/// workspace with no global file. Loading merges legacy records into the
 /// global file and rewrites each workspace's `connections.json` as
 /// `{ folders, refs }` derived from the old `folderID` on each
 /// connection. Pre-workspace users go through the workspace migration
@@ -35,7 +35,22 @@ final class ConnectionStore {
     /// Every saved connection that exists anywhere, identified by
     /// `SavedConnection.id`. Reused across workspaces (one record, many
     /// references).
-    private(set) var allConnections: [SavedConnection] = []
+    private(set) var allConnections: [SavedConnection] = [] {
+        didSet { indicesByID = nil }
+    }
+
+    // Build once per edit, including bulk migration. As with first(where:),
+    // the first occurrence wins if an old file contains duplicate IDs.
+    private var indicesByID: [UUID: Int]?
+
+    private func resolve(_ ref: WorkspaceConnectionRef) -> SavedConnection? {
+        if indicesByID == nil {
+            indicesByID = Dictionary(allConnections.indices.map { (allConnections[$0].id, $0) },
+                                     uniquingKeysWith: { first, _ in first })
+        }
+        guard let index = indicesByID?[ref.connectionID] else { return nil }
+        return allConnections[index]
+    }
 
     // MARK: - Per-workspace state
 
@@ -53,7 +68,7 @@ final class ConnectionStore {
 
     /// All folders in the active workspace, in display order (flat).
     var folders: [ConnectionFolder] {
-        foldersByWorkspace[WorkspaceStore.shared.activeID] ?? []
+        foldersByWorkspace[activeWorkspaceID()] ?? []
     }
 
     /// Top-level folders in the active workspace (parentID == nil).
@@ -71,8 +86,9 @@ final class ConnectionStore {
     func wouldCreateCycle(moving folderID: UUID, into targetID: UUID?) -> Bool {
         guard let targetID else { return false }
         var current: UUID? = targetID
+        var visited = Set<UUID>()
         while let cur = current {
-            if cur == folderID { return true }
+            if cur == folderID || !visited.insert(cur).inserted { return true }
             current = folders.first(where: { $0.id == cur })?.parentID
         }
         return false
@@ -82,26 +98,24 @@ final class ConnectionStore {
     /// the sidebar and Quick Connect. (Settings can now also surface
     /// `allConnections` for cross-workspace management.)
     var connections: [SavedConnection] {
-        let refs = refsByWorkspace[WorkspaceStore.shared.activeID] ?? []
-        return refs.compactMap { ref in
-            allConnections.first(where: { $0.id == ref.connectionID })
-        }
+        let refs = refsByWorkspace[activeWorkspaceID()] ?? []
+        return refs.compactMap(resolve)
     }
 
     /// Active-workspace connections that aren't placed in any folder.
     var rootConnections: [SavedConnection] {
-        let refs = refsByWorkspace[WorkspaceStore.shared.activeID] ?? []
+        let refs = refsByWorkspace[activeWorkspaceID()] ?? []
         return refs
             .filter { $0.folderID == nil }
-            .compactMap { ref in allConnections.first(where: { $0.id == ref.connectionID }) }
+            .compactMap(resolve)
     }
 
     /// Active-workspace connections placed in the given folder.
     func connections(in folderID: UUID) -> [SavedConnection] {
-        let refs = refsByWorkspace[WorkspaceStore.shared.activeID] ?? []
+        let refs = refsByWorkspace[activeWorkspaceID()] ?? []
         return refs
             .filter { $0.folderID == folderID }
-            .compactMap { ref in allConnections.first(where: { $0.id == ref.connectionID }) }
+            .compactMap(resolve)
     }
 
     func folder(with id: UUID) -> ConnectionFolder? {
@@ -145,14 +159,13 @@ final class ConnectionStore {
         record.folderID = nil  // legacy field — placement lives in refs
         allConnections.append(record)
 
-        let targets = toWorkspaces ?? [WorkspaceStore.shared.activeID]
+        let targets = toWorkspaces ?? [activeWorkspaceID()]
         for wsID in targets {
             var refs = refsByWorkspace[wsID] ?? []
             refs.append(WorkspaceConnectionRef(connectionID: record.id, folderID: nil))
             refsByWorkspace[wsID] = refs
-            saveWorkspace(wsID)
         }
-        saveGlobal()
+        persist(targets, globalChanged: true)
         notify()
     }
 
@@ -163,7 +176,7 @@ final class ConnectionStore {
         var record = connection
         record.folderID = nil
         allConnections[idx] = record
-        saveGlobal()
+        persist(globalChanged: true)
         notify()
     }
 
@@ -172,16 +185,16 @@ final class ConnectionStore {
     /// global record. (Use `removeFromAllWorkspaces` to skip the
     /// per-workspace nuance and delete everywhere unconditionally.)
     func remove(_ connection: SavedConnection) {
-        let activeID = WorkspaceStore.shared.activeID
+        let activeID = activeWorkspaceID()
         var refs = refsByWorkspace[activeID] ?? []
         refs.removeAll { $0.connectionID == connection.id }
         refsByWorkspace[activeID] = refs
-        saveWorkspace(activeID)
 
-        if workspaces(for: connection.id).isEmpty {
+        let deleteRecord = workspaces(for: connection.id).isEmpty
+        if deleteRecord {
             allConnections.removeAll { $0.id == connection.id }
-            saveGlobal()
         }
+        persist([activeID], globalChanged: deleteRecord)
         notify()
     }
 
@@ -189,15 +202,12 @@ final class ConnectionStore {
     /// from the global list. Used by the Connections settings when the
     /// user explicitly deletes a connection.
     func removeFromAllWorkspaces(_ connection: SavedConnection) {
-        for wsID in refsByWorkspace.keys {
-            if var refs = refsByWorkspace[wsID], refs.contains(where: { $0.connectionID == connection.id }) {
-                refs.removeAll { $0.connectionID == connection.id }
-                refsByWorkspace[wsID] = refs
-                saveWorkspace(wsID)
-            }
+        let targets = workspaces(for: connection.id)
+        for wsID in targets {
+            refsByWorkspace[wsID]?.removeAll { $0.connectionID == connection.id }
         }
         allConnections.removeAll { $0.id == connection.id }
-        saveGlobal()
+        persist(targets, globalChanged: true)
         notify()
     }
 
@@ -206,7 +216,7 @@ final class ConnectionStore {
     func moveConnection(_ connectionID: UUID,
                         toFolder folder: UUID?,
                         at index: Int) {
-        let wsID = WorkspaceStore.shared.activeID
+        let wsID = activeWorkspaceID()
         var refs = refsByWorkspace[wsID] ?? []
         guard let currentIdx = refs.firstIndex(where: { $0.connectionID == connectionID }) else { return }
         var moved = refs.remove(at: currentIdx)
@@ -223,7 +233,7 @@ final class ConnectionStore {
         }
         refs.insert(moved, at: insertion)
         refsByWorkspace[wsID] = refs
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
     }
 
@@ -240,14 +250,13 @@ final class ConnectionStore {
             var refs = refsByWorkspace[wsID] ?? []
             refs.append(WorkspaceConnectionRef(connectionID: connectionID, folderID: nil))
             refsByWorkspace[wsID] = refs
-            saveWorkspace(wsID)
         }
         for wsID in toRemove {
             var refs = refsByWorkspace[wsID] ?? []
             refs.removeAll { $0.connectionID == connectionID }
             refsByWorkspace[wsID] = refs
-            saveWorkspace(wsID)
         }
+        persist(toAdd.union(toRemove))
         notify()
     }
 
@@ -256,27 +265,27 @@ final class ConnectionStore {
     @discardableResult
     func addFolder(name: String, parentID: UUID? = nil) -> ConnectionFolder {
         let folder = ConnectionFolder(name: name, parentID: parentID)
-        let wsID = WorkspaceStore.shared.activeID
+        let wsID = activeWorkspaceID()
         var folders = foldersByWorkspace[wsID] ?? []
         folders.append(folder)
         foldersByWorkspace[wsID] = folders
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
         return folder
     }
 
     func renameFolder(_ folderID: UUID, to name: String) {
-        let wsID = WorkspaceStore.shared.activeID
+        let wsID = activeWorkspaceID()
         guard var folders = foldersByWorkspace[wsID],
               let idx = folders.firstIndex(where: { $0.id == folderID }) else { return }
         folders[idx].name = name
         foldersByWorkspace[wsID] = folders
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
     }
 
     func removeFolder(_ folderID: UUID) {
-        let wsID = WorkspaceStore.shared.activeID
+        let wsID = activeWorkspaceID()
         let newParent = foldersByWorkspace[wsID]?.first(where: { $0.id == folderID })?.parentID
         if var folders = foldersByWorkspace[wsID] {
             // Re-parent direct sub-folders to the deleted folder's parent.
@@ -293,12 +302,12 @@ final class ConnectionStore {
             }
             refsByWorkspace[wsID] = refs
         }
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
     }
 
     func moveFolder(_ folderID: UUID, toParent parentID: UUID?, at index: Int) {
-        let wsID = WorkspaceStore.shared.activeID
+        let wsID = activeWorkspaceID()
         guard var folders = foldersByWorkspace[wsID],
               let currentIdx = folders.firstIndex(where: { $0.id == folderID }) else { return }
         // Refuse to create a cycle (e.g. dragging a folder into its own sub-folder).
@@ -314,14 +323,36 @@ final class ConnectionStore {
         }
         folders.insert(folder, at: insertion)
         foldersByWorkspace[wsID] = folders
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
     }
 
     // MARK: - Init
 
-    private init() {
-        loadAll()
+    private let directory: URL?
+    private let activeWorkspaceID: () -> UUID
+    private var protectedFiles: Set<URL> = []
+
+    // Includes unmigrated legacy workspaces and any edits awaiting a retry.
+    private var pendingWorkspaces: Set<UUID> = []
+    private enum GlobalSave { case migration, edit }
+    private var pendingGlobalSave: GlobalSave?
+    private var reportedFailure = false
+    private let onSaveFailure: (String, URL?) -> Void
+
+    init(directory: URL?, workspaceIDs: [UUID],
+         onSaveFailure: @escaping (String, URL?) -> Void = { _, _ in },
+         activeWorkspaceID: @escaping () -> UUID) {
+        self.directory = directory
+        self.onSaveFailure = onSaveFailure
+        self.activeWorkspaceID = activeWorkspaceID
+        loadAll(workspaceIDs)
+    }
+
+    private convenience init() {
+        let store = WorkspaceStore.shared
+        self.init(directory: Self.supportDir(), workspaceIDs: store.workspaces.map(\.id),
+                  onSaveFailure: Self.showSaveFailure) { store.activeID }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(activeWorkspaceDidSwitch(_:)),
@@ -355,6 +386,7 @@ final class ConnectionStore {
             foldersByWorkspace[wsID] = []
         }
         for wsID in refsByWorkspace.keys where !known.contains(wsID) {
+            pendingWorkspaces.remove(wsID)
             refsByWorkspace[wsID] = nil
             foldersByWorkspace[wsID] = nil
         }
@@ -363,77 +395,120 @@ final class ConnectionStore {
 
     // MARK: - Load / save
 
-    /// On startup, run the v2 → v3 migration if any workspace still has
-    /// an old-format file, then load both the global connections list
-    /// and every workspace's refs/folders into memory.
-    private func loadAll() {
-        migrateIfNeeded()
-        loadGlobal()
-        for ws in WorkspaceStore.shared.workspaces {
-            loadWorkspace(ws.id)
+    // A missing file is normal. Keep unreadable and unknown formats intact
+    // at startup and preserve a copy before an explicit edit replaces one.
+    private func read(_ url: URL) -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        } catch {
+            protectedFiles.insert(url)
+            return nil
         }
     }
 
-    private func loadGlobal() {
-        guard let url = globalURL(),
-              let data = try? Data(contentsOf: url),
-              let payload = try? JSONDecoder().decode(GlobalConnectionsFile.self, from: data) else {
-            return
+    private func loadAll(_ workspaceIDs: [UUID]) {
+        guard let global = globalURL() else { return }
+        let decoder = JSONDecoder()
+        if let data = read(global) {
+            if let file = try? decoder.decode(GlobalConnectionsFile.self, from: data), file.version == 1 {
+                allConnections = file.connections
+            } else {
+                protectedFiles.insert(global)
+            }
         }
-        allConnections = payload.connections
-    }
 
-    private func loadWorkspace(_ id: UUID) {
-        guard let url = workspaceURL(id),
-              let data = try? Data(contentsOf: url) else {
+        var known = Set(allConnections.map(\.id))
+        for id in workspaceIDs {
             foldersByWorkspace[id] = []
             refsByWorkspace[id] = []
-            return
-        }
-        if let v3 = try? JSONDecoder().decode(WorkspaceConnectionsFileV3.self, from: data) {
-            foldersByWorkspace[id] = v3.folders
-            refsByWorkspace[id] = v3.refs
-            return
-        }
-        // Fallback: file is still in v2 format (migration didn't fully
-        // complete for this workspace — e.g. we crashed between
-        // writing global and per-workspace files). Decode as v2 in
-        // place, harvest any missing connection records into the
-        // global list, and rewrite as v3.
-        if let v2 = try? JSONDecoder().decode(WorkspaceConnectionsFileV2.self, from: data) {
-            foldersByWorkspace[id] = v2.folders
+            guard let url = workspaceURL(id), let data = read(url) else { continue }
+            if let file = try? decoder.decode(WorkspaceConnectionsFileV3.self, from: data), file.version == 3 {
+                foldersByWorkspace[id] = file.folders
+                refsByWorkspace[id] = file.refs
+                continue
+            }
+            let records: [SavedConnection]
+            if let file = try? decoder.decode(WorkspaceConnectionsFileV2.self, from: data), file.version == 2 {
+                foldersByWorkspace[id] = file.folders
+                records = file.connections
+            } else if let array = try? decoder.decode([SavedConnection].self, from: data) {
+                records = array
+            } else {
+                protectedFiles.insert(url)
+                continue
+            }
+
             var refs: [WorkspaceConnectionRef] = []
-            for var conn in v2.connections {
-                let folder = conn.folderID
-                conn.folderID = nil
-                if !allConnections.contains(where: { $0.id == conn.id }) {
-                    allConnections.append(conn)
+            for var record in records {
+                refs.append(WorkspaceConnectionRef(connectionID: record.id, folderID: record.folderID))
+                record.folderID = nil
+                if known.insert(record.id).inserted {
+                    allConnections.append(record)
                 }
-                refs.append(WorkspaceConnectionRef(connectionID: conn.id, folderID: folder))
             }
             refsByWorkspace[id] = refs
-            saveWorkspace(id)
-            saveGlobal()
-            return
+            pendingWorkspaces.insert(id)
         }
-        foldersByWorkspace[id] = []
-        refsByWorkspace[id] = []
+
+        if !pendingWorkspaces.isEmpty {
+            pendingGlobalSave = .migration
+            flushPending()
+        }
     }
 
-    private func saveGlobal() {
-        guard let url = globalURL() else { return }
-        let payload = GlobalConnectionsFile(version: 1, connections: allConnections)
-        write(payload, to: url)
+    private func persist(_ workspaces: Set<UUID> = [], globalChanged: Bool = false) {
+        pendingWorkspaces.formUnion(workspaces)
+        if globalChanged { pendingGlobalSave = .edit }
+        flushPending()
     }
 
-    private func saveWorkspace(_ id: UUID) {
-        guard let url = workspaceURL(id) else { return }
+    /// Keep records and refs pending together, including the intent of an
+    /// explicit edit if the first attempt to replace a protected file failed.
+    func flushPending() {
+        if let pendingGlobalSave {
+            guard saveGlobal(pendingGlobalSave) else { return }
+            self.pendingGlobalSave = nil
+        }
+        for id in pendingWorkspaces where saveWorkspace(id) {
+            pendingWorkspaces.remove(id)
+        }
+        if pendingWorkspaces.isEmpty { reportedFailure = false }
+    }
+
+    private func saveGlobal(_ reason: GlobalSave) -> Bool {
+        guard let url = globalURL() else { return deferSave(nil, "No Application Support directory") }
+        var records = allConnections
+        if reason == .migration, protectedFiles.contains(url) {
+            // A migration cannot replace an unknown format. If the user
+            // repaired the file, merge it with the same precedence as loadAll.
+            do {
+                let data = try Data(contentsOf: url)
+                let file = try JSONDecoder().decode(GlobalConnectionsFile.self, from: data)
+                guard file.version == 1 else { return deferSave(url, "Unsupported global file version") }
+                let known = Set(file.connections.map(\.id))
+                records = file.connections + records.filter { !known.contains($0.id) }
+            } catch CocoaError.fileReadNoSuchFile {
+                // The user removed the protected file. Migration can proceed.
+            } catch {
+                return deferSave(url, error.localizedDescription)
+            }
+        }
+        let payload = GlobalConnectionsFile(version: 1, connections: records)
+        guard write(payload, to: url) else { return false }
+        allConnections = records
+        return true
+    }
+
+    private func saveWorkspace(_ id: UUID) -> Bool {
+        guard let url = workspaceURL(id) else { return deferSave(nil, "No Application Support directory") }
         let payload = WorkspaceConnectionsFileV3(
             version: 3,
             folders: foldersByWorkspace[id] ?? [],
             refs: refsByWorkspace[id] ?? []
         )
-        write(payload, to: url)
+        return write(payload, to: url)
     }
 
     private func notify() {
@@ -473,11 +548,11 @@ final class ConnectionStore {
     }
 
     private func globalURL() -> URL? {
-        Self.supportDir()?.appendingPathComponent("connections.json")
+        directory?.appendingPathComponent("connections.json")
     }
 
     private func workspaceURL(_ id: UUID) -> URL? {
-        guard let base = Self.supportDir() else { return nil }
+        guard let base = directory else { return nil }
         let dir = base
             .appendingPathComponent("workspaces", isDirectory: true)
             .appendingPathComponent(id.uuidString, isDirectory: true)
@@ -485,69 +560,73 @@ final class ConnectionStore {
         return dir.appendingPathComponent("connections.json")
     }
 
-    private func write<T: Codable>(_ value: T, to url: URL) {
+    // Atomic writes replace the last path component. Follow even dangling
+    // links, which resolvingSymlinksInPath() can leave unresolved.
+    private func writeTarget(_ url: URL) throws -> (url: URL, exists: Bool) {
+        let fm = FileManager.default
+        var target = url.resolvingSymlinksInPath()
+        for _ in 0...MAXSYMLINKS {
+            let attributes: [FileAttributeKey: Any]
+            do {
+                attributes = try fm.attributesOfItem(atPath: target.path)
+            } catch CocoaError.fileReadNoSuchFile {
+                return (target, false)
+            }
+            switch attributes[.type] as? FileAttributeType {
+            case .typeRegular:
+                return (target, true)
+            case .typeSymbolicLink:
+                let path = try fm.destinationOfSymbolicLink(atPath: target.path)
+                target = URL(fileURLWithPath: path, relativeTo: target.deletingLastPathComponent()).absoluteURL
+            default:
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "Not a regular file at \(target.path)"])
+            }
+        }
+        throw POSIXError(.ELOOP)
+    }
+
+    private func write<T: Encodable>(_ value: T, to url: URL) -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(value) {
-            try? data.write(to: url, options: .atomic)
+        var backup: URL?
+        do {
+            let data = try encoder.encode(value)
+            let target = try writeTarget(url)
+            if protectedFiles.contains(url), target.exists {
+                let copy = target.url.appendingPathExtension("backup-\(UUID().uuidString)")
+                try FileManager.default.copyItem(at: target.url, to: copy)
+                backup = copy
+                os_log("Backed up connections to %{public}@", type: .default, copy.path)
+            }
+            try data.write(to: target.url, options: .atomic)
+            protectedFiles.remove(url)
+            return true
+        } catch {
+            return deferSave(url, error.localizedDescription, backup: backup)
         }
     }
 
-    // MARK: - Migration
-
-    /// One-shot v2 → v3 migration. Detected by the absence of the
-    /// global connections.json: in v2 there was no global file, in v3
-    /// it always exists (even if it only contains an empty array). If
-    /// the global file exists we're already on v3 and skip.
-    private func migrateIfNeeded() {
-        guard let global = globalURL() else { return }
-        if FileManager.default.fileExists(atPath: global.path) { return }
-
-        let fm = FileManager.default
-        var migratedConnections: [SavedConnection] = []
-        var migratedRefs: [UUID: [WorkspaceConnectionRef]] = [:]
-        var migratedFolders: [UUID: [ConnectionFolder]] = [:]
-
-        for ws in WorkspaceStore.shared.workspaces {
-            guard let url = workspaceURL(ws.id),
-                  fm.fileExists(atPath: url.path),
-                  let data = try? Data(contentsOf: url) else { continue }
-            // v2 files have `connections: [SavedConnection]`. v3 files
-            // have `refs: [WorkspaceConnectionRef]`. If the v2 decode
-            // fails (already v3 or empty), skip.
-            guard let v2 = try? JSONDecoder().decode(WorkspaceConnectionsFileV2.self, from: data),
-                  v2.version <= 2 else { continue }
-
-            var workspaceRefs: [WorkspaceConnectionRef] = []
-            for var conn in v2.connections {
-                let folder = conn.folderID
-                conn.folderID = nil
-                migratedConnections.append(conn)
-                workspaceRefs.append(WorkspaceConnectionRef(connectionID: conn.id,
-                                                             folderID: folder))
-            }
-            migratedFolders[ws.id] = v2.folders
-            migratedRefs[ws.id] = workspaceRefs
+    private func deferSave(_ url: URL?, _ reason: String, backup: URL? = nil) -> Bool {
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
+        let path = url?.path ?? "~/Library/Application Support/\(bundleID)/connections.json"
+        NSLog("Deferred saving connections at %@: %@", path, reason)
+        if !reportedFailure {
+            reportedFailure = true
+            onSaveFailure(path, backup)
         }
+        return false
+    }
 
-        // Write global FIRST. The presence of the global file is what
-        // gates re-running migration; if we crash between writes, the
-        // global already-exists guard kicks in next launch and
-        // `loadWorkspace` falls back to v2 for any per-workspace file
-        // still in the old format (see fallback in `loadWorkspace`).
-        let payload = GlobalConnectionsFile(version: 1, connections: migratedConnections)
-        write(payload, to: global)
-
-        // Now overwrite each workspace's file in v3 format.
-        for ws in WorkspaceStore.shared.workspaces {
-            if let url = workspaceURL(ws.id) {
-                let v3 = WorkspaceConnectionsFileV3(
-                    version: 3,
-                    folders: migratedFolders[ws.id] ?? [],
-                    refs: migratedRefs[ws.id] ?? []
-                )
-                write(v3, to: url)
-            }
+    private static func showSaveFailure(path: String, backup: URL?) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Gastty couldn’t write your saved connection changes."
+            alert.informativeText = "File: \(path)"
+            if let backup { alert.informativeText += "\nBackup: \(backup.path)" }
+            alert.informativeText += "\n\nGastty will retry on the next edit and when you quit. "
+                + "If saving still fails, you’ll lose unsaved changes when you quit."
+            alert.runModal()
         }
     }
 }

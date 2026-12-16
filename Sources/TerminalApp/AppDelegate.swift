@@ -9,6 +9,7 @@ import Sparkle
 /// We do menus and windows in AppKit (not SwiftUI's `.commands` / `WindowGroup`)
 /// because SwiftUI's window machinery doesn't give us reliable control over
 /// the responder chain plumbing needed for custom tab bars and panels.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var controllers: [TerminalWindowController] = []
@@ -49,6 +50,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         userDriverDelegate: nil
     )
     #endif
+
+    override init() {
+        super.init()
+        // SwiftUI can proxy NSApp.delegate. Observe closes directly and use
+        // the controller list so minimized and hidden windows stay alive.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(terminalWindowWillClose(_:)),
+            name: NSWindow.willCloseNotification,
+            object: nil
+        )
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -125,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // monitor stays running for the whole session and surfaces
         // event-tap interceptors as they happen.
         pendingConflictDiagnostics = conflictDetector.scanForKnownConflicts()
+        flushPendingConflictsIfPossible()
         conflictDetector.startBehaviouralMonitoring()
         NotificationCenter.default.addObserver(
             self,
@@ -202,9 +216,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for (idx, frame) in frames.enumerated() where idx < controllers.count {
             controllers[idx].window?.setFrame(frame, display: true)
         }
-        // Old windows close through the normal path; the `remaining`
-        // check in `TerminalWindowController.windowWillClose` sees the
-        // freshly-opened new workspace windows and skips the terminate.
+        // The old controllers are no longer in the active set, so their
+        // close notifications cannot terminate the new workspace.
         for old in oldControllers {
             old.window?.close()
         }
@@ -510,13 +523,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // The Connections window doesn't count — quit only when the user
         // explicitly closes terminal windows.
-        let terminalWindowsRemaining = NSApp.windows.contains { window in
-            window.windowController is TerminalWindowController && window.isVisible
-        }
-        return !terminalWindowsRemaining
+        return controllers.isEmpty
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ConnectionStore.shared.flushPending()
         // Snapshot tabs / splits / cwds so the next launch can rebuild
         // them. Saved to `state.json` in our App Support folder.
         AppPersistence.save(snapshotState())
@@ -524,7 +535,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func snapshotState() -> PersistedAppState {
         let windowStates = controllers.compactMap { controller -> PersistedWindowState? in
-            guard controller.window?.isVisible == true else { return nil }
             let sessions = controller.tabBar.sessions
             guard !sessions.isEmpty else { return nil }
             let activeIdx = controller.tabBar.activeSession.flatMap { active in
@@ -672,8 +682,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.addNewSession(title: connection.displayName, command: command)
     }
 
-    func purge(_ controller: TerminalWindowController) {
-        controllers.removeAll { $0 === controller }
+    @objc private func terminalWindowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let index = controllers.firstIndex(where: { $0.window === window }) else { return }
+        controllers.remove(at: index)
+        guard controllers.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard self?.controllers.isEmpty == true else { return }
+            NSApp.terminate(nil)
+        }
     }
 
     private func currentTerminalController() -> TerminalWindowController? {
@@ -686,14 +703,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Add an NSMenuItem whose title + key equivalent come from the
     /// `ShortcutRegistry`. Looks up by stable `id` so renaming the
     /// menu label (or letting a user remap the shortcut) doesn't
-    /// require touching this code. Defaults `target` to `self`; pass
-    /// `nil` to leave it as a responder-chain action (zoom etc.).
+    /// require touching this code. Entries with `usesResponderChain`
+    /// leave the target nil. Other entries target this delegate.
     @discardableResult
     private func addRegistryItem(
         to menu: NSMenu,
         id: String,
-        action: Selector,
-        target: AnyObject? = nil
+        action: Selector
     ) -> NSMenuItem {
         guard let entry = ShortcutRegistry.shared.entry(for: id) else {
             // Defensive — registering an unknown id is a programmer
@@ -706,7 +722,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 action: action,
                                 keyEquivalent: binding.key)
         item.keyEquivalentModifierMask = binding.mods.eventFlags
-        item.target = (target ?? self)
+        item.target = entry.usesResponderChain ? nil : self
         return item
     }
 
@@ -784,18 +800,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "toggleSidebar",
                         action: #selector(toggleConnectionsSidebar(_:)))
         viewMenu.addItem(.separator())
-        // Zoom actions target the responder chain (SurfaceHostView), so
-        // pass `nil` for the menu-item target — AppKit will route via
-        // the chain rather than directly at AppDelegate.
+        // ShortcutRegistry sets usesResponderChain for zoom actions so
+        // AppKit routes them to the focused SurfaceHostView.
         addRegistryItem(to: viewMenu, id: "zoomIn",
-                        action: #selector(SurfaceHostView.zoomIn(_:)),
-                        target: nil)
+                        action: #selector(SurfaceHostView.zoomIn(_:)))
         addRegistryItem(to: viewMenu, id: "zoomOut",
-                        action: #selector(SurfaceHostView.zoomOut(_:)),
-                        target: nil)
+                        action: #selector(SurfaceHostView.zoomOut(_:)))
         addRegistryItem(to: viewMenu, id: "zoomReset",
-                        action: #selector(SurfaceHostView.zoomReset(_:)),
-                        target: nil)
+                        action: #selector(SurfaceHostView.zoomReset(_:)))
         viewMenu.addItem(.separator())
         addRegistryItem(to: viewMenu, id: "resetTerminal",
                         action: #selector(resetActiveTerminal(_:)))
