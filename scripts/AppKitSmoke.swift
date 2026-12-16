@@ -65,6 +65,29 @@ struct Smoke {
         // No network access, keys, or password input.
         let fingerprint = "SHA256:0123456789012345678901234567890123456789012"
         let prompt = "ED25519 key fingerprint is \(fingerprint).\nContinue connecting (yes/no/[fingerprint])? "
+        // A queued alert cannot rely on its completion handler to release the
+        // serial prompt queue. The next surface must still be able to ask.
+        let blocker = NSWindow()
+        window.beginSheet(blocker)
+        let queued = AskpassSession(target: "queued", accounts: [:], window: window)!
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: queued.environment["SSH_ASKPASS"]!)
+        helper.arguments = [prompt]
+        helper.environment = queued.environment
+        try! helper.run()
+        let deadlineForQueue = Date().addingTimeInterval(5)
+        while window.sheets.count < 2 && Date() < deadlineForQueue {
+            _ = RunLoop.main.run(mode: .default, before: deadlineForQueue)
+        }
+        precondition(window.sheets.count == 2 && window.attachedSheet === blocker)
+        queued.close()
+        while helper.isRunning && Date() < deadlineForQueue {
+            _ = RunLoop.main.run(mode: .default, before: deadlineForQueue)
+        }
+        precondition(!helper.isRunning && helper.terminationStatus != 0)
+        window.endSheet(blocker)
+        print("Queued prompt closed before its blocking sheet")
+
         let prompts = AskpassSession(target: "fixture", accounts: [:], window: window)!
         let script = """
         answer=$("$SSH_ASKPASS" \(KeyTools.quote(prompt))) || exit 1

@@ -54,7 +54,7 @@ final class SurfaceHostView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
-        prompts?.close()
+        if let prompts { DispatchQueue.main.async { prompts.close() } }
         runtime.unregister(surface: self)
         if let surface { ghostty_surface_free(surface) }
     }

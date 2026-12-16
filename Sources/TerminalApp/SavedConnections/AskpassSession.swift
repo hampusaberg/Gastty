@@ -40,6 +40,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     private let target: String
     private weak var window: NSWindow?
     private var sheet: NSAlert?
+    @MainActor private var pendingReply: Reply?
     private(set) var cancelled = false
     private(set) var environment = [String: String]()
 
@@ -70,12 +71,17 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         CFMessagePortSetDispatchQueue(local, Self.queue)
         environment = ["SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "GASTTY_PROMPT_PORT": name,
                        "GASTTY_PROMPT_KEY": key.withUnsafeBytes { Data($0).base64EncodedString() }]
-        let timeout = Timer(timeInterval: 60, repeats: false) { [weak self] _ in self?.close() }
+        let timeout = Timer(timeInterval: 60, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }
         RunLoop.main.add(timeout, forMode: .common)
         RunLoop.main.add(timeout, forMode: .modalPanel)
     }
 
-    func close() {
+    @MainActor func close() {
+        // AppKit may still have the alert queued behind another sheet.
+        pendingReply?.finish(nil)
+        pendingReply = nil
         Self.sessions.removeValue(forKey: name)
         if let port { CFMessagePortInvalidate(port) }
         port = nil
@@ -102,8 +108,15 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
 
     private final class Reply {
         let ready = DispatchSemaphore(value: 0)
-        var value: String?
-        func finish(_ value: String?) { self.value = value; ready.signal() }
+        private(set) var value: String?
+        @MainActor private var finished = false
+
+        @MainActor func finish(_ value: String?) {
+            guard !finished else { return }
+            finished = true
+            self.value = value
+            ready.signal()
+        }
     }
 
     @MainActor static func parentWindow(owner: NSWindow?, key: NSWindow?, main: NSWindow?, ordered: [NSWindow]) -> NSWindow? {
@@ -157,8 +170,10 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             if case .saved(let account) = kind { alert.addButton(withTitle: "Use Saved Password for " + account) }
         }
         sheet = alert
+        pendingReply = answer
         let respond: (NSApplication.ModalResponse) -> Void = { response in
             self.sheet = nil
+            self.pendingReply = nil
             guard self.port != nil else { answer.finish(nil); return }
             if kind == .confirm {
                 self.cancelled = response != .alertSecondButtonReturn

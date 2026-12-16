@@ -273,7 +273,7 @@ extension GhosttyRuntime {
         if let next { controller.window?.makeFirstResponder(next) }
     }
 
-    func handleSurfaceClose(_ host: SurfaceHostView) {
+    @MainActor func handleSurfaceClose(_ host: SurfaceHostView) {
         host.prompts?.close()
         host.session?.owner?.handleSurfaceClose(host)
     }
