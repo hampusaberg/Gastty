@@ -18,6 +18,7 @@ for data loss and credential exposure.**
 | Q5 Done | SavedConnections/ConnectionsWindowController.swift:225–278 | Context rename edits the selection instead of the clicked folder. Five sheet paths unwrap the window. Pass the clicked item and guard the parent. | Avoid editing another record. Low, preserve toolbar selection behavior. |
 | Q6 Done | .github/workflows/release.yml:145–165 | DMG creation errors are suppressed and publication precedes file checks. Fail the step and require a verified disk image. | Prevent empty releases. Low, previously tolerated packaging failures will stop a tag. |
 | Q7 Done | TerminalWindowController.swift:69–83, TabBar/TabBarView.swift:277–314,333, Session.swift:29 | Double tab-bar attachment, duplicate deferred scrolling, full-tree reinstallation on reselect and all-title rewrites. Limit work to actual selection/title changes. | Fewer AppKit mutations. Low, reselect must still restore keyboard focus. |
+| Q8 Done | Settings/KeyboardShortcutsView.swift:250 | A retained Settings window could keep consuming all app keystrokes while recording. Cancel when detached, superseded or no longer key, and pass unrelated events through. | Avoid lost terminal input. Low, recording now cancels on focus loss. |
 
 ## Medium
 

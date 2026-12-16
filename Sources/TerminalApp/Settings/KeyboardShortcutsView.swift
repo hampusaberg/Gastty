@@ -211,6 +211,7 @@ final class ShortcutRecorderButton: NSButton {
     }
     var onCapture: ((ShortcutBinding) -> Void)?
 
+    private static weak var currentRecorder: ShortcutRecorderButton?
     private var recording = false
     private var keyMonitor: Any?
 
@@ -246,15 +247,35 @@ final class ShortcutRecorderButton: NSButton {
         }
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window, recording { stopMonitor() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     private func startMonitor() {
-        guard keyMonitor == nil else { return }
+        guard keyMonitor == nil, let window else { return }
+        Self.currentRecorder?.stopMonitor()
+        Self.currentRecorder = self
+        NotificationCenter.default.addObserver(self, selector: #selector(windowResigned(_:)),
+                                               name: NSWindow.didResignKeyNotification, object: window)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
-            self?.handleEvent(event)
+            guard let self, self.window?.isKeyWindow == true, event.window === self.window,
+                  !self.isHiddenOrHasHiddenAncestor else {
+                self?.stopMonitor()
+                return event
+            }
+            self.handleEvent(event)
             return nil   // swallow — don't let the menu / responder chain see it
         }
     }
 
+    @objc private func windowResigned(_ notification: Notification) {
+        stopMonitor()
+    }
+
     private func stopMonitor() {
+        if Self.currentRecorder === self { Self.currentRecorder = nil }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
