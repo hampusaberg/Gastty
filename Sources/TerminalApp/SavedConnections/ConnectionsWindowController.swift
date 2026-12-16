@@ -222,13 +222,15 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     // MARK: - Actions
 
     @objc private func add(_ sender: Any?) {
-        ConnectionEditor.present(over: window!, editing: nil) { conn, workspaces in
+        guard let window else { return }
+        ConnectionEditor.present(over: window, editing: nil) { conn, workspaces in
             ConnectionStore.shared.add(conn, toWorkspaces: workspaces)
         }
     }
 
     @objc private func addFolder(_ sender: Any?) {
-        FolderNameEditor.present(over: window!, existingName: nil) { name in
+        guard let window else { return }
+        FolderNameEditor.present(over: window, existingName: nil) { name in
             ConnectionStore.shared.addFolder(name: name)
         }
     }
@@ -242,8 +244,9 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     }
 
     @objc private func addSubFolder(_ sender: NSMenuItem?) {
+        guard let window else { return }
         guard let folder = sender?.representedObject as? ConnectionFolder else { return }
-        FolderNameEditor.present(over: window!, existingName: nil) { name in
+        FolderNameEditor.present(over: window, existingName: nil) { name in
             ConnectionStore.shared.addFolder(name: name, parentID: folder.id)
         }
     }
@@ -263,19 +266,22 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         let rename = menu.addItem(withTitle: "Rename Folder…",
                                   action: #selector(editSelected(_:)),
                                   keyEquivalent: "")
+        rename.representedObject = item
         rename.target = self
     }
 
     @objc private func editSelected(_ sender: Any?) {
-        guard let item = outline.item(atRow: outline.selectedRow) as? RowItem else { return }
+        guard let window else { return }
+        let clicked = (sender as? NSMenuItem)?.representedObject as? RowItem
+        guard let item = clicked ?? (outline.item(atRow: outline.selectedRow) as? RowItem) else { return }
         switch item.row {
         case .connection(let existing):
-            ConnectionEditor.present(over: window!, editing: existing) { conn, workspaces in
+            ConnectionEditor.present(over: window, editing: existing) { conn, workspaces in
                 ConnectionStore.shared.update(conn)
                 ConnectionStore.shared.setWorkspaces(workspaces, for: conn.id)
             }
         case .folder(let folder):
-            FolderNameEditor.present(over: window!, existingName: folder.name) { name in
+            FolderNameEditor.present(over: window, existingName: folder.name) { name in
                 ConnectionStore.shared.renameFolder(folder.id, to: name)
             }
         }
