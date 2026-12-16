@@ -1,33 +1,63 @@
 """Route Ghostty's bundled SSH functions through Gastty's shared launcher.
 
-The embedded framework has no ghostty +ssh-cache CLI. Keep upstream shell
-detection, startup and function registration. Only edit the generated copies,
-and fail the build if a submodule update changes the expected function shape.
+The embedded framework has no ghostty +ssh-cache CLI. Only edit generated
+copies and fail the build if upstream changes the expected function shape.
 """
 from pathlib import Path
+import re
 import sys
+from textwrap import indent
 
 root = Path(sys.argv[1])
 
 
-def adapt(path, declaration, arguments, end="}"):
+def adapt(path, declaration, body, guard=None, end="}", step="  "):
     file = root / path
     source = file.read_text()
-    indent = declaration[:len(declaration) - len(declaration.lstrip())]
-    start = source.index(declaration + "\n") + len(declaration) + 1
-    stop = source.index(f"\n{indent}{end}\n", start)
-    if "+ssh-cache" not in source[start:stop]:
+    # Match the closing line at the declaration's indentation, including EOF.
+    match = re.search(
+        rf"^(?P<pad>[ \t]*)(?P<header>{declaration})[ \t]*\n"
+        rf"(?P<body>.*?)^(?P=pad){end}[ \t]*$",
+        source, re.MULTILINE | re.DOTALL,
+    )
+    if not match:
+        raise ValueError(f"Missing SSH function in {file}")
+    if "gastty-ssh" in match["body"]:
+        return
+    if "+ssh-cache" not in match["body"]:
         raise ValueError(f"Unexpected SSH integration in {file}")
-    file.write_text(source[:start] + indent + "  " + arguments + source[stop:])
+
+    function = f'{match["header"]}\n{indent(body, step)}\n{end}'
+    if guard:
+        function = f"{guard}\n{indent(function, step)}\n{'end' if end == 'end' else 'fi'}"
+    file.write_text(source[:match.start()] + indent(function, match["pad"]) + source[match.end():])
 
 
-bash = '/bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" shell "$@"'
-adapt("bash/ghostty.bash", "  function ssh() {", bash)
-adapt("zsh/ghostty-integration", "      function ssh() {", bash)
+shell = """if [[ -n ${GHOSTTY_RESOURCES_DIR-} ]]; then
+  /bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" shell "$@"
+else
+  command ssh "$@"
+fi"""
+declaration = r"function[ \t]+ssh[ \t]*\([ \t]*\)[ \t]*\{"
+adapt("bash/ghostty.bash", declaration, shell, "if ! builtin declare -F ssh >/dev/null; then")
+adapt("zsh/ghostty-integration", declaration, shell, "if (( ! $+functions[ssh] )); then")
 adapt("fish/vendor_conf.d/ghostty-shell-integration.fish",
-      '        function ssh --wraps=ssh --description "SSH wrapper with Ghostty integration"',
-      '/bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" shell $argv', "end")
-adapt("elvish/lib/ghostty-integration.elv", "  fn ssh-integration {|@args|",
-      '/bin/bash $E:GHOSTTY_RESOURCES_DIR"/../gastty-ssh" shell $@args')
-adapt("nushell/vendor/autoload/ghostty.nu", "  export def --wrapped ssh [...args] {",
-      '^/bin/bash ($env.GHOSTTY_RESOURCES_DIR | path join ".." "gastty-ssh") shell ...$args')
+      r"function[ \t]+ssh[ \t]+--wraps=ssh[^\n]*",
+      """if test -n "$GHOSTTY_RESOURCES_DIR"
+    /bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" shell $argv
+else
+    command ssh $argv
+end""", "if not functions -q ssh", end="end", step="    ")
+adapt("elvish/lib/ghostty-integration.elv", r"fn[ \t]+ssh-integration[ \t]+\{[ \t]*\|@args\|",
+      """if (has-env GHOSTTY_RESOURCES_DIR) {
+  /bin/bash $E:GHOSTTY_RESOURCES_DIR"/../gastty-ssh" shell $@args
+} else {
+  (external ssh) $@args
+}""")
+adapt("nushell/vendor/autoload/ghostty.nu",
+      r"export[ \t]+def[ \t]+--wrapped[ \t]+ssh[ \t]+\[\.\.\.args\][ \t]*\{",
+      """if ($env.GHOSTTY_RESOURCES_DIR? | is-empty) {
+  ^ssh ...$args
+} else {
+  ^/bin/bash ($env.GHOSTTY_RESOURCES_DIR | path join ".." "gastty-ssh") shell ...$args
+}""")
