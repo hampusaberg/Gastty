@@ -18,36 +18,58 @@ if [[ $mode == xterm || ( $mode == shell && $features != *,ssh-terminfo,* ) || !
     exec ssh "${options[@]}" "$@"
 fi
 
-# Only probe ordinary logins. In particular never append a command to another
-# command, run it twice, consume piped input, or probe a tunnel or subsystem.
-# Omit -t from the probe even when the real login (e.g. ProxyJump) needs it.
+# Only probe ordinary logins. A command with a PTY can use a cached result,
+# but must run exactly once with its original stdin. Keep forwarding and -t
+# on the real session (including -t used with ProxyJump).
 probe=()
-while getopts ':46AaCqvXxYytF:i:J:l:o:p:' flag; do
+config=
+while getopts ':46AaCqvXxYytD:L:R:F:i:J:l:o:p:S:' flag; do
     case $flag in
-        t) ;;
-        F|i|J|l|o|p) probe+=("-$flag" "$OPTARG") ;;
+        t|D|L|R) ;;
+        F) config=$OPTARG; probe+=(-F "$config") ;;
+        i|J|l|o|p|S) probe+=("-$flag" "$OPTARG") ;;
         '?'|:) exec ssh "${options[@]}" "$@" ;;
         *) probe+=("-$flag") ;;
     esac
 done
-if [[ $OPTIND != $# || ${!OPTIND} == -* ]]; then
+if [[ $OPTIND -gt $# || ${!OPTIND} == -* || $config == - ]]; then
     exec ssh "${options[@]}" "$@"
 fi
-probe+=(-- "${!OPTIND}")
+host=${!OPTIND}
 
-# Resolve aliases locally. Include port and route so forwarded ports and hosts
-# behind different jump servers never share an installation result.
-target=$(ssh -G "$@" 2>/dev/null | /usr/bin/awk '
-    /^(user|hostname|port|proxyjump|proxycommand) / {print}
+# Resolve aliases locally. Keep control settings out of the cache key so
+# changing the multiplexing policy doesn't invalidate a host's terminfo.
+resolved=$(command ssh -G "$@" 2>/dev/null | /usr/bin/awk '
+    /^(user|hostname|port|proxyjump|proxycommand) / {target = target $0 "\n"}
+    /^controlmaster / {master = $2}
+    /^controlpath / {path = substr($0, 13)}
     /^(localcommand|remotecommand) / || /^sessiontype (none|subsystem)/ || /^requesttty (no|false)/ ||
     /^stdinnull yes/ || /^forkafterauthentication yes/ {exit 1}
+    END {
+        if (!target) exit 1
+        print master
+        print path
+        printf "%s", target
+    }
 ')
-if [[ $? != 0 || ! $target ]]; then
+if [[ $? != 0 || ! $resolved ]]; then
     exec ssh "${options[@]}" "$@"
+fi
+master=${resolved%%$'\n'*}
+resolved=${resolved#*$'\n'}
+socket=${resolved%%$'\n'*}
+target=${resolved#*$'\n'}
+
+# Even ControlMaster=yes/ask must act as a client of an existing master,
+# including on cached logins.
+if [[ $master != false && -S $socket ]]; then
+    options+=(-o ControlMaster=no)
+    master=false
 fi
 
 cache="$HOME/Library/Caches/com.hampusaberg.Gastty/ssh"
 key=$(/usr/bin/openssl dgst -sha256 <<< "$target")
+key=${key##* }
 entry="$cache/$key"
 now=$(/bin/date +%s)
 if [[ $mode != install && -f $entry ]] && read -r term expires < "$entry" &&
@@ -55,31 +77,83 @@ if [[ $mode != install && -f $entry ]] && read -r term expires < "$entry" &&
     [[ $term == xterm-ghostty ]] && export TERM=xterm-ghostty
     exec ssh "${options[@]}" "$@"
 fi
-
-# Like Ghostty, use one authenticated connection for setup and login. Keep
-# stderr attached for host-key and password prompts. Reuse it even on fallback.
-if ! info=$(/usr/bin/infocmp -x xterm-ghostty 2>/dev/null) ||
-    ! dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX); then
+if [[ $OPTIND != $# ]]; then
     exec ssh "${options[@]}" "$@"
 fi
-trap '/bin/rm -f "$dir/socket"; /bin/rmdir "$dir"' EXIT
-options+=(-o "ControlPath=$dir/socket")
-# Pass a single quoted argument to sh, including on fish and csh. A marker
-# avoids treating a forced command's zero exit status as a successful install.
+
+if ! info=$(/usr/bin/infocmp -x xterm-ghostty 2>/dev/null) &&
+    ! info=$(TERMINFO="${0%/*}/terminfo" /usr/bin/infocmp -x xterm-ghostty 2>/dev/null); then
+    exec ssh "${options[@]}" "$@"
+fi
+# Drop only infocmp's optional comment containing the local path.
+[[ $info == '#'* ]] && info=${info#*$'\n'}
+
+# OpenSSH omits both unset ControlPath and explicit "none" from -G. On
+# cache misses only, ask it to apply a last-resort value after the config.
+# This synthetic config is never used for a connection. If in doubt leave
+# multiplexing to ssh, even if the separate setup costs a second prompt.
+default_control_path() {
+    local include
+    case $config in
+        none) include='' ;;
+        '') include="Include \"$HOME/.ssh/config\"
+Host *
+Include /etc/ssh/ssh_config" ;;
+        *)  [[ $config == /* ]] || config="$PWD/$config"
+            [[ $config != *$'\n'* && $config != *'"'* && $config != *'\'* ]] || return 1
+            include="Include \"$config\"" ;;
+    esac
+    command ssh -G "${probe[@]}" -F /dev/stdin -- "$host" 2>/dev/null <<CONFIG |
+$include
+Host *
+    ControlPath /gastty-default
+CONFIG
+        /usr/bin/grep -qx 'controlpath /gastty-default'
+}
+
+dir=
+cleanup() {
+    if [[ $dir ]]; then
+        if [[ -S $dir/socket ]]; then
+            command ssh -F /dev/null -S "$dir/socket" -O exit localhost >/dev/null 2>&1
+        fi
+        /bin/rm -rf "$dir"
+    fi
+}
+interrupted() {
+    trap - EXIT INT TERM HUP
+    cleanup
+    kill -s "$1" "$$"
+}
+trap cleanup EXIT
+trap 'interrupted INT' INT
+trap 'interrupted TERM' TERM
+trap 'interrupted HUP' HUP
+
+# Never change persistence or close a socket managed by the user.
+mux=()
+if [[ ! $socket ]] && default_control_path; then
+    dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX) || exec ssh "${options[@]}" "$@"
+    socket=$dir/socket
+    options+=(-o "ControlPath=$socket")
+    mux=(-o ControlMaster=yes -o ControlPersist=5s)
+fi
+
+# Pass a single quoted argument to sh, including on fish and csh. Split the
+# marker so a forced command echoing SSH_ORIGINAL_COMMAND can't fake success.
 # Keep this on one line for csh. Some older tic versions return success
 # despite a write error, so confirm the result when infocmp is available.
 setup='exec 2>/dev/null; infocmp xterm-ghostty >/dev/null || '
 setup+='{ command -v tic >/dev/null && mkdir -p "$HOME/.terminfo" && '
 setup+='tic -x -o "$HOME/.terminfo" - >/dev/null && '
 setup+='if command -v infocmp >/dev/null; then infocmp xterm-ghostty >/dev/null; fi; }'
-# Drop infocmp's comment containing the local path before uploading.
-result=$(ssh "${options[@]}" -T -o ControlMaster=yes -o ControlPersist=5s \
-    -o ClearAllForwardings=yes "${probe[@]}" "sh -c '$setup && echo gastty-terminfo-ok'" \
-    <<< "${info#*$'\n'}")
+setup+=' && printf %s%s gastty-terminfo- ok'
+result=$(command ssh "${options[@]}" -T "${mux[@]}" -o ClearAllForwardings=yes \
+    "${probe[@]}" -- "$host" "sh -c '$setup'" <<< "$info")
 status=$?
-if [[ $status == 255 && ! -S $dir/socket ]]; then
-    # Connection or authentication failed. Don't prompt all over again.
-    exit 255
+if [[ $status -ge 128 && ! -S $socket ]]; then
+    # Interrupted or failed to connect. Don't cache or prompt all over again.
+    exit "$status"
 fi
 
 ttl=86400
@@ -88,8 +162,15 @@ if [[ $status == 0 && $result == *gastty-terminfo-ok ]]; then
     ttl=$((30 * 86400))
 fi
 # Per-target files, atomically replaced. Cache errors must never block login.
-if [[ $key && $status != 255 ]] && /bin/mkdir -p "$cache" 2>/dev/null; then
-    (umask 077; printf '%s %s\n' "$TERM" "$((now + ttl))" > "$entry.$$" &&
-        /bin/mv -f "$entry.$$" "$entry") 2>/dev/null
+if [[ $key && $status -lt 128 ]]; then
+    (
+        umask 077
+        /bin/mkdir -p "$cache" &&
+            printf '%s %s\n' "$TERM" "$((now + ttl))" > "$entry.$$" &&
+            /bin/mv -f "$entry.$$" "$entry" || /bin/rm -f "$entry.$$"
+    ) 2>/dev/null
 fi
-ssh "${options[@]}" "$@"
+if [[ $dir || ( $master != false && -S $socket ) ]]; then
+    options+=(-o ControlMaster=no)
+fi
+command ssh "${options[@]}" "$@"
