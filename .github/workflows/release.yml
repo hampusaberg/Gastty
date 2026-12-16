@@ -152,12 +152,14 @@ jobs:
             --app-drop-link 440 200 \
             --no-internet-enable \
             "Gastty-${{ steps.tag.outputs.name }}.dmg" \
-            "$APP_PATH" || true
+            "$APP_PATH"
+          hdiutil verify "Gastty-${{ steps.tag.outputs.name }}.dmg"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: Gastty-${{ steps.tag.outputs.name }}
+          if-no-files-found: error
           path: Gastty-${{ steps.tag.outputs.name }}.dmg
 
       - name: Publish release
