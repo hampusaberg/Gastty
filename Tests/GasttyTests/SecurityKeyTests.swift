@@ -135,6 +135,33 @@ final class SecurityKeyTests: XCTestCase {
         XCTAssertFalse(DeviceAction.pin.valid(device, current: "123456", new: "123"))
     }
 
+    func testFinalAuthenticationAfterProxyJump() throws {
+        let key = try XCTUnwrap(SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)))
+        let target = try InstallTarget(user: "tester", host: "target", port: 22, jump: "jump")
+        let other = "oNfs3m22iJqWp8hyfYii9OB94TQe2/K6IJD/AZfzrDA"
+        // OpenSSH 10.5p1 uses "(via proxy)" for the destination.
+        func trace(_ jump: String, _ destination: String) -> String {
+            """
+            debug1: Authenticating to 127.0.0.1:61735 as 'tester'
+            debug1: Server accepts key: /fixture/jump ED25519 SHA256:\(jump) explicit
+            debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:\(jump)
+            Authenticated to 127.0.0.1 ([127.0.0.1]:61735) using "publickey".
+            debug1: Authenticating to target:22 as 'tester'
+            debug1: Server accepts key: /fixture/target ED25519 SHA256:\(destination) explicit
+            debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:\(destination)
+            Authenticated to target (via proxy) using "publickey".
+            """
+        }
+        let success = trace(other, key.fingerprint)
+        XCTAssertTrue(KeyInstaller.authenticated(success, key, target: target))
+        XCTAssertFalse(KeyInstaller.authenticated(trace(key.fingerprint, other), key, target: target))
+        for bad in [success.replacingOccurrences(of: "to target (", with: "to elsewhere ("),
+                    success.replacingOccurrences(of: "\"publickey\"", with: "\"password\""),
+                    success + "\nAuthenticated to target (via proxy) using \"publickey\"."] {
+            XCTAssertFalse(KeyInstaller.authenticated(bad, key, target: target))
+        }
+    }
+
     func testSessionAndPasswordIsolation() throws {
         let publicKey = SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)!))!
         let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("demo.pub"), key: publicKey)
@@ -145,6 +172,10 @@ final class SecurityKeyTests: XCTestCase {
         let command = target.command(jump: nil, identities: [identity])
         XCTAssertTrue(command.contains("PKCS11Provider=" + KeyTools.appleProvider))
         XCTAssertFalse(command.contains("ControlPath=none"))
+        XCTAssertFalse(command.contains("PreferredAuthentications=publickey"))
+        let verify = KeyInstaller.verify(try InstallTarget(address: "me@alias"), ssh: "ssh", identity: identity.args)
+        XCTAssertTrue(verify.contains("PreferredAuthentications=publickey"))
+        XCTAssertTrue(verify.contains("KbdInteractiveAuthentication=no"))
         XCTAssertFalse(command.contains("'-F'"))
         XCTAssertEqual(try JSONDecoder().decode(SavedConnection.self, from: JSONEncoder().encode(target)), target)
         let hop = target

@@ -96,8 +96,7 @@ struct KeyIdentity: Identifiable, Hashable {
     var args: [String] {
         let library = usesYubicoProvider ? KeyTools.yubicoProvider : KeyTools.appleProvider
         let provider = key.isFIDO ? [] : ["-o", "PKCS11Provider=" + (library ?? KeyTools.appleProvider)]
-        return provider + ["-i", file, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
-                           "-o", "PreferredAuthentications=publickey"]
+        return provider + ["-i", file, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]
     }
 
     var awsArguments: [String] {

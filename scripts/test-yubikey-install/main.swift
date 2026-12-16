@@ -23,6 +23,6 @@ do {
                                    execute: execute, progress: { print($0) })
     for identity in identities.dropFirst() {
         let proof = try await execute(KeyInstaller.verify(target, ssh: "/usr/bin/ssh", identity: identity.args), input: "")
-        guard proof.status == 0, KeyInstaller.authenticated(proof.error, identity.key) else { exit(2) }
+        guard proof.status == 0, KeyInstaller.authenticated(proof.error, identity.key, target: target) else { exit(2) }
     }
 } catch { print(error.localizedDescription); exit(1) }

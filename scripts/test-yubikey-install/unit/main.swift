@@ -17,9 +17,9 @@ let identity = KeyIdentity(url: URL(fileURLWithPath: "/tmp/space and ' quote.pub
 let verify = KeyInstaller.verify(target, ssh: "/usr/bin/ssh", identity: identity.args)
 for arg in ["StrictHostKeyChecking=yes", "IdentityAgent=none", "IdentitiesOnly=yes", "PreferredAuthentications=publickey", "ControlPath=none",
             "PKCS11Provider=" + KeyTools.appleProvider, identity.url.path, "user@host", "true"] { precondition(verify.contains(arg)) }
-let proof = "debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:" + ed.fingerprint + "\nAuthenticated to host using \"publickey\"."
-precondition(KeyInstaller.authenticated(proof, ed))
-precondition(!KeyInstaller.authenticated(proof.replacingOccurrences(of: ed.fingerprint, with: "wrong"), ed))
+let proof = "debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:" + ed.fingerprint + "\nAuthenticated to host ([127.0.0.1]:2222) using \"publickey\"."
+precondition(KeyInstaller.authenticated(proof, ed, target: target))
+precondition(!KeyInstaller.authenticated(proof.replacingOccurrences(of: ed.fingerprint, with: "wrong"), ed, target: target))
 precondition(identity.awsArguments.last == "fileb://" + identity.url.path)
 precondition(ed.cloudInit.contains("  - " + ed.line))
 print("PASS target parsing, quoting, installer, verification, cloud-init and AWS")

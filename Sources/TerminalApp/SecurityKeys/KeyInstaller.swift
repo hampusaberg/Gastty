@@ -122,21 +122,31 @@ enum KeyInstaller {
         // IdentityFile entries in ssh_config accumulate. Check the final signing
         // fingerprint as well as the authentication method and exit status.
         let proof = try await execute(verify(target, ssh: ssh, identity: primary.args), "")
-        guard proof.status == 0, authenticated(proof.error, primary.key) else {
+        guard proof.status == 0, authenticated(proof.error, primary.key, target: target) else {
             throw KeyFailure("Couldn’t verify this key. Keep your existing login.")
         }
         progress("Verified")
     }
 
-    static func authenticated(_ trace: String, _ key: SSHPublicKey) -> Bool {
-        var match = false
+    static func authenticated(_ trace: String, _ key: SSHPublicKey, target: InstallTarget) -> Bool {
+        // ProxyJump shares stderr. Consume each signature once, including
+        // when a hop completes with a different authentication method.
+        var signed = false
+        var verified = false
         for line in trace.split(whereSeparator: \.isNewline) {
-            if line.hasPrefix("debug3: sign_and_send_pubkey: signing using ") {
-                match = line.split(separator: " ").last == Substring("SHA256:" + key.fingerprint)
+            if line.hasPrefix("debug1: Authenticating to ") {
+                signed = false
+                verified = false
+            } else if line.hasPrefix("debug3: sign_and_send_pubkey: signing using ") {
+                signed = line.split(separator: " ").last == Substring("SHA256:" + key.fingerprint)
+                verified = false
+            } else if line.hasPrefix("Authenticated to ") {
+                let host = line.dropFirst("Authenticated to ".count).prefix { $0 != " " }
+                verified = signed && host.lowercased() == target.host.lowercased() && line.hasSuffix("using \"publickey\".")
+                signed = false
             }
-            if line.hasPrefix("Authenticated to "), line.hasSuffix("using \"publickey\".") { return match }
         }
-        return false
+        return verified
     }
 
     static func terminal(_ script: String) -> String {
