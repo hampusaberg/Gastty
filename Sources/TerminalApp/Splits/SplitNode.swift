@@ -155,7 +155,7 @@ final class SplitNode {
 ///     position. Layout recomputes from `targetRatio` × axis every
 ///     pass, so this is automatic.
 ///   - **Min pane size** (80pt) enforced by clamping the ratio in
-///     both layout and drag. Below 2×80+gap the clamp relaxes so
+///     both layout and drag. Below 2×80 the clamp relaxes so
 ///     extremely narrow windows still render.
 ///
 /// API is matched to what `SplitNode.render()` needs:
@@ -186,7 +186,7 @@ final class HalfSplitView: NSView {
     }
 
     /// First pane's size as a fraction of the primary axis. Clamped at
-    /// layout time so neither pane drops below `minPaneSize`.
+    /// layout time so neither pane drops below 80 points when space permits.
     var targetRatio: Double = 0.5 {
         didSet {
             if oldValue != targetRatio {
@@ -200,12 +200,6 @@ final class HalfSplitView: NSView {
     var onRatioChanged: ((Double) -> Void)?
 
     // MARK: - Tunables
-
-    /// Floor for both panes' size on the divider's axis. ~5–6 cells at
-    /// the default font — small enough that the user can still squash a
-    /// pane down hard, big enough that a stray drag can't make a pane
-    /// unusable.
-    private let minPaneSize: CGFloat = 80
 
     /// How wide the divider's mouse-event hit area is. Generous so it's
     /// easy to grab.
@@ -260,7 +254,7 @@ final class HalfSplitView: NSView {
         let total = isVertical ? bounds.width : bounds.height
         guard total > 0 else { return }
 
-        let clamped = clampedRatio(targetRatio, total: total)
+        let clamped = SplitGeometry.clampedRatio(targetRatio, total: total)
         // Round the divider position to whole points so every child gets
         // an integer-aligned origin. Without this, a ratio like 0.5 on
         // a 775pt bar lands the second pane at x=387.5 — a sub-pixel
@@ -286,7 +280,7 @@ final class HalfSplitView: NSView {
         } else {
             // Stacked: first on top (high y in non-flipped coords), second
             // on bottom (y=0), divider strip centred on the boundary.
-            let firstHeight = (bounds.height * CGFloat(clamped)).rounded()
+            let firstHeight = dividerPos
             first.frame = NSRect(x: 0,
                                   y: bounds.height - firstHeight,
                                   width: bounds.width,
@@ -301,23 +295,12 @@ final class HalfSplitView: NSView {
         }
     }
 
-    /// Clamp `ratio` so neither pane drops below `minPaneSize`. When the
-    /// split is too narrow for both minimums to hold simultaneously the
-    /// clamp relaxes to (0, 1) so the view still renders.
-    private func clampedRatio(_ ratio: Double, total: CGFloat) -> Double {
-        guard total > 0 else { return ratio }
-        if total < minPaneSize * 2 + 1 {
-            return max(0.0, min(1.0, ratio))
-        }
-        let minR = Double(minPaneSize) / Double(total)
-        let maxR = 1 - minR
-        return max(minR, min(maxR, ratio))
-    }
-
     // MARK: - Drag (called by DividerView)
 
     fileprivate func beginDividerDrag(at locationInWindow: NSPoint) {
-        dragStartRatio = targetRatio
+        // Start from the rendered position after a resize has clamped it.
+        let total = isVertical ? bounds.width : bounds.height
+        dragStartRatio = SplitGeometry.clampedRatio(targetRatio, total: total)
         dragStartMouseInSplit = convert(locationInWindow, from: nil)
     }
 
@@ -338,7 +321,7 @@ final class HalfSplitView: NSView {
         }
 
         let proposed = dragStartRatio + Double(delta) / Double(total)
-        let newRatio = clampedRatio(proposed, total: total)
+        let newRatio = SplitGeometry.clampedRatio(proposed, total: total)
         guard abs(newRatio - targetRatio) > 0.001 else { return }
         targetRatio = newRatio
         onRatioChanged?(newRatio)
@@ -362,7 +345,7 @@ final class HalfSplitView: NSView {
             onRatioChanged?(target)
             return
         }
-        let clamped = clampedRatio(target, total: total)
+        let clamped = SplitGeometry.clampedRatio(target, total: total)
         // Same rounding rule as `layoutChildren` — keep origins
         // integer-aligned so the Metal-rendered text in each pane stays
         // crisp instead of sub-pixel-drawn.
@@ -388,7 +371,7 @@ final class HalfSplitView: NSView {
                                     width: dividerHitThickness,
                                     height: bounds.height)
         } else {
-            let firstHeight = (bounds.height * CGFloat(clamped)).rounded()
+            let firstHeight = dividerPos
             firstTarget = NSRect(x: 0, y: bounds.height - firstHeight,
                                   width: bounds.width, height: firstHeight)
             secondTarget = NSRect(x: 0, y: 0,

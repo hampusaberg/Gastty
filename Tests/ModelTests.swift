@@ -64,3 +64,15 @@ final class ModelTests: XCTestCase {
         XCTAssertFalse(OnboardingUpdateCheck.versionIsNewer("1.2.0", than: "1.2"))
     }
 }
+
+extension ModelTests {
+    func testSplitMinimumAtBoundaryAndAfterResize() {
+        XCTAssertEqual(SplitGeometry.clampedRatio(0.1, total: 160), 0.5)
+        XCTAssertEqual(SplitGeometry.clampedRatio(0.9, total: 160), 0.5)
+        XCTAssertEqual(SplitGeometry.clampedRatio(0.1, total: 400), 0.2)
+        XCTAssertEqual(SplitGeometry.clampedRatio(0.9, total: 400), 0.8)
+        XCTAssertEqual(SplitGeometry.clampedRatio(0.5, total: 401), 0.5)
+        XCTAssertEqual(SplitGeometry.clampedRatio(-0.2, total: 159), 0)
+        XCTAssertEqual(SplitGeometry.clampedRatio(1.2, total: 159), 1)
+    }
+}
