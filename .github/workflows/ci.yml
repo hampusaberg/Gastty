@@ -44,6 +44,9 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      - name: Check appcast generation
+        run: python3 scripts/test-appcast.py
+
       - name: Install build tools
         run: brew install zig@0.15 xcodegen xcbeautify
 

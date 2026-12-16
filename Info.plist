@@ -38,10 +38,7 @@
          to /docs so GitHub Pages serves it at this URL. -->
     <key>SUFeedURL</key>
     <string>https://hampusaberg.github.io/Gastty/appcast.xml</string>
-    <!-- EdDSA public key used to verify update bundles. Replace the
-         placeholder below with the output of `generate_keys` (the
-         Sparkle CLI tool). The matching private key never leaves your
-         Mac / repo secrets. -->
+    <!-- Public key for Sparkle update signature verification. -->
     <key>SUPublicEDKey</key>
     <string>4BsXElSusKTtCTxwAy2maGedHudLNaTzoiGCzZ4Y/PU=</string>
     <!-- Auto-check by default; users can disable from the in-app

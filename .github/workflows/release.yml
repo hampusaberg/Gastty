@@ -166,25 +166,10 @@ jobs:
           if-no-files-found: error
           path: Gastty-${{ steps.tag.outputs.name }}.dmg
 
-      - name: Publish release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          files: Gastty-${{ steps.tag.outputs.name }}.dmg
-          generate_release_notes: true
-
       # ---------- Sparkle: sign DMG + update appcast ----------
       # Everything below runs only when triggered by a real tag push,
       # not for `workflow_dispatch` test runs that produce a
       # `v0.0.0-dev` artifact.
-      - name: Download Sparkle CLI tools
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        run: |
-          curl -L -o /tmp/sparkle.tar.xz \
-            "https://github.com/sparkle-project/Sparkle/releases/download/2.9.2/Sparkle-2.9.2.tar.xz"
-          mkdir -p /tmp/sparkle
-          tar -xJf /tmp/sparkle.tar.xz -C /tmp/sparkle
-
       - name: Sign DMG with Sparkle EdDSA key
         id: sparkle_sign
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
@@ -192,59 +177,15 @@ jobs:
           VERSION_TAG: ${{ steps.tag.outputs.name }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          # Validate the secret exists at all so a missing-secret
-          # config error fails loudly instead of producing a cryptic
-          # sign_update error.
-          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
-            echo "::error::SPARKLE_PRIVATE_KEY repo secret is missing or empty."
-            exit 1
-          fi
-
-          # Write the private key to a temp file. `sign_update` reads
-          # from file or keychain; CI runners don't have a keychain.
-          # `tr -dc` strips everything that isn't a valid base64
-          # character — Sparkle's key is a single line of
-          # [A-Za-z0-9+/=]. This rescues the secret from common
-          # copy-paste mishaps: trailing newlines, surrounding
-          # whitespace, or zsh's `%` marker for unterminated lines.
-          KEY_FILE=$(mktemp)
-          printf '%s' "$SPARKLE_PRIVATE_KEY" | tr -dc 'A-Za-z0-9+/=' > "$KEY_FILE"
-          KEY_LEN=$(wc -c < "$KEY_FILE")
-          echo "Key file length: $KEY_LEN bytes (after base64 normalisation)"
-
+          set -euo pipefail
+          : "${SPARKLE_PRIVATE_KEY:?Missing Sparkle signing key}"
           DMG="Gastty-$VERSION_TAG.dmg"
-          if [ ! -f "$DMG" ]; then
-            echo "::error::DMG not found at $DMG"
-            ls -la *.dmg || true
-            exit 1
-          fi
-
-          # Capture sign_update output and exit code separately so we
-          # can print useful diagnostics if signing fails.
-          set +e
-          OUT=$(/tmp/sparkle/bin/sign_update "$DMG" -f "$KEY_FILE" 2>&1)
-          RC=$?
-          set -e
-          rm -f "$KEY_FILE"
-
-          if [ $RC -ne 0 ]; then
-            echo "::error::sign_update exited with $RC"
-            echo "stderr+stdout was:"
-            echo "$OUT"
-            exit $RC
-          fi
-
-          # Expect a single line:
-          #   sparkle:edSignature="..." length="..."
-          echo "Signature output: $OUT"
-          if ! echo "$OUT" | grep -q 'sparkle:edSignature='; then
-            echo "::error::sign_update produced unexpected output (no edSignature)."
-            exit 1
-          fi
-
-          # Save to GITHUB_OUTPUT as a single line (sign_update output
-          # is always one line — keep it simple, no heredoc).
-          echo "sig_attrs=$OUT" >> "$GITHUB_OUTPUT"
+          # Use the same SwiftPM artifact as the app. Keep the key off disk.
+          SIGN_TOOL=build/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
+          SIG=$(printf '%s' "$SPARKLE_PRIVATE_KEY" | tr -d '[:space:]' | "$SIGN_TOOL" -f - -p "$DMG")
+          unset SPARKLE_PRIVATE_KEY
+          swift scripts/verify-update.swift build/Build/Products/Release/Gastty.app/Contents/Info.plist "$DMG" "$SIG"
+          printf 'sig_attrs=sparkle:edSignature="%s" length="%s"\n' "$SIG" "$(stat -f %z "$DMG")" >> "$GITHUB_OUTPUT"
 
       - name: Update appcast.xml
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
@@ -287,6 +228,13 @@ jobs:
             --release-url "$NOTES_URL" \
             --sig-attrs "$SIG_ATTRS" \
             docs/appcast.xml
+
+      - name: Publish release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          files: Gastty-${{ steps.tag.outputs.name }}.dmg
+          generate_release_notes: true
 
       - name: Commit and push appcast update
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
