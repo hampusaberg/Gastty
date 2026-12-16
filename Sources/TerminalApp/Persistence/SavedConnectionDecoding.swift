@@ -3,6 +3,7 @@ import Foundation
 extension SavedConnection {
     private enum Fields: String, CodingKey {
         case id, name, host, user, port, identityFile, folderID
+        case securityKeyID, compatibility
         case jumpHost, jumpUser, jumpPort, isJumphost, jumphostConnectionID, credentialID
     }
 
@@ -23,5 +24,7 @@ extension SavedConnection {
         isJumphost = try fields.decodeIfPresent(Bool.self, forKey: .isJumphost) ?? false
         jumphostConnectionID = try fields.decodeIfPresent(UUID.self, forKey: .jumphostConnectionID)
         credentialID = try fields.decodeIfPresent(UUID.self, forKey: .credentialID)
+        securityKeyID = try fields.decodeIfPresent(String.self, forKey: .securityKeyID)
+        compatibility = try fields.decodeIfPresent(Compatibility.self, forKey: .compatibility)
     }
 }

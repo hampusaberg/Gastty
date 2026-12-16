@@ -96,6 +96,8 @@ targets:
       - Sources/TerminalApp/SavedConnections/SavedConnection.swift
       - Sources/TerminalApp/SavedConnections/CredentialStore.swift
       - Sources/TerminalApp/SavedConnections/ConnectionStore.swift
+      - Sources/TerminalApp/SecurityKeys/SSHKey.swift
+      - Sources/TerminalApp/SecurityKeys/KeyInstaller.swift
     settings:
       base:
         PRODUCT_NAME: GasttyTests
