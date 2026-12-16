@@ -96,3 +96,19 @@ spawn /bin/zsh -fic {
 }
 check_exit 42
 puts "PASS zsh kept user ssh function"
+
+spawn /bin/bash --noprofile --norc -ic {
+    source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash" || exit 1
+    declare -F ssh || exit 1
+    GHOSTTY_RESOURCES_DIR=/missing ssh -V
+}
+check_exit 0
+puts "PASS bash used system ssh without launcher"
+spawn /bin/zsh -fic {
+    source "$GHOSTTY_RESOURCES_DIR/shell-integration/zsh/ghostty-integration"
+    _ghostty_deferred_init || exit 1
+    (( $+functions[ssh] )) || exit 1
+    GHOSTTY_RESOURCES_DIR=/missing ssh -V
+}
+check_exit 0
+puts "PASS zsh used system ssh without launcher"

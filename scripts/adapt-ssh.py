@@ -33,7 +33,7 @@ def adapt(path, declaration, body, guard=None, end="}", step="  "):
     file.write_text(source[:match.start()] + indent(function, match["pad"]) + source[match.end():])
 
 
-shell = """if [[ -n ${GHOSTTY_RESOURCES_DIR-} ]]; then
+shell = """if [[ -n ${GHOSTTY_RESOURCES_DIR-} && -f "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" ]]; then
   /bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" shell "$@"
 else
   command ssh "$@"
@@ -43,13 +43,13 @@ adapt("bash/ghostty.bash", declaration, shell, "if ! builtin declare -F ssh >/de
 adapt("zsh/ghostty-integration", declaration, shell, "if (( ! $+functions[ssh] )); then")
 adapt("fish/vendor_conf.d/ghostty-shell-integration.fish",
       r"function[ \t]+ssh[ \t]+--wraps=ssh[^\n]*",
-      """if test -n "$GHOSTTY_RESOURCES_DIR"
+      """if test -n "$GHOSTTY_RESOURCES_DIR"; and test -f "$GHOSTTY_RESOURCES_DIR/../gastty-ssh"
     /bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" shell $argv
 else
     command ssh $argv
 end""", "if not functions -q ssh", end="end", step="    ")
 adapt("elvish/lib/ghostty-integration.elv", r"fn[ \t]+ssh-integration[ \t]+\{[ \t]*\|@args\|",
-      """if (has-env GHOSTTY_RESOURCES_DIR) {
+      """if (and (has-env GHOSTTY_RESOURCES_DIR) (not-eq $E:GHOSTTY_RESOURCES_DIR "")) {
   /bin/bash $E:GHOSTTY_RESOURCES_DIR"/../gastty-ssh" shell $@args
 } else {
   (external ssh) $@args

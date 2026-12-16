@@ -153,6 +153,11 @@ docker exec -i -e TERM=xterm -e GHOSTTY_SHELL_FEATURES=ssh-env,ssh-terminfo \
     ' < "$RESOURCES/ghostty/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish" |
     grep preserved >/dev/null
 echo "PASS fish kept user ssh function"
+docker exec -i -e TERM=xterm -e GHOSTTY_SHELL_FEATURES=ssh-env,ssh-terminfo \
+    -e GHOSTTY_RESOURCES_DIR=/missing "$(cat "$TEST_HOME/fish.id")" fish -ic '
+        source -; and __ghostty_setup; and functions -q ssh; and ssh -V
+    ' < "$RESOURCES/ghostty/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish" >/dev/null
+echo "PASS fish used system ssh without launcher"
 
 # An explicit remote command must run exactly once and keep its stdin.
 result=$(printf 'input\n' | HOME="$TEST_HOME" PATH="$TEST_HOME:$PATH" \
