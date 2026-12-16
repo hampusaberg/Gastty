@@ -230,3 +230,12 @@ for host in master separate final shared "${stale_hosts[@]}" password; do
     [[ $count == "$expected" ]] || { echo "FAIL $host had $count authentications" >&2; exit 1; }
     echo "PASS $host authentications=$count"
 done
+
+cache="$TEST_HOME/Library/Caches/com.hampusaberg.Gastty/ssh"
+[[ $(stat -f '%Lp' "$cache") == 700 ]]
+for entry in "$cache"/*; do
+    [[ -f $entry && $(stat -f '%Lp' "$entry") == 600 ]]
+    grep -Eq '^xterm-(ghostty|256color) [0-9]+$' "$entry"
+done
+[[ -z $(find "$cache" -name '.entry.*' -print -quit) ]]
+echo "PASS private SSH cache and temporary file cleanup"
