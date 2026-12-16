@@ -105,6 +105,8 @@ extension SurfaceHostView {
                                     button: ghostty_input_mouse_button_e,
                                     state: ghostty_input_mouse_state_e) {
         guard let surface else { return }
+        handlingLinkClick = button == GHOSTTY_MOUSE_LEFT && event.modifierFlags.contains(.command)
+        defer { handlingLinkClick = false }
         _ = ghostty_surface_mouse_button(surface, state, button, ghosttyModsFrom(event.modifierFlags))
     }
 

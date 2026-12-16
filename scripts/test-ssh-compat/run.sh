@@ -12,6 +12,9 @@ cleanup() {
         docker rm -f "$id" >/dev/null || true
     done || true
     docker network rm "$network" >/dev/null || true
+    for image in alpine debian ubuntu; do
+        docker image rm "gastty-compat-$image:$network" >/dev/null 2>&1 || true
+    done
     rm -rf "$TEST_HOME"
 }
 trap cleanup EXIT
@@ -60,7 +63,7 @@ SH
 chmod +x "$TEST_HOME/ssh"
 touch "$TEST_HOME/probes"
 for base in alpine:3.21 debian:bookworm-slim ubuntu:16.04; do
-    docker build -q --build-arg BASE="$base" -t "gastty-compat-${base%:*}" .
+    docker build -q --build-arg BASE="$base" -t "gastty-compat-${base%:*}:$network" .
 done
 
 openssl rand -hex 16 > "$TEST_HOME/password"
@@ -95,7 +98,7 @@ start() {
         --label "gastty-test=$network" -p 127.0.0.1::22 \
         -e TEST_PASSWORD="$(cat "$TEST_HOME/password")" \
         -e PUBLIC_KEY="$(cat "$TEST_HOME/test user's key.pub")" \
-        "gastty-compat-$2" "$3" "${4-}")
+        "gastty-compat-$2:$network" "$3" "${4-}")
     echo "$id" > "$TEST_HOME/$1.id"
     port=$(docker port "$id" 22/tcp | cut -d: -f2)
     printf 'Host %s\n  HostName 127.0.0.1\n  Port %s\n' "$1" "$port" >> "$TEST_HOME/.ssh/config"
@@ -278,3 +281,12 @@ for host in master separate final shared "${stale_hosts[@]}" password password-s
     [[ $count == "$expected" ]] || { echo "FAIL $host had $count authentications" >&2; exit 1; }
     echo "PASS $host authentications=$count"
 done
+
+cache="$TEST_HOME/Library/Caches/com.hampusaberg.Gastty/ssh"
+[[ $(stat -f '%Lp' "$cache") == 700 ]]
+for entry in "$cache"/*; do
+    [[ -f $entry && $(stat -f '%Lp' "$entry") == 600 ]]
+    grep -Eq '^xterm-(ghostty|256color) [0-9]+$' "$entry"
+done
+[[ -z $(find "$cache" -name '.entry.*' -print -quit) ]]
+echo "PASS private SSH cache and temporary file cleanup"

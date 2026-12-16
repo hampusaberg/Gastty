@@ -337,3 +337,42 @@ extension ConnectionStoreTests {
         XCTAssertFalse(store.wouldCreateCycle(moving: a, into: nil))
     }
 }
+
+extension ConnectionStoreTests {
+    func testPrivateFilesAndDirectoriesAcrossMigrationAndReplacement() throws {
+        let fm = FileManager.default
+        func mode(_ url: URL) throws -> Int {
+            let attrs = try fm.attributesOfItem(atPath: url.path)
+            return try XCTUnwrap(attrs[.posixPermissions] as? Int)
+        }
+
+        let file = try workspaceFile(workspace)
+        try Data("invalid".utf8).write(to: file)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        let store = load()
+        XCTAssertEqual(try mode(file), 0o600)
+        store.addFolder(name: "New")
+        store.add(SavedConnection(name: "New", host: "example.test", user: "alex"))
+        XCTAssertEqual(try mode(global), 0o600)
+        let folder = file.deletingLastPathComponent()
+        for dir in [directory, folder.deletingLastPathComponent(), folder] {
+            XCTAssertEqual(try mode(dir), 0o700)
+        }
+        let items = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(items.count, 2)
+        for url in items { XCTAssertEqual(try mode(url), 0o600) }
+    }
+}
+
+extension ConnectionStoreTests {
+    func testPrivateReadLeavesSymlinkTargetPermissionsAlone() throws {
+        let fm = FileManager.default
+        let target = try workspaceFile(workspace)
+        let contents = Data("shared".utf8)
+        try contents.write(to: target)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
+        try fm.createSymbolicLink(at: global, withDestinationURL: target)
+        XCTAssertEqual(try PrivateStorage.read(global), contents)
+        XCTAssertEqual(try fm.attributesOfItem(atPath: target.path)[.posixPermissions] as? Int, 0o644)
+    }
+}

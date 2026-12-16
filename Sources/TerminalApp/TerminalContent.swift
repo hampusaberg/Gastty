@@ -1,0 +1,49 @@
+import Foundation
+
+/// Policy for text supplied by a terminal surface.
+enum TerminalContent {
+    static func link(_ value: String) -> URL? {
+        guard value.rangeOfCharacter(from: .controlCharacters) == nil,
+              let url = URL(string: value), url.password == nil else { return nil }
+        switch url.scheme?.lowercased() {
+        case "http", "https":
+            guard url.host?.isEmpty == false else { return nil }
+        case "mailto":
+            guard !url.path.isEmpty else { return nil }
+        case "ssh":
+            guard SSHFields.validSSHURL(value, allowTrailingSlash: true) else { return nil }
+        default:
+            return nil
+        }
+        return url
+    }
+
+    static func pastePreview(_ text: String) -> String {
+        var preview = ""
+        for scalar in text.unicodeScalars {
+            let visible: String
+            switch scalar {
+            case "\n": visible = "\\n"
+            case "\r": visible = "\\r"
+            case "\t": visible = "\\t"
+            case "\\": visible = "\\\\"
+            default:
+                if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) {
+                    visible = "\\u{\(String(scalar.value, radix: 16))}"
+                } else {
+                    visible = String(scalar)
+                }
+            }
+            if preview.utf8.count + visible.utf8.count > 160 { return preview + "…" }
+            preview += visible
+        }
+        return preview
+    }
+
+    static func title(_ text: String) -> String {
+        let scalars = text.unicodeScalars.prefix(512).filter {
+            !$0.properties.isBidiControl && !CharacterSet.newlines.contains($0) && $0.properties.generalCategory != .control
+        }
+        return String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+    }
+}

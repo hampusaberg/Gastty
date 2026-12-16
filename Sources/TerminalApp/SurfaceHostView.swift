@@ -11,6 +11,8 @@ final class SurfaceHostView: NSView {
 
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
+    // Only accept link actions while dispatching a physical Command-click.
+    var handlingLinkClick = false
 
     /// Back-reference to the owning session. Set by `Session` on creation.
     /// Used by the action callback to find which session contains the

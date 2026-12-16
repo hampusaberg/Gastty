@@ -549,6 +549,22 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     }
 }
 
+extension SavedConnection {
+    @MainActor
+    func canLaunch(with credential: SavedCredential?, in window: NSWindow?) -> Bool {
+        guard let issue = launchIssue(with: credential) else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Check your saved SSH connection"
+        alert.informativeText = issue
+        if let window {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
+        }
+        return false
+    }
+}
+
 // MARK: - Add/Edit sheet
 
 /// Sheet for adding or editing a `SavedConnection`. Lives as a class so the
@@ -557,6 +573,7 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
 /// owner for that callback.
 @MainActor
 final class ConnectionEditor: NSObject {
+    private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let nameField = NSTextField()
     private let userField = NSTextField()
     private let hostField = NSTextField()
@@ -605,7 +622,7 @@ final class ConnectionEditor: NSObject {
     private func show(over parent: NSWindow) {
         let alert = NSAlert()
         alert.messageText = existing == nil ? "Add Connection" : "Edit Connection"
-        alert.addButton(withTitle: existing == nil ? "Add" : "Save")
+        let saveButton = alert.addButton(withTitle: existing == nil ? "Add" : "Save")
         alert.addButton(withTitle: "Cancel")
 
         let stack = NSStackView()
@@ -696,7 +713,6 @@ final class ConnectionEditor: NSObject {
         let jpRow = Self.row(stack, label: "Jump port", field: jumpPortField,
                              value: String(existing?.jumpPort ?? 22))
         jumpRows = [juRow, jhRow, jpRow]
-        applyJumphostVisibility()
 
         // Workspaces — checkbox per workspace, defaults to the active
         // workspace when adding, or the connection's current
@@ -712,85 +728,88 @@ final class ConnectionEditor: NSObject {
         let wsRow = makeWorkspacesRow(initiallyChecked: initialWorkspaces)
         stack.addArrangedSubview(wsRow)
 
-        // Tall enough that toggling on the jumphost rows doesn't have to
-        // resize the alert window — empty space below when off is fine.
-        // Bumped to fit the workspaces picker too.
-        let perWorkspaceRow: CGFloat = 22
-        let baseHeight: CGFloat = 520
-        let extra = CGFloat(max(0, WorkspaceStore.shared.workspaces.count - 1)) * perWorkspaceRow
-        stack.frame = NSRect(x: 0, y: 0, width: 380, height: baseHeight + extra)
+        // Measure with all jump fields visible and reserve two lines for validation.
+        errorLabel.textColor = .systemRed
+        errorLabel.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        errorLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        stack.addArrangedSubview(errorLabel)
+        stack.frame = NSRect(x: 0, y: 0, width: 380, height: stack.fittingSize.height)
+        applyJumphostVisibility()
         alert.accessoryView = stack
 
-        alert.beginSheetModal(for: parent) { [self] response in
-            // Strong capture of self keeps the editor alive for the duration
-            // of the sheet; the closure is released afterwards.
-            guard response == .alertFirstButtonReturn else { return }
-            let port = Int(portField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 22
-            var connection = existing ?? SavedConnection(name: "", host: "", user: "")
-            connection.name = nameField.stringValue.trimmingCharacters(in: .whitespaces)
-            connection.user = userField.stringValue.trimmingCharacters(in: .whitespaces)
-            connection.host = hostField.stringValue.trimmingCharacters(in: .whitespaces)
-            connection.port = port
-            let identity = identityField.stringValue.trimmingCharacters(in: .whitespaces)
-            connection.identityFile = identity.isEmpty ? nil : identity
-            connection.compatibility = compatibilityPicker.selectedItem?.representedObject as? SavedConnection.Compatibility
-            connection.securityKeyID = securityKeyPicker.selectedItem?.representedObject as? String
-            connection.credentialID = credentialPicker.selectedItem?.representedObject as? UUID
-            connection.folderID = folderPopup.selectedItem?.representedObject as? UUID
-            connection.isJumphost = isJumphostCheckbox.state == .on
+        // Keep the sheet and its fields alive across failed Save attempts.
+        saveButton.target = self
+        saveButton.action = #selector(save(_:))
+        alert.beginSheetModal(for: parent) { [self] _ in withExtendedLifetime(self) {} }
+    }
 
-            if jumphostCheckbox.state == .on {
-                let isCustom = (jumphostPicker.selectedItem?.representedObject as? String) == "custom"
-                if isCustom {
-                    let jh = jumpHostField.stringValue.trimmingCharacters(in: .whitespaces)
-                    let ju = jumpUserField.stringValue.trimmingCharacters(in: .whitespaces)
-                    let jp = Int(jumpPortField.stringValue.trimmingCharacters(in: .whitespaces))
-                    if !jh.isEmpty, !ju.isEmpty {
-                        connection.jumpHost = jh
-                        connection.jumpUser = ju
-                        connection.jumpPort = jp
-                        connection.jumphostConnectionID = nil
-                    } else {
-                        connection.jumpHost = nil
-                        connection.jumpUser = nil
-                        connection.jumpPort = nil
-                        connection.jumphostConnectionID = nil
-                    }
-                } else if let pickedID = jumphostPicker.selectedItem?.representedObject as? UUID,
-                          let jc = ConnectionStore.shared.allConnections.first(where: { $0.id == pickedID }) {
-                    // Snapshot the jumphost's details so sshCommand works
-                    // without a live lookup. If the jumphost is later
-                    // edited, re-save this connection to pick up changes.
-                    connection.jumphostConnectionID = pickedID
-                    connection.jumpHost = jc.host
-                    connection.jumpUser = jc.user
-                    connection.jumpPort = jc.port == 22 ? nil : jc.port
-                } else {
-                    connection.jumphostConnectionID = nil
-                    connection.jumpHost = nil
-                    connection.jumpUser = nil
-                    connection.jumpPort = nil
+    @objc private func save(_ sender: NSButton) {
+        guard let sheet = sender.window, let parent = sheet.sheetParent else { return }
+        let port = portField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var connection = existing ?? SavedConnection(name: "", host: "", user: "")
+        connection.name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        connection.user = userField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        connection.host = hostField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        connection.port = port.isEmpty ? 22 : Int(port) ?? 0
+        let identity = identityField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        connection.identityFile = identity.isEmpty ? nil : identity
+        connection.compatibility = compatibilityPicker.selectedItem?.representedObject as? SavedConnection.Compatibility
+        connection.securityKeyID = securityKeyPicker.selectedItem?.representedObject as? String
+        connection.credentialID = credentialPicker.selectedItem?.representedObject as? UUID
+        connection.folderID = folderPopup.selectedItem?.representedObject as? UUID
+        connection.isJumphost = isJumphostCheckbox.state == .on
+
+        if jumphostCheckbox.state == .on {
+            let isCustom = (jumphostPicker.selectedItem?.representedObject as? String) == "custom"
+            if isCustom {
+                let jh = jumpHostField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                let ju = jumpUserField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                let jp = jumpPortField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !jh.isEmpty, !ju.isEmpty else {
+                    errorLabel.stringValue = "Enter both a jump host and a jump user."
+                    return
                 }
+                connection.jumpHost = jh
+                connection.jumpUser = ju
+                connection.jumpPort = jp.isEmpty ? nil : Int(jp) ?? 0
+                connection.jumphostConnectionID = nil
+            } else if let pickedID = jumphostPicker.selectedItem?.representedObject as? UUID,
+                      let jc = ConnectionStore.shared.allConnections.first(where: { $0.id == pickedID }) {
+                // Keep the legacy snapshot for older clients. Launch resolves the live record.
+                connection.jumphostConnectionID = pickedID
+                connection.jumpHost = jc.host
+                connection.jumpUser = jc.user
+                connection.jumpPort = jc.port == 22 ? nil : jc.port
             } else {
                 connection.jumphostConnectionID = nil
                 connection.jumpHost = nil
                 connection.jumpUser = nil
                 connection.jumpPort = nil
             }
-
-            guard !connection.host.isEmpty, !connection.user.isEmpty else { return }
-            let pickedWorkspaces = Set(workspaceCheckboxes.compactMap { (id, cb) in
-                cb.state == .on ? id : nil
-            })
-            // Guard against orphaning the connection: if the user
-            // unchecks every workspace, default back to the active one
-            // so the connection still appears somewhere. The Settings
-            // page is the only entry that could reach this state.
-            let final = pickedWorkspaces.isEmpty
-                ? [WorkspaceStore.shared.activeID]
-                : pickedWorkspaces
-            completion(connection, final)
+        } else {
+            connection.jumphostConnectionID = nil
+            connection.jumpHost = nil
+            connection.jumpUser = nil
+            connection.jumpPort = nil
         }
+
+        let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+        if let issue = connection.launchIssue(with: credential) {
+            errorLabel.stringValue = issue
+            return
+        }
+        let pickedWorkspaces = Set(workspaceCheckboxes.compactMap { (id, cb) in
+            cb.state == .on ? id : nil
+        })
+        // Guard against orphaning the connection: if the user
+        // unchecks every workspace, default back to the active one
+        // so the connection still appears somewhere. The Settings
+        // page is the only entry that could reach this state.
+        let final = pickedWorkspaces.isEmpty
+            ? [WorkspaceStore.shared.activeID]
+            : pickedWorkspaces
+        parent.endSheet(sheet)
+        completion(connection, final)
     }
 
     /// Build the "Workspaces" picker row — left-aligned label plus a

@@ -107,17 +107,12 @@ final class CredentialStore {
     }
 
     private func fileURL() -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory,
-                                                   in: .userDomainMask).first else { return nil }
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
-        let dir = base.appendingPathComponent(bundleID, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("credentials.json")
+        PrivateStorage.supportDirectory()?.appendingPathComponent("credentials.json")
     }
 
     private func load() {
         guard let url = fileURL(),
-              let data = try? Data(contentsOf: url),
+              let data = try? PrivateStorage.read(url),
               let file = try? JSONDecoder().decode(File.self, from: data) else { return }
         credentials = file.credentials
     }
@@ -127,7 +122,7 @@ final class CredentialStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(File(version: 1, credentials: credentials)) {
-            try? data.write(to: url, options: .atomic)
+            try? PrivateStorage.write(data, to: url)
         }
     }
 

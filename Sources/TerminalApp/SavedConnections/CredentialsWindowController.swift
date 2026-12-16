@@ -199,6 +199,7 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
 @MainActor
 final class CredentialEditor: NSObject {
 
+    private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let nameField = NSTextField()
     private let userField = NSTextField()
     private let identityField = NSTextField()
@@ -227,7 +228,7 @@ final class CredentialEditor: NSObject {
     private func show(over parent: NSWindow) {
         let alert = NSAlert()
         alert.messageText = existing == nil ? "Add Credential" : "Edit Credential"
-        alert.addButton(withTitle: existing == nil ? "Add" : "Save")
+        let saveButton = alert.addButton(withTitle: existing == nil ? "Add" : "Save")
         alert.addButton(withTitle: "Cancel")
 
         let stack = NSStackView()
@@ -271,26 +272,38 @@ final class CredentialEditor: NSObject {
             stack.addArrangedSubview(cbRow)
         }
 
-        stack.frame = NSRect(x: 0, y: 0, width: 380, height: 160)
+        stack.frame = NSRect(x: 0, y: 0, width: 380, height: 200)
+        errorLabel.textColor = .systemRed
+        errorLabel.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        stack.addArrangedSubview(errorLabel)
         alert.accessoryView = stack
 
-        alert.beginSheetModal(for: parent) { [self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            var credential = existing ?? SavedCredential(name: "", user: NSUserName())
-            credential.name = nameField.stringValue.trimmingCharacters(in: .whitespaces)
-            credential.user = userField.stringValue.trimmingCharacters(in: .whitespaces)
-            let identity = identityField.stringValue.trimmingCharacters(in: .whitespaces)
-            credential.identityFile = identity.isEmpty ? nil : identity
-            guard !credential.user.isEmpty else { return }
+        // Keep the sheet and its fields alive across failed Save attempts.
+        saveButton.target = self
+        saveButton.action = #selector(save(_:))
+        alert.beginSheetModal(for: parent) { [self] _ in withExtendedLifetime(self) {} }
+    }
 
-            let typed = passwordField.stringValue
-            if !typed.isEmpty {
-                completion(credential, typed)
-            } else if clearPasswordButton.state == .on {
-                completion(credential, "")   // empty = delete from Keychain
-            } else {
-                completion(credential, nil)  // nil = leave Keychain unchanged
-            }
+    @objc private func save(_ sender: NSButton) {
+        guard let sheet = sender.window, let parent = sheet.sheetParent else { return }
+        var credential = existing ?? SavedCredential(name: "", user: NSUserName())
+        credential.name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        credential.user = userField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let identity = identityField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        credential.identityFile = identity.isEmpty ? nil : identity
+        if let issue = SSHFields.accountIssue(user: credential.user, identityFile: credential.identityFile) {
+            errorLabel.stringValue = issue
+            return
+        }
+        parent.endSheet(sheet)
+
+        let typed = passwordField.stringValue
+        if !typed.isEmpty {
+            completion(credential, typed)
+        } else if clearPasswordButton.state == .on {
+            completion(credential, "")   // empty = delete from Keychain
+        } else {
+            completion(credential, nil)  // nil = leave Keychain unchanged
         }
     }
 

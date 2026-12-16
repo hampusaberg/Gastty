@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyKit
 @testable import Gastty
 
 @main
@@ -46,6 +47,56 @@ struct Smoke {
         }
         precondition(app.keyWindow === window)
         precondition(window.firstResponder === host)
+        // Send only printable keys directly to this isolated surface. Verify
+        // the echoed text via libghostty without touching the system clipboard.
+        let surface = host.surface!
+        func viewport() -> String {
+            var selection = ghostty_selection_s()
+            selection.top_left.tag = GHOSTTY_POINT_VIEWPORT
+            selection.top_left.coord = GHOSTTY_POINT_COORD_TOP_LEFT
+            selection.bottom_right.tag = GHOSTTY_POINT_VIEWPORT
+            selection.bottom_right.coord = GHOSTTY_POINT_COORD_BOTTOM_RIGHT
+            var text = ghostty_text_s()
+            guard ghostty_surface_read_text(surface, selection, &text) else { return "" }
+            defer { ghostty_surface_free_text(surface, &text) }
+            return String(cString: text.text)
+        }
+        let ready = Date().addingTimeInterval(4)
+        while viewport().isEmpty && Date() < ready { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        for (char, code) in zip("gastty", [5, 0, 1, 17, 17, 16]) {
+            let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                       timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                       characters: String(char), charactersIgnoringModifiers: String(char),
+                                       isARepeat: false, keyCode: UInt16(code))!
+            host.keyDown(with: key)
+        }
+        let echo = Date().addingTimeInterval(3)
+        while !viewport().contains("gastty") && Date() < echo { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        precondition(viewport().contains("gastty"))
+        print("Terminal input echoed")
+        for operation in [GhosttyRuntime.ClipboardOperation.paste, .read, .write] {
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(host)
+            precondition(window.isKeyWindow && window.firstResponder === host, "No focused surface for \(operation)")
+            var decision: Bool?
+            GhosttyRuntime.confirmClipboard(on: host, operation: operation) { decision = $0 }
+            guard let sheet = window.attachedSheet else { fatalError("Missing sheet for \(operation)") }
+            let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                          timestamp: 0, windowNumber: sheet.windowNumber, context: nil,
+                                          characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                          isARepeat: false, keyCode: 53)!
+            precondition(sheet.performKeyEquivalent(with: escape))
+            let until = Date().addingTimeInterval(2)
+            while (decision == nil || window.attachedSheet != nil || !window.isKeyWindow) && Date() < until {
+                if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                    app.sendEvent(event)
+                }
+            }
+            precondition(decision == false)
+            window.makeFirstResponder(host)
+        }
+        print("Clipboard sheet cancellation passed")
+
         let delegate = AppDelegate()
         _ = delegate.perform(NSSelectorFromString("shortcutsDidChange:"), with: nil)
         let menu = app.mainMenu!.items.compactMap(\.submenu).flatMap(\.items)
@@ -118,6 +169,48 @@ struct Smoke {
         window.contentView!.layoutSubtreeIfNeeded()
         print("Surface prompt, full fingerprint, confirmation and early expiration passed")
 
+        let tabCount = bar.count
+        wc.openConnection(SavedConnection(name: "Invalid", host: "-bad", user: "alex"))
+        precondition(bar.count == tabCount)
+        window.endSheet(window.attachedSheet!)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        print("Invalid connection rejected before opening a tab")
+
+        for isConnection in [true, false] {
+            var savedUser: String?
+            if isConnection {
+                let fixture = SavedConnection(name: "Dev", host: "dev", user: "-bad", jumpHost: "gate,second",
+                                              jumpUser: "sam", securityKeyID: "fixture.pub")
+                ConnectionEditor.present(over: window, editing: fixture) { connection, _ in
+                    precondition(connection.securityKeyID == fixture.securityKeyID && connection.jumpHost == fixture.jumpHost)
+                    savedUser = connection.user
+                }
+            } else {
+                CredentialEditor.present(over: window, editing: nil) { credential, _ in savedUser = credential.user }
+            }
+            let sheet = window.attachedSheet!
+            let views = descendants(sheet.contentView!)
+            let fields = views.compactMap { $0 as? NSTextField }
+            let user = fields.first { $0.isEditable && $0.stringValue == (isConnection ? "-bad" : NSUserName()) }!
+            let save = views.compactMap { $0 as? NSButton }.first { $0.title == (isConnection ? "Save" : "Add") }!
+            user.stringValue = "-bad"
+            save.performClick(nil)
+            precondition(savedUser == nil && window.attachedSheet === sheet)
+            let error = fields.first { !$0.isEditable && $0.stringValue.contains("username") }!
+            if isConnection {
+                sheet.contentView!.layoutSubtreeIfNeeded()
+                let picker = views.compactMap { $0 as? NSPopUpButton }.first { $0.selectedItem?.representedObject as? String == "fixture.pub" }!
+                let jump = fields.first { $0.stringValue == "gate,second" }!
+                for view in [picker, jump, error] as [NSView] {
+                    precondition(!view.isHiddenOrHasHiddenAncestor && view.visibleRect.height >= view.bounds.height - 1)
+                }
+            }
+            user.stringValue = " alex\n"
+            save.performClick(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            precondition(savedUser == "alex" && window.attachedSheet == nil)
+        }
+        print("Inline connection and credential validation passed")
         func tabs() -> [TabItemView] { descendants(bar).compactMap { $0 as? TabItemView } }
         let clip = bar.subviews.compactMap { $0 as? NSScrollView }.first!.contentView
         clip.scroll(to: NSPoint(x: 90, y: 0))

@@ -195,6 +195,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func openConnection(_ connection: SavedConnection) {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+        guard connection.canLaunch(with: credential, in: window) else { return }
         let prompts = CredentialStore.promptSession(for: connection, window: window)
         addNewSession(title: connection.displayName, command: connection.sshCommand(with: credential), prompts: prompts)
     }

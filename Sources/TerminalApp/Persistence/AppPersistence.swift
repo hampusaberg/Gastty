@@ -56,6 +56,10 @@ indirect enum PersistedSplitNode: Codable {
     }
 
     init(from decoder: Decoder) throws {
+        // Each split contributes two coding keys per level.
+        guard decoder.codingPath.count <= 128 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Split layout is too deep"))
+        }
         let outer = try decoder.container(keyedBy: OuterKey.self)
         if outer.allKeys.contains(.leaf) {
             let inner = try outer.nestedContainer(keyedBy: LeafKey.self, forKey: .leaf)
@@ -103,7 +107,7 @@ enum PersistedOrientation: String, Codable {
 enum AppPersistence {
     static func load() -> PersistedAppState? {
         guard let url = storeURL(),
-              let data = try? Data(contentsOf: url) else { return nil }
+              let data = try? PrivateStorage.read(url) else { return nil }
         return try? JSONDecoder().decode(PersistedAppState.self, from: data)
     }
 
@@ -112,7 +116,7 @@ enum AppPersistence {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(state) {
-            try? data.write(to: url, options: .atomic)
+            try? PrivateStorage.write(data, to: url)
         }
     }
 

@@ -96,8 +96,10 @@ key=$(/usr/bin/openssl dgst -sha256 <<< "$target")
 key=${key##* }
 entry="$cache/$key"
 now=$(/bin/date +%s)
-if [[ $mode != install && -f $entry ]] && read -r term expires < "$entry" &&
-    [[ $expires =~ ^[0-9]+$ && $expires -gt $now ]]; then
+if [[ $mode != install && ! -L $cache && -f $entry && ! -L $entry ]] &&
+    read -r term expires < "$entry" &&
+    [[ ( $term == xterm-ghostty || $term == xterm-256color ) &&
+       $expires =~ ^[0-9]{1,12}$ && $expires -gt $now ]]; then
     [[ $term == xterm-ghostty ]] && export TERM=xterm-ghostty
     exec "$ssh_bin" "${options[@]}" "$@"
 fi
@@ -198,9 +200,12 @@ fi
 if [[ $key && $status -lt 128 ]]; then
     (
         umask 077
-        /bin/mkdir -p "$cache" &&
-            printf '%s %s\n' "$TERM" "$((now + ttl))" > "$entry.$$" &&
-            /bin/mv -f "$entry.$$" "$entry" || /bin/rm -f "$entry.$$"
+        [[ ! -L $cache && ! -L $entry && ! -d $entry ]] || exit 1
+        /bin/mkdir -p "$cache" && /bin/chmod 700 "$cache" || exit 1
+        tmp=$(/usr/bin/mktemp "$cache/.entry.XXXXXXXX") || exit 1
+        trap '/bin/rm -f "$tmp"' EXIT
+        printf '%s %s\n' "$TERM" "$((now + ttl))" > "$tmp" &&
+            /bin/mv -f "$tmp" "$entry"
     ) 2>/dev/null
 fi
 if [[ $dir ]] || { [[ $master == true || $master == ask ]] && live_socket "$socket"; }; then

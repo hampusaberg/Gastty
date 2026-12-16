@@ -115,3 +115,132 @@ extension ModelTests {
         XCTAssertEqual(updates.last, 0.5)
     }
 }
+
+extension ModelTests {
+    func testMalformedLayoutsFailDecoding() {
+        let leaf = #"{"leaf":{}}"#
+        let nested = (0..<70).reduce(leaf) { previous, _ in
+            #"{"split":{"orientation":"vertical","first":\#(previous),"second":\#(leaf)}}"#
+        }
+        for json in ["", "null", "{", "{}", #"{"leaf":{"workingDirectory":42}}"#, #"{"split":{}}"#, nested] {
+            XCTAssertThrowsError(try JSONDecoder().decode(PersistedSplitNode.self, from: Data(json.utf8)))
+        }
+    }
+}
+
+extension ModelTests {
+    func testTerminalLinksRequireSupportedSchemes() {
+        for link in ["https://example.test", "HTTP://example.test", "ssh://alex@example.test:22", "mailto:alex@example.test"] {
+            XCTAssertNotNil(TerminalContent.link(link), link)
+        }
+        for link in ["file:///tmp/document", "/tmp/file", "custom:doc", "javascript:void(0)", "https:", "ssh://example.test/path"] {
+            XCTAssertNil(TerminalContent.link(link), link)
+        }
+    }
+
+    func testTerminalTitlesAreSingleLineAndBounded() {
+        XCTAssertEqual(TerminalContent.title(" Work\n\u{202e}👩‍💻\t"), "Work👩‍💻")
+        XCTAssertEqual(TerminalContent.title(String(repeating: "a", count: 1000)).count, 512)
+    }
+}
+
+extension ModelTests {
+    func testConnectionFieldsUseEffectiveCredentialAndPreserveQuotedPaths() {
+        var connection = SavedConnection(name: "Display only", host: "2001:db8::1", user: "alex")
+        let credential = SavedCredential(name: "Dev", user: "sam", identityFile: "/tmp/Sam's key")
+        XCTAssertNil(connection.launchIssue(with: credential))
+        let command = connection.sshCommand(with: credential)
+        XCTAssertTrue(command.contains(#"'/tmp/Sam'\''s key'"#))
+        XCTAssertTrue(command.hasSuffix("'--' 'sam@2001:db8::1'"))
+        XCTAssertFalse(command.contains("Display only"))
+        XCTAssertNotNil(connection.launchIssue(with: SavedCredential(name: "Bad", user: "two\nlines")))
+        connection.port = 0
+        XCTAssertNotNil(connection.launchIssue(with: nil))
+        connection.port = 22
+        connection.jumpHost = "bastion"
+        connection.jumpUser = "alice"
+        XCTAssertNil(connection.launchIssue(with: nil))
+        connection.jumpPort = 65536
+        XCTAssertNotNil(connection.launchIssue(with: nil))
+    }
+
+    func testGeneratedSettingsKeepValuesOnOneLine() {
+        var settings = AppSettings()
+        settings.fontFamily = "One\nTwo"
+        settings.theme = "Three\rFour"
+        XCTAssertEqual(settings.renderConfigFile().split(separator: "\n").count, 4)
+    }
+}
+
+extension ModelTests {
+    func testSSHAuthorityPolicy() {
+        for url in ["ssh://[2001:db8::1]", "ssh://alex@[::1]:2200/", "ssh://a.b-c_d@dev-box:22"] {
+            XCTAssertNotNil(TerminalContent.link(url), url)
+        }
+        for url in ["ssh://-oProxyCommand=id@example.test", "ssh://alex%20-oProxyCommand=id@host",
+                    "ssh://alex%0a@host", "ssh://%61lex@host", "ssh://%2dhost", "ssh://bad%20host",
+                    "ssh://-host", "ssh://alex@-host", "ssh://user:pass@host", "ssh://host:65536",
+                    "ssh://host:99999999999999999999999", "ssh://host:0", "ssh://host:", "ssh://host/%2F", "ssh://a;b@host"] {
+            XCTAssertNil(TerminalContent.link(url), url)
+        }
+    }
+
+    func testLegacyJumpFieldsDoNotEnableProxyJump() throws {
+        let json = """
+        {"id":"\(UUID())","name":"Dev","host":"dev","user":"alex","port":22,"jumpHost":"","jumpUser":"","jumpPort":0}
+        """
+        var connection = try JSONDecoder().decode(SavedConnection.self, from: Data(json.utf8))
+        for (host, user) in [("", ""), ("jump", ""), ("", "user"), (nil, "user"), ("jump", nil)] {
+            connection.jumpHost = host
+            connection.jumpUser = user
+            XCTAssertNil(connection.launchIssue(with: nil))
+            XCTAssertFalse(connection.sshCommand.contains("'-J'"))
+        }
+    }
+
+    func testLaunchValidatesLiveJumpInsteadOfSnapshot() throws {
+        var gate = SavedConnection(name: "", host: "gateway", user: "sam", port: 2222)
+        var connection = SavedConnection(name: "", host: "dev", user: "alex", jumpHost: "-stale", jumpUser: "j")
+        connection.jumphostConnectionID = gate.id
+        XCTAssertNil(connection.launchIssue(with: nil) { $0 == gate.id ? gate : nil })
+        XCTAssertEqual(try connection.jumpArguments(gate, identities: []), ["-J", "sam@gateway:2222"])
+        connection.jumpHost = "valid"
+        XCTAssertNotNil(connection.launchIssue(with: nil) { _ in nil })
+        gate.host = "bad:host"
+        XCTAssertNotNil(connection.launchIssue(with: nil) { _ in gate })
+        XCTAssertThrowsError(try connection.jumpArguments(gate, identities: []))
+        gate.host = "gateway"
+        gate.identityFile = "bad\npath"
+        XCTAssertNotNil(connection.launchIssue(with: nil) { _ in gate })
+    }
+
+    func testProxyJumpAuthorities() {
+        var connection = SavedConnection(name: "", host: "dev", user: "alex", jumpHost: "one:22,two,sam@[::1]:2222", jumpUser: "j")
+        XCTAssertNil(connection.launchIssue(with: nil))
+        XCTAssertTrue(connection.sshCommand.contains("'-J' 'j@one:22,two,sam@[::1]:2222'"))
+        connection.jumpHost = "2001:db8::1"
+        connection.jumpPort = 2200
+        XCTAssertNil(connection.launchIssue(with: nil))
+        XCTAssertTrue(connection.sshCommand.contains("'j@[2001:db8::1]:2200'"))
+        connection.jumpPort = nil
+        for host in ["-bad", "one,", ",two", "one,,two", "one,-bad", "one,user@-bad", "one,a b", "a\tb", "a\nb",
+                     "one,-oProxyCommand=id@example.test", "one,alex%20-oProxyCommand=id@host", "one,alex%0a@host",
+                     "one,a@b@c", "one,host:bad", "one,host:0", "one,host:65536", "one,[::1]:", "one,[]"] {
+            connection.jumpHost = host
+            XCTAssertNotNil(connection.launchIssue(with: nil), host)
+        }
+    }
+
+    func testCredentialFieldPolicy() {
+        XCTAssertNil(SSHFields.accountIssue(user: "alex", identityFile: "/keys/Sam's key"))
+        XCTAssertNotNil(SSHFields.accountIssue(user: "-alex", identityFile: nil))
+        XCTAssertNotNil(SSHFields.accountIssue(user: "alex", identityFile: "key\npath"))
+    }
+
+    func testPastePreviewEscapesAndBoundsDisplayedContent() {
+        XCTAssertEqual(TerminalContent.pastePreview("ls\n\r\t\u{1b}\u{202e}"), #"ls\n\r\t\u{1b}\u{202e}"#)
+        let preview = TerminalContent.pastePreview(String(repeating: "\u{1b}", count: 100))
+        XCTAssertTrue(preview.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(preview.count, 161)
+    }
+}

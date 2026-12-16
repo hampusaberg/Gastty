@@ -67,9 +67,11 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     /// `-s -s -h`, blowing up with "unknown exec flag -s" and killing the
     /// jumphost tunnel. Prefixing with `env` puts argv[0] back to `ssh`.
     var sshCommand: String {
-        command(jump: jumphostConnectionID.flatMap { id in
-            ConnectionStore.shared.allConnections.first { $0.id == id }
-        }, identities: KeyIdentity.load())
+        command(jump: jumphostConnectionID.flatMap(Self.savedJump), identities: KeyIdentity.load())
+    }
+
+    private static func savedJump(_ id: UUID) -> SavedConnection? {
+        ConnectionStore.shared.allConnections.first { $0.id == id }
     }
 
     func command(jump: SavedConnection?, identities: [KeyIdentity]) -> String {
@@ -119,24 +121,38 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     }
 
     func jumpArguments(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> [String] {
-        let credential = jump?.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
-        guard jumphostConnectionID == nil || jump != nil else { throw KeyFailure("Missing saved jump host.") }
-        guard let host = jump?.host ?? jumpHost, !host.isEmpty,
-              let user = credential?.user ?? jump?.user ?? jumpUser, !user.isEmpty else { return [] }
-        let port = jump?.port ?? jumpPort ?? 22
-        let target = try InstallTarget(user: user, host: host, port: port)
+        guard let jump else {
+            guard jumphostConnectionID == nil else { throw KeyFailure("Missing saved jump host.") }
+            guard let spec = jumpSpec else { return [] }
+            guard let jumpUser, SSHFields.validComponent(jumpUser),
+                  spec.components(separatedBy: ",").allSatisfy(SSHFields.validHop) else {
+                throw KeyFailure("Check each jump host. Use [user@]host[:port] and bracket IPv6 addresses.")
+            }
+            return ["-J", spec]
+        }
+
+        let credential = jump.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+        let effective = jump.applying(credential)
+        let user = effective.user
+        let port = effective.port
+        if let issue = SSHFields.accountIssue(user: user, identityFile: effective.identityFile) {
+            throw KeyFailure("Jump host: " + issue)
+        }
+        let target = try InstallTarget(user: user, host: effective.host, port: port)
+        let suffix = port == 22 ? "" : ":\(port)"
+        let spec = "\(user)@\(target.bracketedHost)\(suffix)"
+        guard SSHFields.validHop(spec) else { throw KeyFailure("Check the saved jump host and port.") }
         var ssh = "/usr/bin/ssh", options = [String]()
-        if let key = jump?.securityKeyID {
+        if let key = effective.securityKeyID {
             guard let identity = identities.first(where: { $0.id == key }), let tool = identity.ssh else {
                 throw KeyFailure("Missing jump host key.")
             }
             ssh = tool
             options = identity.args
-        } else if let file = [credential?.identityFile, jump?.identityFile].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+        } else if let file = effective.identityFile, !file.isEmpty {
             options = ["-o", "IdentitiesOnly=yes", "-i", expandedIdentity(file)]
         }
-        let suffix = port == 22 ? "" : ":\(port)"
-        if options.isEmpty { return ["-J", "\(user)@\(target.bracketedHost)\(suffix)"] }
+        if options.isEmpty { return ["-J", spec] }
         if port != 22 { options += ["-p", String(port)] }
         // OpenSSH expands percent tokens even within quoted ProxyCommand values.
         let prefix = KeyTools.command([ssh] + options).replacingOccurrences(of: "%", with: "%%")
@@ -151,17 +167,98 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     /// on top of the connection's own settings. Use this at session-launch time
     /// when `credentialID` is set.
     func sshCommand(with credential: SavedCredential?) -> String {
-        guard let credential else { return sshCommand }
+        applying(credential).sshCommand
+    }
+
+    private func applying(_ credential: SavedCredential?) -> SavedConnection {
+        guard let credential else { return self }
         var copy = self
         copy.user = credential.user
         if let identity = credential.identityFile, !identity.isEmpty {
             copy.identityFile = identity
         }
-        return copy.sshCommand
+        return copy
+    }
+
+    // Legacy records can contain empty strings or a stale port. Only
+    // validate a route that will actually be passed to OpenSSH.
+    private var jumpSpec: String? {
+        guard let jumpHost, !jumpHost.isEmpty, let jumpUser, !jumpUser.isEmpty else { return nil }
+        var hops = jumpHost.components(separatedBy: ",")
+        for index in hops.indices where SSHFields.isIPv6(hops[index]) {
+            hops[index] = "[\(hops[index])]"
+        }
+        var spec = "\(jumpUser)@\(hops.joined(separator: ","))"
+        if let jumpPort, jumpPort != 22 { spec += ":\(jumpPort)" }
+        return spec
+    }
+
+    /// Check the effective values, including credentials changed after saving.
+    func launchIssue(with credential: SavedCredential?,
+                     lookup: (UUID) -> SavedConnection? = Self.savedJump) -> String? {
+        let target = applying(credential)
+        guard SSHFields.validName(host) else {
+            return "Enter a host without whitespace or a leading dash."
+        }
+        guard (1...65535).contains(port) else { return "Use a port between 1 and 65535." }
+        if let issue = SSHFields.accountIssue(user: target.user, identityFile: target.identityFile) { return issue }
+        let jump = jumphostConnectionID.flatMap(lookup)
+        do {
+            _ = try jumpArguments(jump, identities: jump?.securityKeyID == nil ? [] : KeyIdentity.load())
+        } catch { return error.localizedDescription }
+        return nil
     }
 
     private func expandedIdentity(_ path: String) -> String {
         (path as NSString).expandingTildeInPath
+    }
+}
+
+enum SSHFields {
+    static func validName(_ value: String) -> Bool {
+        !value.isEmpty && !value.hasPrefix("-") &&
+            value.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.whitespacesAndNewlines)) == nil
+    }
+
+    static func accountIssue(user: String, identityFile: String?) -> String? {
+        guard validName(user) else { return "Enter a username without whitespace or a leading dash." }
+        if let identityFile, identityFile.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) != nil {
+            return "Choose an identity file with a single-line path."
+        }
+        return nil
+    }
+
+    static func validComponent(_ value: String) -> Bool {
+        !value.isEmpty && !value.hasPrefix("-") && value.unicodeScalars.allSatisfy {
+            $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-._".unicodeScalars.contains($0))
+        }
+    }
+
+    static func isIPv6(_ value: String) -> Bool {
+        var address = in6_addr()
+        return value.contains(":") && !value.utf8.contains(0) && inet_pton(AF_INET6, value, &address) == 1
+    }
+
+    // Parse the encoded authority so Foundation never decodes an option,
+    // a delimiter or whitespace before we validate it.
+    static func validSSHURL(_ value: String, allowTrailingSlash: Bool) -> Bool {
+        guard value.utf8.allSatisfy({ $0 < 128 }), !value.contains("%"),
+              !value.hasSuffix(":"), !value.hasSuffix(":/"),
+              let parts = URLComponents(string: value),
+              parts.percentEncodedUser.map(validComponent) ?? true, parts.password == nil,
+              let host = parts.percentEncodedHost,
+              parts.percentEncodedPath.isEmpty || (allowTrailingSlash && parts.percentEncodedPath == "/"),
+              parts.query == nil, parts.fragment == nil else { return false }
+        // An overflowing port also produces nil, just like an absent port.
+        if parts.rangeOfPort != nil {
+            guard let port = parts.port, (1...65535).contains(port) else { return false }
+        }
+        if host.hasPrefix("["), host.hasSuffix("]") { return isIPv6(String(host.dropFirst().dropLast())) }
+        return validComponent(host)
+    }
+
+    static func validHop(_ hop: String) -> Bool {
+        validName(hop) && validSSHURL("ssh://" + hop, allowTrailingSlash: false)
     }
 }
 

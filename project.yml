@@ -23,7 +23,7 @@ packages:
     exactVersion: 1.5.0
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    from: 2.6.0
+    exactVersion: 2.11.0
 
 targets:
   GasttyAskpass:
@@ -31,6 +31,9 @@ targets:
     platform: macOS
     sources: [Sources/Auth, Sources/Askpass]
     settings:
+      configs:
+        Release:
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
       base:
         PRODUCT_NAME: GasttyAskpass
         INFOPLIST_FILE: Askpass-Info.plist
@@ -72,6 +75,9 @@ targets:
       - package: YubiKit
         product: YubiKit
     settings:
+      configs:
+        Release:
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.hampusaberg.Gastty
         # We ship a static Info.plist (not GENERATE_INFOPLIST_FILE) because
@@ -80,7 +86,8 @@ targets:
         # NSHighResolutionCapable, …). Owning the file gives full control.
         INFOPLIST_FILE: Info.plist
         ENABLE_HARDENED_RUNTIME: YES
-        CODE_SIGN_ENTITLEMENTS: Sources/TerminalApp/Terminal.entitlements
+        # Local builds use ad hoc signing. Tag builds override this setting.
+        CODE_SIGN_ENTITLEMENTS: Sources/TerminalApp/TerminalLocal.entitlements
         CLANG_CXX_LIBRARY: libc++
         OTHER_LDFLAGS:
           - "-lc++"
@@ -115,6 +122,7 @@ targets:
       - Sources/TerminalApp/Splits/SplitGeometry.swift
       - Sources/TerminalApp/Splits/HalfSplitView.swift
       - Sources/TerminalApp/KeyEventText.swift
+      - Sources/TerminalApp/TerminalContent.swift
       - Sources/TerminalApp/Settings/AppSettings.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
       - Sources/TerminalApp/Persistence

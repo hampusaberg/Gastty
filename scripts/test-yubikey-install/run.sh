@@ -1,16 +1,24 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-tmp=$(mktemp -d)
-container=
+tmp=$(mktemp -d /tmp/gastty-key-test.XXXXXXXX)
+network=${tmp##*/}
 cleanup() {
-    if [ -n "$container" ]; then docker rm -f "$container" >/dev/null; fi
+    docker ps -aq --filter "label=gastty-key-test=$network" | while read -r id; do
+        docker rm -f "$id" >/dev/null || true
+    done || true
+    docker network rm "$network" >/dev/null || true
+    for image in alpine debian; do
+        docker image rm "gastty-key-test-$image:$network" >/dev/null 2>&1 || true
+    done
     rm -rf "$tmp"
 }
 trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+docker network create "$network" >/dev/null
 swiftc ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$tmp/install"
 for base in alpine:3.21 debian:bookworm-slim; do
-    docker build -q --build-arg BASE="$base" -t "gastty-key-test:${base%%:*}" .
+    docker build -q --build-arg BASE="$base" -t "gastty-key-test-${base%%:*}:$network" .
 done
 cd "$tmp"
 for file in bootstrap primary backup; do
@@ -19,7 +27,8 @@ done
 for shell in ash bash dash tcsh fish; do
     base=debian
     if [ "$shell" = ash ]; then base=alpine; fi
-    container=$(docker run -d -p 127.0.0.1::22 -e PUBLIC_KEY="$(cat bootstrap.pub)" "gastty-key-test:$base" "$shell")
+    container=$(docker run -d --rm --network "$network" --label "gastty-key-test=$network" \
+        -p 127.0.0.1::22 -e PUBLIC_KEY="$(cat bootstrap.pub)" "gastty-key-test-$base:$network" "$shell")
     port=$(docker port "$container" 22/tcp | cut -d: -f2)
     for ((i=0;i<80;i++)); do
         if docker logs "$container" 2>&1 | grep -q 'Server listening'; then break; fi
@@ -50,6 +59,5 @@ for shell in ash bash dash tcsh fish; do
     if ./install "$port" bootstrap primary > result; then exit 1; fi
     grep -q 'not writable' result
     docker rm -f "$container" >/dev/null
-    container=
     echo "PASS $base/$shell • 700/600 • two keys • deduplication • independent logins"
 done

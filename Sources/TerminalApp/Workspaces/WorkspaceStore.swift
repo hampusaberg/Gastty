@@ -71,13 +71,8 @@ final class WorkspaceStore {
     /// (connections.json, state.json). Callers create the directory
     /// themselves if needed.
     static func activeWorkspaceDirectory() -> URL? {
-        guard let base = supportDir() else { return nil }
-        let dir = base
-            .appendingPathComponent("workspaces", isDirectory: true)
-            .appendingPathComponent(shared.activeID.uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir,
-                                                  withIntermediateDirectories: true)
-        return dir
+        guard let base = PrivateStorage.supportDirectory() else { return nil }
+        return PrivateStorage.workspace(shared.activeID, under: base)
     }
 
     // MARK: - Mutations
@@ -122,7 +117,7 @@ final class WorkspaceStore {
         workspaces.remove(at: idx)
         // Delete the on-disk folder for this workspace — best-effort, the
         // app keeps working even if the delete fails.
-        if let base = Self.supportDir() {
+        if let base = PrivateStorage.supportDirectory() {
             let dir = base
                 .appendingPathComponent("workspaces", isDirectory: true)
                 .appendingPathComponent(id.uuidString, isDirectory: true)
@@ -158,22 +153,12 @@ final class WorkspaceStore {
     }
 
     private static func storeURL() -> URL? {
-        supportDir()?.appendingPathComponent("workspaces.json")
-    }
-
-    private static func supportDir() -> URL? {
-        let fm = FileManager.default
-        guard let base = fm.urls(for: .applicationSupportDirectory,
-                                 in: .userDomainMask).first else { return nil }
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
-        let dir = base.appendingPathComponent(bundleID, isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        PrivateStorage.supportDirectory()?.appendingPathComponent("workspaces.json")
     }
 
     private static func loadFromDisk() -> (workspaces: [Workspace], activeID: UUID)? {
         guard let url = storeURL(),
-              let data = try? Data(contentsOf: url),
+              let data = try? PrivateStorage.read(url),
               let root = try? JSONDecoder().decode(PersistedRoot.self, from: data),
               !root.workspaces.isEmpty else { return nil }
         return (root.workspaces, root.activeID)
@@ -187,7 +172,7 @@ final class WorkspaceStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(payload) {
-            try? data.write(to: url, options: .atomic)
+            try? PrivateStorage.write(data, to: url)
         }
     }
 
@@ -196,12 +181,9 @@ final class WorkspaceStore {
     /// workspaces existed), move them into the Default workspace's
     /// folder so the user's data follows them.
     private static func migrateLegacyDataIfPresent(into defaultWS: Workspace) {
-        guard let base = supportDir() else { return }
+        guard let base = PrivateStorage.supportDirectory() else { return }
         let fm = FileManager.default
-        let workspaceDir = base
-            .appendingPathComponent("workspaces", isDirectory: true)
-            .appendingPathComponent(defaultWS.id.uuidString, isDirectory: true)
-        try? fm.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
+        let workspaceDir = PrivateStorage.workspace(defaultWS.id, under: base)
 
         for filename in ["connections.json", "state.json"] {
             let old = base.appendingPathComponent(filename)
