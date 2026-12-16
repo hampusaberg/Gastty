@@ -1,21 +1,17 @@
 name: Release
 
-# Tag-driven release pipeline. Push a tag like `v0.1.0` and this builds a
-# universal Release `.app`, wraps it in a DMG, and attaches it to a GitHub
-# release. Signing + notarization are wired through repository secrets;
-# if no signing identity is configured the build still produces an
-# unsigned DMG (which users open with right-click → Open).
+# Every v* tag push (including on forks) requires Developer ID signing,
+# notarization and Sparkle signing before publication. Forks without these
+# secrets can run workflow_dispatch for an unsigned test DMG only.
 #
-# Required secrets for a fully signed + notarized build:
+# Required repository secrets:
 #   MACOS_CERTIFICATE         - base64-encoded `.p12` Developer ID Application
 #   MACOS_CERTIFICATE_PWD     - password for that .p12
 #   MACOS_KEYCHAIN_PASSWORD   - any string (used to create a temp keychain)
 #   MACOS_NOTARIZATION_USER   - Apple ID
 #   MACOS_NOTARIZATION_PWD    - app-specific password
 #   MACOS_NOTARIZATION_TEAM   - Team ID
-#
-# Without those secrets the steps that need them are skipped, so a public
-# fork can still build an unsigned release artifact.
+#   SPARKLE_PRIVATE_KEY      - base64 EdDSA key matching SUPublicEDKey
 
 on:
   push:
@@ -53,7 +49,32 @@ jobs:
   build-and-release:
     runs-on: macos-latest
 
+    env:
+      APP_PATH: build/Build/Products/Release/Gastty.app
+      RELEASE_ENTITLEMENTS: Sources/TerminalApp/Terminal.entitlements
+
     steps:
+      - name: Require release signing and notarization secrets
+        if: github.event_name == 'push'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          MACOS_NOTARIZATION_USER: ${{ secrets.MACOS_NOTARIZATION_USER }}
+          MACOS_NOTARIZATION_PWD: ${{ secrets.MACOS_NOTARIZATION_PWD }}
+          MACOS_NOTARIZATION_TEAM: ${{ secrets.MACOS_NOTARIZATION_TEAM }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          missing=0
+          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PWD MACOS_KEYCHAIN_PASSWORD \
+                      MACOS_NOTARIZATION_USER MACOS_NOTARIZATION_PWD MACOS_NOTARIZATION_TEAM SPARKLE_PRIVATE_KEY; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required release secret $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
       - name: Check out repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -73,6 +94,9 @@ jobs:
             exit 1
           fi
           printf 'name=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          suffix=""
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then suffix="-unsigned-test"; fi
+          printf 'artifact=Gastty-%s%s\n' "$tag" "$suffix" >> "$GITHUB_OUTPUT"
 
       - name: Install build tools
         run: |
@@ -97,74 +121,118 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen
 
-      - name: Import signing certificate
-        if: env.MACOS_CERTIFICATE != ''
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
-          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+      - name: Build universal Release app
         run: |
-          echo "$MACOS_CERTIFICATE" | base64 --decode > /tmp/certificate.p12
-          security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" build.keychain
-          security default-keychain -s build.keychain
-          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" build.keychain
-          security set-keychain-settings -lut 21600 build.keychain
-          security import /tmp/certificate.p12 -k build.keychain \
-            -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: \
-            -s -k "$MACOS_KEYCHAIN_PASSWORD" build.keychain
-          rm /tmp/certificate.p12
-
-      - name: Build Release .app
-        run: |
+          signing=(CODE_SIGN_IDENTITY=-)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # Sign the finished bundle inside-out in the next step.
+            signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGN_ENTITLEMENTS="$RELEASE_ENTITLEMENTS")
+          fi
           xcodebuild \
             -project Gastty.xcodeproj \
             -scheme Gastty \
             -configuration Release \
             -derivedDataPath build/ \
-            -destination 'platform=macOS' \
-            CODE_SIGN_STYLE=Manual \
-            build
+            -destination 'generic/platform=macOS' \
+            ONLY_ACTIVE_ARCH=NO "${signing[@]}" build
+          lipo "$APP_PATH/Contents/MacOS/Gastty" -verify_arch arm64 x86_64
 
-      - name: Notarize and staple
-        if: env.MACOS_NOTARIZATION_USER != ''
+      - name: Import Developer ID Application certificate
+        if: github.event_name == 'push'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          MACOS_NOTARIZATION_TEAM: ${{ secrets.MACOS_NOTARIZATION_TEAM }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/build.keychain-db"
+          cert="$RUNNER_TEMP/certificate.p12"
+          trap 'rm -f "$cert"' EXIT
+          umask 077
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$cert"
+          security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          security import "$cert" -k "$keychain" -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          identity=$(security find-identity -v -p codesigning "$keychain" |
+            awk -v team="($MACOS_NOTARIZATION_TEAM)" '/"Developer ID Application: / && index($0, team) {print $2; exit}')
+          if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
+            echo "::error::No valid Developer ID Application identity for the notarization team"
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Sign nested Sparkle code and hardened app
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          sign() {
+            codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$@"
+          }
+          framework="$APP_PATH/Contents/Frameworks/Sparkle.framework"
+          sparkle="$framework/Versions/Current"
+          for service in "$sparkle"/XPCServices/*.xpc; do sign "$service"; done
+          sign "$sparkle/Autoupdate"
+          sign "$sparkle/Updater.app"
+          sign "$framework"
+          # When merging GasttyAskpass, sign the helper here before Gastty
+          # and add com.apple.security.smartcard to BOTH entitlement variants.
+          sign --entitlements "$RELEASE_ENTITLEMENTS" "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -d --entitlements - --xml "$APP_PATH" > "$RUNNER_TEMP/signed-entitlements.plist"
+          plutil -lint "$RUNNER_TEMP/signed-entitlements.plist"
+          if /usr/libexec/PlistBuddy -c 'Print :com.apple.security.cs.disable-library-validation' \
+              "$RUNNER_TEMP/signed-entitlements.plist" >/dev/null 2>&1; then
+            echo "::error::Signed releases must enforce library validation"
+            exit 1
+          fi
+
+      - name: Notarize, staple and verify app
+        if: github.event_name == 'push'
         env:
           MACOS_NOTARIZATION_USER: ${{ secrets.MACOS_NOTARIZATION_USER }}
           MACOS_NOTARIZATION_PWD: ${{ secrets.MACOS_NOTARIZATION_PWD }}
           MACOS_NOTARIZATION_TEAM: ${{ secrets.MACOS_NOTARIZATION_TEAM }}
         run: |
-          APP_PATH="build/Build/Products/Release/Gastty.app"
-          ditto -c -k --keepParent "$APP_PATH" /tmp/Gastty.zip
-          xcrun notarytool submit /tmp/Gastty.zip \
-            --apple-id "$MACOS_NOTARIZATION_USER" \
-            --password "$MACOS_NOTARIZATION_PWD" \
-            --team-id "$MACOS_NOTARIZATION_TEAM" \
-            --wait
-          xcrun stapler staple "$APP_PATH"
+          ditto -c -k --keepParent "$APP_PATH" "$RUNNER_TEMP/Gastty.zip"
+          scripts/notarize.sh "$RUNNER_TEMP/Gastty.zip" "$APP_PATH"
+          spctl -a -vv -t exec "$APP_PATH"
 
       - name: Create DMG
         env:
           VERSION_TAG: ${{ steps.tag.outputs.name }}
+          DMG: ${{ steps.tag.outputs.artifact }}.dmg
         run: |
-          DMG="Gastty-$VERSION_TAG.dmg"
           # Headless runners cannot reliably run Finder's styling AppleScript.
-          # The Applications link is still created without custom positioning.
           create-dmg \
             --volname "Gastty $VERSION_TAG" \
             --skip-jenkins \
             --app-drop-link 440 200 \
             --no-internet-enable \
-            "$DMG" \
-            "build/Build/Products/Release/Gastty.app"
-          test -f "$DMG"
+            "$DMG" "$APP_PATH"
           hdiutil verify "$DMG"
+
+      - name: Sign, notarize, staple and verify DMG
+        if: github.event_name == 'push'
+        env:
+          DMG: ${{ steps.tag.outputs.artifact }}.dmg
+          MACOS_NOTARIZATION_USER: ${{ secrets.MACOS_NOTARIZATION_USER }}
+          MACOS_NOTARIZATION_PWD: ${{ secrets.MACOS_NOTARIZATION_PWD }}
+          MACOS_NOTARIZATION_TEAM: ${{ secrets.MACOS_NOTARIZATION_TEAM }}
+        run: |
+          codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+          scripts/notarize.sh "$DMG" "$DMG"
+          spctl -a -vv -t open --context context:primary-signature "$DMG"
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Gastty-${{ steps.tag.outputs.name }}
+          name: ${{ steps.tag.outputs.artifact }}
           if-no-files-found: error
-          path: Gastty-${{ steps.tag.outputs.name }}.dmg
+          path: ${{ steps.tag.outputs.artifact }}.dmg
 
       # ---------- Sparkle: sign DMG + update appcast ----------
       # Everything below runs only when triggered by a real tag push,
@@ -182,7 +250,8 @@ jobs:
           DMG="Gastty-$VERSION_TAG.dmg"
           # Use the same SwiftPM artifact as the app. Keep the key off disk.
           SIGN_TOOL=build/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
-          SIG=$(printf '%s' "$SPARKLE_PRIVATE_KEY" | tr -d '[:space:]' | "$SIGN_TOOL" -f - -p "$DMG")
+          # A copied zsh trailing % broke v0.7.0 signing. Keep only base64 characters.
+          SIG=$(printf '%s' "$SPARKLE_PRIVATE_KEY" | LC_ALL=C tr -dc 'A-Za-z0-9+/=' | "$SIGN_TOOL" -f - -p "$DMG")
           unset SPARKLE_PRIVATE_KEY
           swift scripts/verify-update.swift build/Build/Products/Release/Gastty.app/Contents/Info.plist "$DMG" "$SIG"
           printf 'sig_attrs=sparkle:edSignature="%s" length="%s"\n' "$SIG" "$(stat -f %z "$DMG")" >> "$GITHUB_OUTPUT"
@@ -208,7 +277,6 @@ jobs:
           # Strip leading `v` from the tag for the marketing version
           # (Sparkle's shortVersionString expects 0.7.0, not v0.7.0).
           SHORT_VERSION="${VERSION_TAG#v}"
-          APP_PATH="build/Build/Products/Release/Gastty.app"
           BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" \
             "$APP_PATH/Contents/Info.plist")
           PUB_DATE=$(LC_TIME=en_US.UTF-8 date -u +"%a, %d %b %Y %H:%M:%S +0000")

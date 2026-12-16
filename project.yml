@@ -58,7 +58,8 @@ targets:
         # NSHighResolutionCapable, …). Owning the file gives full control.
         INFOPLIST_FILE: Info.plist
         ENABLE_HARDENED_RUNTIME: YES
-        CODE_SIGN_ENTITLEMENTS: Sources/TerminalApp/Terminal.entitlements
+        # Local builds use ad hoc signing. Tag builds override this setting.
+        CODE_SIGN_ENTITLEMENTS: Sources/TerminalApp/TerminalLocal.entitlements
         CLANG_CXX_LIBRARY: libc++
         OTHER_LDFLAGS:
           - "-lc++"

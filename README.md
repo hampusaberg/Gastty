@@ -16,7 +16,7 @@ After [building](#build), launch the debug `.app` directly:
 open build/Build/Products/Debug/Gastty.app
 ```
 
-Or double-click `build/Build/Products/Debug/Gastty.app` from Finder. The build is unsigned — macOS will prompt the first time; right-click → Open to bypass Gatekeeper, then it'll launch normally afterwards.
+Or double-click `build/Build/Products/Debug/Gastty.app` in Finder. Debug and local Release builds use ad hoc signing and `TerminalLocal.entitlements` so they can load Sparkle without a Developer ID. Only the local variant disables library validation.
 
 For rapid iteration: open `Gastty.xcodeproj` in Xcode and hit `⌘R`. Xcode rebuilds and launches automatically.
 
@@ -136,14 +136,9 @@ Sources/TerminalApp/
 
 ## Distribution
 
-`Release` builds are produced automatically by [`.github/workflows/release.yml`](.github/workflows/release.yml) when a tag like `v0.1.0` is pushed. The workflow:
+Pushing a version tag such as `v0.7.11` starts the [release workflow](.github/workflows/release.yml). Published releases require Developer ID signing and Apple notarization. The workflow builds a universal app, signs Sparkle and its helpers before the hardened app with `Terminal.entitlements`, and verifies that library validation is enabled. It notarizes, staples and verifies the app and then the signed DMG. Sparkle signs the final DMG and the workflow verifies the signature against the app's public key before publishing.
 
-1. Builds the universal Release `.app`
-2. (Optionally) code-signs it with a Developer ID certificate
-3. (Optionally) submits to Apple notarization and staples the result
-4. Wraps the `.app` in a DMG and attaches it to a GitHub release
-
-Signing + notarization require the following repository secrets — without them the workflow still produces an unsigned DMG.
+Tag pushes on forks have the same requirements. With no signing secrets, use **Run workflow** to produce a `-unsigned-test.dmg` artifact. Manual runs never publish a release or update the appcast. A tag build fails before checkout if any of these secrets are missing.
 
 | Secret | Purpose |
 |---|---|
@@ -153,6 +148,7 @@ Signing + notarization require the following repository secrets — without them
 | `MACOS_NOTARIZATION_USER` | Apple ID for `notarytool` |
 | `MACOS_NOTARIZATION_PWD` | app-specific password |
 | `MACOS_NOTARIZATION_TEAM` | Team ID |
+| `SPARKLE_PRIVATE_KEY` | Base64 EdDSA private key matching `SUPublicEDKey` |
 
 ## Contributing
 
