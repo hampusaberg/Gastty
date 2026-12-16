@@ -1,6 +1,21 @@
 import AppKit
 import CryptoKit
 
+// Each ssh participating in ProxyJump invokes askpass as its own child.
+// A route-wide counter alone would allow a rejected PIN to be retried on hop one.
+struct PINSubmissions {
+    let hopCount: Int
+    private var submitted = Set<Int32>()
+
+    init(hopCount: Int) { self.hopCount = hopCount }
+
+    func allows(_ pid: Int32) -> Bool {
+        pid > 0 && submitted.count < hopCount && !submitted.contains(pid)
+    }
+
+    mutating func record(_ pid: Int32) { submitted.insert(pid) }
+}
+
 /// One short-lived capability per SSH invocation. A shared serial queue lets
 /// only one prompt reach AppKit at a time, including across saved sessions.
 final class AskpassSession: NSObject, NSTextFieldDelegate {
@@ -9,29 +24,38 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     private let name = "com.hampusaberg.askpass." + UUID().uuidString
     private let key = SymmetricKey(size: .bits256)
     private var port: CFMessagePort?
-    private var seen = Set<UUID>()
-    private var submittedPIN = false
+    private var inbox = AskpassMessage.Inbox()
+    private var pins: PINSubmissions
+    private var currentAttempts: Int?
+    var targetPID: Int32?
     private var expectsPIN = false
     @MainActor func controlTextDidChange(_ notification: Notification) {
         guard let field = notification.object as? NSSecureTextField, let button = sheet?.buttons.first else { return }
         let count = field.stringValue.utf8.count
-        button.isEnabled = expectsPIN ? (attempts == nil ? (4...63) : (6...8)).contains(count) : count > 0
+        button.isEnabled = expectsPIN ? (currentAttempts == nil ? (4...63) : (6...8)).contains(count) : count > 0
     }
     private var accounts: [String: UUID]
     private let attempts: Int?
+    private let jumpAttempts: Int?
     private let target: String
     private weak var window: NSWindow?
     private var sheet: NSAlert?
     private(set) var cancelled = false
     private(set) var environment = [String: String]()
 
-    init?(target: String, accounts: [String: UUID], attempts: Int? = nil, window: NSWindow? = nil,
-          helper: String? = Bundle.main.executableURL?.deletingLastPathComponent()
-            .appendingPathComponent("GasttyAskpass").path) {
+    static var bundledHelper: String? {
+        Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("GasttyAskpass").path
+    }
+
+    init?(target: String, accounts: [String: UUID], attempts: Int? = nil, jumpAttempts: Int? = nil,
+          hopCount: Int = 1, window: NSWindow? = nil,
+          helper: String? = AskpassSession.bundledHelper) {
         guard Thread.isMainThread, let helper, FileManager.default.isExecutableFile(atPath: helper) else { return nil }
         self.target = target
         self.accounts = accounts
         self.attempts = attempts
+        self.jumpAttempts = jumpAttempts
+        pins = PINSubmissions(hopCount: hopCount)
         self.window = window
         super.init()
         guard let local = CFMessagePortCreateLocal(nil, name as CFString, { port, _, data, _ in
@@ -46,23 +70,32 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         CFMessagePortSetDispatchQueue(local, Self.queue)
         environment = ["SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "GASTTY_PROMPT_PORT": name,
                        "GASTTY_PROMPT_KEY": key.withUnsafeBytes { Data($0).base64EncodedString() }]
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.close() }
+        let timeout = Timer(timeInterval: 60, repeats: false) { [weak self] _ in self?.close() }
+        RunLoop.main.add(timeout, forMode: .common)
+        RunLoop.main.add(timeout, forMode: .modalPanel)
     }
 
     func close() {
         Self.sessions.removeValue(forKey: name)
         if let port { CFMessagePortInvalidate(port) }
         port = nil
-        if let sheet { sheet.window.sheetParent?.endSheet(sheet.window, returnCode: .cancel) }
+        if let sheet {
+            if let parent = sheet.window.sheetParent {
+                parent.endSheet(sheet.window, returnCode: .cancel)
+            } else if NSApp.modalWindow === sheet.window {
+                NSApp.abortModal()
+            }
+        }
         sheet = nil
+        environment.removeAll()
         accounts = [:]
     }
 
     private func receive(_ data: Data) -> Data? {
-        guard let request = try? AskpassMessage.decode(data, with: key), seen.insert(request.id).inserted else { return nil }
+        guard let request = inbox.receive(data, with: key) else { return nil }
         let answer = Reply()
         DispatchQueue.main.async { self.present(request, answer: answer) }
-        guard answer.ready.wait(timeout: .now() + 121) == .success else { return nil }
+        guard answer.ready.wait(timeout: .now() + 61) == .success else { return nil }
         let reply = AskpassMessage(id: request.id, text: answer.value ?? "", hint: "", cancelled: answer.value == nil)
         return try? reply.encode(with: key, reply: true)
     }
@@ -73,12 +106,30 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         func finish(_ value: String?) { self.value = value; ready.signal() }
     }
 
+    @MainActor static func parentWindow(owner: NSWindow?, key: NSWindow?, main: NSWindow?, ordered: [NSWindow]) -> NSWindow? {
+        if let owner {
+            if owner.isMiniaturized { owner.deminiaturize(nil) }
+            owner.makeKeyAndOrderFront(nil)
+            return owner
+        }
+        return ([key, main].compactMap { $0 } + ordered).first { $0.isVisible && !$0.isSheet && $0.canBecomeKey }
+    }
+
     @MainActor private func present(_ request: AskpassMessage, answer: Reply) {
         guard port != nil, !cancelled else { answer.finish(nil); return }
+        if request.authenticated {
+            answer.finish("")
+            close()
+            return
+        }
         let kind = request.classify(accounts: Array(accounts.keys))
         if kind == .notification { answer.finish(""); return }
-        if kind == .pin && (submittedPIN || attempts == 0) { answer.finish(nil); return }
-        guard let parent = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { answer.finish(nil); return }
+        if kind == .changedHost { cancelled = true; answer.finish(nil); return }
+        let destination = pins.hopCount == 1 || request.parentPID == targetPID
+        let attempts = destination ? self.attempts : jumpAttempts
+        if kind == .pin && (!pins.allows(request.parentPID) || attempts == 0) { answer.finish(nil); return }
+        NSApp.activate(ignoringOtherApps: true)
+        let parent = Self.parentWindow(owner: window, key: NSApp.keyWindow, main: NSApp.mainWindow, ordered: NSApp.orderedWindows)
         let alert = NSAlert()
         alert.messageText = "SSH · " + target
         alert.informativeText = request.text
@@ -90,7 +141,11 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             alert.addButton(withTitle: "Yes")
         } else {
             if kind == .pin {
-                alert.messageText = "YubiKey PIN" + (attempts.map { " — \($0) attempts left" } ?? " — attempts unknown")
+                currentAttempts = attempts
+                let remaining = attempts.map { $0 == 1 ? "1 attempt left" : "\($0) attempts left" } ?? "attempts unknown"
+                let hop = pins.hopCount == 1 || targetPID == nil ? "" : (destination ? " for destination" : " for jump host")
+                alert.messageText = "YubiKey PIN" + hop + " — " + remaining
+                alert.informativeText = target + "\n" + request.text
                 if attempts == 1 { alert.alertStyle = .critical; alert.informativeText += "\nLast attempt. A wrong PIN will block it." }
             }
             alert.accessoryView = field
@@ -102,15 +157,14 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             if case .saved(let account) = kind { alert.addButton(withTitle: "Use Saved Password for " + account) }
         }
         sheet = alert
-        NSApp.activate(ignoringOtherApps: true)
-        alert.beginSheetModal(for: parent) { response in
+        let respond: (NSApplication.ModalResponse) -> Void = { response in
             self.sheet = nil
             guard self.port != nil else { answer.finish(nil); return }
             if kind == .confirm {
                 self.cancelled = response != .alertSecondButtonReturn
                 answer.finish(self.cancelled ? "no" : "yes")
             } else if response == .alertFirstButtonReturn {
-                if kind == .pin { self.submittedPIN = true }
+                if kind == .pin { self.pins.record(request.parentPID) }
                 let value = field.stringValue
                 field.stringValue = ""
                 answer.finish(value.isEmpty ? nil : value)
@@ -121,6 +175,11 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
                 self.cancelled = true
                 answer.finish(nil)
             }
+        }
+        if let parent {
+            alert.beginSheetModal(for: parent, completionHandler: respond)
+        } else {
+            respond(alert.runModal())
         }
     }
 }

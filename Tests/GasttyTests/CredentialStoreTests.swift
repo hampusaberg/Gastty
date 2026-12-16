@@ -1,12 +1,17 @@
+import CryptoKit
 import XCTest
 
 final class CredentialStoreTests: XCTestCase {
     func testPromptAllowlist() throws {
         func answer(_ prompt: String, hint: String = "") -> AskpassMessage.Kind {
-            AskpassMessage(id: UUID(), text: prompt, hint: hint).classify(accounts: ["me@host", "you@gate"])
+            AskpassMessage(id: UUID(), text: prompt, hint: hint).classify(accounts: ["me@host", "you@gate", "me@alpine"])
         }
         XCTAssertEqual(answer("me@host's password: "), .saved("me@host"))
         XCTAssertEqual(answer("(you@gate) Password:"), .saved("you@gate"))
+        XCTAssertEqual(answer("me@alpine's password: "), .saved("me@alpine"))
+        XCTAssertEqual(answer("Enter PIN for 'PIV_II'"), .pin)
+        XCTAssertEqual(answer("ED25519 key fingerprint is SHA256:abc.\nContinue connecting (yes/no/[fingerprint])? "), .confirm)
+        XCTAssertEqual(answer("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!", hint: "confirm"), .changedHost)
         XCTAssertEqual(answer("me@host's password:", hint: "confirm"), .confirm)
         for prompt in ["Enter PIN for 'PIV_II'", "Enter PIN for authenticator", "Touch token",
                        "Enter passphrase for me@host", "yes/no", "Password:", "me@gate's password:",
@@ -15,12 +20,48 @@ final class CredentialStoreTests: XCTestCase {
         }
     }
 
+    func testReplayAndDirection() throws {
+        let key = SymmetricKey(size: .bits256)
+        let request = AskpassMessage(id: UUID(), text: "fixture", hint: "none")
+        var inbox = AskpassMessage.Inbox()
+        let bytes = try request.encode(with: key)
+        XCTAssertThrowsError(try AskpassMessage.decode(bytes, with: key, reply: true))
+        XCTAssertNil(inbox.receive(try request.encode(with: key, reply: true), with: key))
+        XCTAssertEqual(inbox.receive(bytes, with: key)?.id, request.id)
+        XCTAssertNil(inbox.receive(bytes, with: key))
+        XCTAssertNil(inbox.receive(try request.encode(with: key), with: key))
+    }
+
+    func testOnePINPerSSHProcessWithinRoute() {
+        for hops in 1...3 {
+            var pins = PINSubmissions(hopCount: hops)
+            for pid in 1...Int32(hops) {
+                XCTAssertTrue(pins.allows(pid))
+                pins.record(pid)
+                XCTAssertFalse(pins.allows(pid))
+            }
+            XCTAssertFalse(pins.allows(99))
+        }
+    }
+
+    @MainActor func testPromptCapabilityIsSeparateFromCommand() throws {
+        var connection = SavedConnection(name: "", host: "alpine", user: "me")
+        connection.credentialID = UUID()
+        let session = try XCTUnwrap(CredentialStore.promptSession(for: connection, window: nil, helper: "/usr/bin/true",
+                                                                  account: { _ in "me" }))
+        defer { session.close() }
+        let secret = try XCTUnwrap(session.environment["GASTTY_PROMPT_KEY"])
+        let command = connection.command(jump: nil, identities: [])
+        XCTAssertFalse(command.contains(secret))
+        XCTAssertFalse(command.contains("GASTTY_PROMPT_KEY"))
+        XCTAssertFalse(command.contains("GASTTY_PROMPT_PORT"))
+    }
+
     func testAmbiguousHop() {
         var c = SavedConnection(name: "", host: "host", user: "me")
         c.credentialID = UUID()
         c.jumpHost = "host"
-        XCTAssertEqual(CredentialStore.applyPasswordInjection(to: "ssh", connection: c,
-                                                              account: { _ in "me" }), "ssh")
+        XCTAssertNil(CredentialStore.promptSession(for: c, window: nil, account: { _ in "me" }))
     }
 }
 
@@ -39,5 +80,8 @@ extension CredentialStoreTests {
         let denied = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
         XCTAssertNotEqual(denied.status, 0)
         XCTAssertTrue(denied.output.isEmpty)
+        let completed = try await KeyCommandRunner().run(helper, ["--gastty", "authenticated"], environment: session.environment)
+        XCTAssertTrue(completed.output.isEmpty)
+        XCTAssertTrue(session.environment.isEmpty)
     }
 }

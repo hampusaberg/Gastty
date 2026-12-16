@@ -221,13 +221,13 @@ final class SecurityKeyTests: XCTestCase {
         XCTAssertFalse(command.contains("'-F'"))
         XCTAssertEqual(try JSONDecoder().decode(SavedConnection.self, from: JSONEncoder().encode(target)), target)
         let hop = target
-        XCTAssertEqual(CredentialStore.applyPasswordInjection(to: "ssh", connection: target,
-            account: { _ in XCTFail(); return nil }), "ssh")
+        XCTAssertNil(CredentialStore.promptSession(for: target, window: nil,
+            account: { _ in XCTFail(); return nil }))
         target.securityKeyID = nil
         target.jumphostConnectionID = hop.id
         XCTAssertTrue(target.command(jump: hop, identities: [identity]).contains("ProxyCommand="))
-        XCTAssertEqual(CredentialStore.applyPasswordInjection(to: "ssh", connection: target, lookup: { _ in hop },
-            account: { _ in XCTFail(); return nil }), "ssh")
+        XCTAssertNil(CredentialStore.promptSession(for: target, window: nil, lookup: { _ in hop },
+            account: { _ in XCTFail(); return nil }))
         target.jumphostConnectionID = nil
         target.jumpHost = "::1"
         target.jumpUser = "jump"

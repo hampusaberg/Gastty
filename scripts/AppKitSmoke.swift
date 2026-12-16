@@ -26,6 +26,10 @@ struct Smoke {
         let host = session.activeSurface
         precondition(host.surface != nil)
         print("Surface initialized")
+        precondition(AskpassSession.parentWindow(owner: window, key: nil, main: nil, ordered: []) === window)
+        precondition(AskpassSession.parentWindow(owner: nil, key: nil, main: nil, ordered: [window]) === window)
+        precondition(AskpassSession.parentWindow(owner: nil, key: nil, main: nil, ordered: []) == nil)
+        print("Askpass window selection passed with no key or main window")
 
         let flags = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift,
                                      timestamp: 0, windowNumber: window.windowNumber, context: nil,
@@ -57,6 +61,40 @@ struct Smoke {
         func descendants(_ view: NSView) -> [NSView] {
             [view] + view.subviews.flatMap(descendants)
         }
+        // A simulated OpenSSH request through the real surface and helper.
+        // No network access, keys, or password input.
+        let fingerprint = "SHA256:0123456789012345678901234567890123456789012"
+        let prompt = "ED25519 key fingerprint is \(fingerprint).\nContinue connecting (yes/no/[fingerprint])? "
+        let prompts = AskpassSession(target: "fixture", accounts: [:], window: window)!
+        let script = """
+        answer=$("$SSH_ASKPASS" \(KeyTools.quote(prompt))) || exit 1
+        test "$answer" = yes || exit 2
+        "$SSH_ASKPASS" --gastty authenticated
+        exec /bin/sleep 10
+        """
+        let command = "env /bin/bash -c " + KeyTools.quote(script)
+        precondition(!command.contains(prompts.environment["GASTTY_PROMPT_KEY"]!))
+        let promptTab = wc.addNewSession(title: "Fixture", command: command, prompts: prompts)
+        let promptDeadline = Date().addingTimeInterval(5)
+        while window.attachedSheet == nil && Date() < promptDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        let confirmation = window.attachedSheet!
+        let controls = descendants(confirmation.contentView!)
+        precondition(controls.compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains(fingerprint) })
+        let buttons = controls.compactMap { $0 as? NSButton }
+        precondition(buttons.contains { $0.title == "No" })
+        buttons.first { $0.title == "Yes" }!.performClick(nil)
+        while !prompts.environment.isEmpty && Date() < promptDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        precondition(prompts.environment.isEmpty && !prompts.cancelled)
+        precondition(bar.activeSession === promptTab)
+        bar.remove(session: promptTab)
+        wc.activateTab(at: 0)
+        window.contentView!.layoutSubtreeIfNeeded()
+        print("Surface prompt, full fingerprint, confirmation and early expiration passed")
+
         func tabs() -> [TabItemView] { descendants(bar).compactMap { $0 as? TabItemView } }
         let clip = bar.subviews.compactMap { $0 as? NSScrollView }.first!.contentView
         clip.scroll(to: NSPoint(x: 90, y: 0))

@@ -12,6 +12,18 @@ fi
 
 export TERM=xterm-256color
 options=()
+# Only the destination signals success. A ProxyJump child must keep the
+# prompt channel available for the next hop.
+if [[ -n ${GASTTY_PROMPT_PORT-} && -n ${GASTTY_PROMPT_KEY-} && -n ${SSH_ASKPASS-} ]]; then
+    # Keep stricter host policies. Even if the config normally accepts new
+    # hosts automatically, require confirmation before offering a saved password.
+    policy=$(command "$ssh_bin" -G "$@" 2>/dev/null | /usr/bin/awk '$1 == "stricthostkeychecking" {print $2}')
+    case $policy in
+        yes|true) options+=(-o StrictHostKeyChecking=yes) ;;
+        *) options+=(-o StrictHostKeyChecking=ask) ;;
+    esac
+    options+=(-o PermitLocalCommand=yes -o 'LocalCommand=exec "$SSH_ASKPASS" --gastty authenticated')
+fi
 if [[ $mode != shell || $features == *,ssh-env,* ]]; then
     export COLORTERM=truecolor
     options+=(-o 'SendEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION')

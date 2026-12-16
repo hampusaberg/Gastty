@@ -20,6 +20,7 @@ final class SurfaceHostView: NSView {
     /// Optional command to spawn instead of `$SHELL`. Used to start an SSH
     /// session directly from a Quick Connect entry. Read on surface creation.
     let initialCommand: String?
+    weak var prompts: AskpassSession?
 
     /// Optional working directory the new shell should start in. Set when
     /// restoring a session so a fresh shell lands in the same folder as
@@ -30,9 +31,10 @@ final class SurfaceHostView: NSView {
     /// libghostty's PWD action). Captured so we can persist it on quit.
     var workingDirectory: String?
 
-    init(runtime: GhosttyRuntime, command: String? = nil, workingDirectory: String? = nil) {
+    init(runtime: GhosttyRuntime, command: String? = nil, workingDirectory: String? = nil, prompts: AskpassSession? = nil) {
         self.runtime = runtime
         self.initialCommand = command
+        self.prompts = prompts
         self.initialWorkingDirectory = workingDirectory
         self.workingDirectory = workingDirectory
         // Start with a non-zero frame so the CAMetalLayer's bounds are sane
@@ -52,6 +54,7 @@ final class SurfaceHostView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
+        prompts?.close()
         runtime.unregister(surface: self)
         if let surface { ghostty_surface_free(surface) }
     }
@@ -68,34 +71,24 @@ final class SurfaceHostView: NSView {
         cfg.scale_factor = Double(window.backingScaleFactor)
         cfg.userdata = Unmanaged.passUnretained(self).toOpaque()
 
-        // Two optional C strings (command + working_directory) need to stay
-        // valid for the duration of `ghostty_surface_new`. Nested
-        // `withCString` keeps both pointers alive together.
-        let cmd = initialCommand
-        let wd = initialWorkingDirectory
-        switch (cmd, wd) {
-        case (let cmd?, let wd?):
-            cmd.withCString { cmdPtr in
-                wd.withCString { wdPtr in
-                    cfg.command = cmdPtr
-                    cfg.working_directory = wdPtr
-                    self.surface = withUnsafePointer(to: &cfg) { ghostty_surface_new(app, $0) }
-                }
-            }
-        case (let cmd?, nil):
-            cmd.withCString { cmdPtr in
-                cfg.command = cmdPtr
-                self.surface = withUnsafePointer(to: &cfg) { ghostty_surface_new(app, $0) }
-            }
-        case (nil, let wd?):
-            wd.withCString { wdPtr in
-                cfg.working_directory = wdPtr
-                self.surface = withUnsafePointer(to: &cfg) { ghostty_surface_new(app, $0) }
-            }
-        case (nil, nil):
-            self.surface = withUnsafePointer(to: &cfg) { ghostty_surface_new(app, $0) }
+        // Ghostty copies the config during surface creation. Keep all C
+        // strings alive together, then discard our temporary copies.
+        var strings = [UnsafeMutablePointer<CChar>]()
+        defer { strings.forEach { free($0) } }
+        func copy(_ value: String) -> UnsafePointer<CChar> {
+            let buffer = strdup(value)!
+            strings.append(buffer)
+            return UnsafePointer(buffer)
         }
-        guard let surface else { return }
+        cfg.command = initialCommand.map(copy)
+        cfg.working_directory = initialWorkingDirectory.map(copy)
+        var environment = (prompts?.environment ?? [:]).map { ghostty_env_var_s(key: copy($0.key), value: copy($0.value)) }
+        surface = environment.withUnsafeMutableBufferPointer { variables in
+            cfg.env_vars = variables.baseAddress
+            cfg.env_var_count = variables.count
+            return ghostty_surface_new(app, &cfg)
+        }
+        guard let surface else { prompts?.close(); return }
 
         runtime.register(surface: self)
         applyScaleAndSize()

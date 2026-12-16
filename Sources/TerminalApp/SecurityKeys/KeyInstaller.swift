@@ -10,6 +10,8 @@ struct InstallTarget {
     var hop = ""
     var bootstrapSSH = "/usr/bin/ssh"
     var bootstrapArgs = [String]()
+    var bootstrapCard: String?
+    var jumpCard: String?
     var route: [String] = []
     var jump: String?
 
@@ -122,8 +124,18 @@ enum KeyInstaller {
         // IdentityFile entries in ssh_config accumulate. Check the final signing
         // fingerprint as well as the authentication method and exit status.
         let proof = try await execute(verify(target, ssh: ssh, identity: primary.args), "")
-        guard proof.status == 0, authenticated(proof.error, primary.key, target: target) else {
-            throw KeyFailure("Couldn’t verify this key. Keep your existing login.")
+        let failure = KeyFailure("Couldn’t verify this key. Keep your existing login.")
+        guard proof.status == 0 else { throw failure }
+        if !authenticated(proof.error, primary.key, target: target) {
+            // OpenSSH prints the resolved HostName for aliases. Resolve it
+            // locally with the same options, without another login.
+            let args = verify(target, ssh: ssh, identity: primary.args)
+            let config = try await KeyCommandRunner().run(ssh, ["-G"] + args.dropFirst(2).dropLast())
+            guard config.status == 0, let resolved = config.output.split(whereSeparator: \.isNewline)
+                .first(where: { $0.hasPrefix("hostname ") })?.dropFirst("hostname ".count),
+                  resolved.lowercased() != target.host.lowercased() else { throw failure }
+            let alias = try InstallTarget(user: target.user, host: String(resolved), port: target.port)
+            guard authenticated(proof.error, primary.key, target: alias) else { throw failure }
         }
         progress("Verified")
     }

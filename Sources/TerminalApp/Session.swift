@@ -45,8 +45,8 @@ final class Session {
                                       execute: item)
     }
 
-    init(runtime: GhosttyRuntime, title: String = "Gastty", command: String? = nil) {
-        let surface = SurfaceHostView(runtime: runtime, command: command)
+    init(runtime: GhosttyRuntime, title: String = "Gastty", command: String? = nil, prompts: AskpassSession? = nil) {
+        let surface = SurfaceHostView(runtime: runtime, command: command, prompts: prompts)
         self.rootNode = SplitNode(.leaf(surface))
         self.activeSurface = surface
         self.title = title

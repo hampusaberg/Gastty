@@ -68,6 +68,10 @@ final class GhosttyRuntime: ObservableObject {
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
 
             switch action.tag {
+            case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
+                DispatchQueue.main.async { host.prompts?.close() }
+                return true
+
             case GHOSTTY_ACTION_NEW_SPLIT:
                 let direction = action.action.new_split
                 DispatchQueue.main.async {
@@ -270,6 +274,7 @@ extension GhosttyRuntime {
     }
 
     func handleSurfaceClose(_ host: SurfaceHostView) {
+        host.prompts?.close()
         host.session?.owner?.handleSurfaceClose(host)
     }
 

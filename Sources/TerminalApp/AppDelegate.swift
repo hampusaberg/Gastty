@@ -703,13 +703,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             new.window?.makeKeyAndOrderFront(nil)
             return new
         }()
-        let credential = connection.credentialID.flatMap {
-            CredentialStore.shared.credential(id: $0)
-        }
-        let command = CredentialStore.applyPasswordInjection(
-            to: connection.sshCommand(with: credential),
-            connection: connection)
-        controller.addNewSession(title: connection.displayName, command: command)
+        controller.openConnection(connection)
     }
 
     @objc private func terminalWindowWillClose(_ notification: Notification) {

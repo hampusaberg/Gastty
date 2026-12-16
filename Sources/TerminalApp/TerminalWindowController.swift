@@ -94,16 +94,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         sidebar.isHidden = true
         sidebar.hostWindow = window
-        sidebar.onPick = { [weak self] connection in
-            guard let self else { return }
-            let credential = connection.credentialID.flatMap {
-                CredentialStore.shared.credential(id: $0)
-            }
-            let command = CredentialStore.applyPasswordInjection(
-                to: connection.sshCommand(with: credential),
-                connection: connection)
-            self.addNewSession(title: connection.displayName, command: command)
-        }
+        sidebar.onPick = { [weak self] connection in self?.openConnection(connection) }
         sidebar.onManageConnections = {
             // Route through the responder chain rather than casting
             // NSApp.delegate — the SwiftUI `NSApplicationDelegateAdaptor`
@@ -202,9 +193,15 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     // MARK: - Sessions
 
+    func openConnection(_ connection: SavedConnection) {
+        let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+        let prompts = CredentialStore.promptSession(for: connection, window: window)
+        addNewSession(title: connection.displayName, command: connection.sshCommand(with: credential), prompts: prompts)
+    }
+
     @discardableResult
-    func addNewSession(title: String = "Gastty", command: String? = nil) -> Session {
-        let session = Session(runtime: runtime, title: title, command: command)
+    func addNewSession(title: String = "Gastty", command: String? = nil, prompts: AskpassSession? = nil) -> Session {
+        let session = Session(runtime: runtime, title: title, command: command, prompts: prompts)
         session.owner = self
         tabBar.add(session: session, activate: true)
         // setActive (inside tabBar.add) routes through TabBarDelegate, which

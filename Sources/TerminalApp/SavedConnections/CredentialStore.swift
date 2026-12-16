@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Security
 
@@ -136,33 +137,33 @@ final class CredentialStore {
 
     // MARK: - SSH_ASKPASS password injection
 
-    static func applyPasswordInjection(to command: String, connection: SavedConnection,
-                                       lookup: (UUID) -> SavedConnection? = { id in
-                                           ConnectionStore.shared.allConnections.first { $0.id == id }
-                                       },
-                                       account: (UUID) -> String? = { id in
-                                           guard let user = shared.credential(id: id)?.user,
-                                                 shared.hasPassword(for: id) else { return nil }
-                                           return user
-                                       }) -> String {
+    static func promptSession(for connection: SavedConnection, window: NSWindow?,
+                              helper: String? = AskpassSession.bundledHelper,
+                              lookup: (UUID) -> SavedConnection? = { id in
+                                  ConnectionStore.shared.allConnections.first { $0.id == id }
+                              },
+                              account: (UUID) -> String? = { id in
+                                  guard let user = shared.credential(id: id)?.user,
+                                        shared.hasPassword(for: id) else { return nil }
+                                  return user
+                              }) -> AskpassSession? {
         let jump = connection.jumphostConnectionID.flatMap(lookup)
         guard connection.securityKeyID == nil, jump?.securityKeyID == nil,
-              connection.jumphostConnectionID == nil || jump != nil else { return command }
+              connection.jumphostConnectionID == nil || jump != nil else { return nil }
 
         var accounts = [String: UUID]()
         for server in [jump, connection].compactMap({ $0 }) {
             guard let id = server.credentialID, let user = account(id),
                   !user.isEmpty, !server.host.isEmpty else { continue }
             let name = "\(user)@\(server.host)"
-            guard accounts[name] == nil else { return command }
+            guard accounts[name] == nil else { return nil }
             accounts[name] = id
         }
         // A manual hop has no approved credential. An identical prompt is ambiguous.
-        if let host = jump?.host ?? connection.jumpHost, host == connection.host { return command }
-        guard !accounts.isEmpty, let session = AskpassSession(target: connection.displayName, accounts: accounts) else {
-            return command
-        }
-        let environment = session.environment.map { "\($0.key)=\(KeyTools.quote($0.value))" }.joined(separator: " ")
-        return "env \(environment) \(command)"
+        if let host = jump?.host ?? connection.jumpHost, host == connection.host { return nil }
+        guard !accounts.isEmpty else { return nil }
+        let viaJump = jump != nil || connection.jumpHost?.isEmpty == false
+        return AskpassSession(target: connection.displayName, accounts: accounts, hopCount: viaJump ? 2 : 1,
+                              window: window, helper: helper)
     }
 }

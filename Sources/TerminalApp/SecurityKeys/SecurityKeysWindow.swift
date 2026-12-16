@@ -230,6 +230,10 @@ final class SecurityKeysWindow: NSWindowController {
         })
     }
 
+    private func cardSerial(for key: SSHPublicKey) -> String? {
+        devices.first { card in card.slots.contains { $0.key == key } }?.serial
+    }
+
     func install(_ targets: [SavedConnection], address: String?) {
         guard let primary else { return }
         attempt {
@@ -247,6 +251,7 @@ final class SecurityKeysWindow: NSWindowController {
                             throw KeyFailure("Missing bootstrap key.")
                         }
                         target.bootstrapFile = nil
+                        target.bootstrapCard = cardSerial(for: key.key)
                         target.bootstrapArgs = key.args
                         target.bootstrapSSH = tool
                     }
@@ -256,6 +261,9 @@ final class SecurityKeysWindow: NSWindowController {
                         let hop = try InstallTarget(user: user ?? jump?.user ?? connection.jumpUser ?? "",
                                                     host: host, port: jump?.port ?? connection.jumpPort ?? 22)
                         target.hop = " via " + hop.label
+                        if let id = jump?.securityKeyID, let identity = identities.first(where: { $0.id == id }) {
+                            target.jumpCard = cardSerial(for: identity.key)
+                        }
                     }
                     if connection.securityKeyID == nil, jump?.securityKeyID == nil,
                        connection.host != (jump?.host ?? connection.jumpHost) {
@@ -285,9 +293,7 @@ final class SecurityKeysWindow: NSWindowController {
             let labels = servers.map { $0.name.isEmpty ? $0.label : $0.name + " (" + $0.label + ")" }
             results += labels.map { $0 + " — Waiting" }
             pendingRows = Set(start..<results.count)
-            let selectedCard = device.flatMap { card in
-                card.slots.contains { $0.key == primary.key } ? card.serial : nil
-            }
+            let selectedCard = cardSerial(for: primary.key)
             // One at a time also serializes jump prompts and hardware signatures.
             work("Installing. Touch your YubiKey when it flashes.", timeout: UInt64(servers.count) * 240, run: { @MainActor in
                 for (offset, server) in servers.enumerated() {
@@ -317,17 +323,21 @@ final class SecurityKeysWindow: NSWindowController {
 
     private func ssh(_ args: [String], input: String, server: InstallTarget, serial: String?) async throws -> KeyToolResult {
         let verifying = input.isEmpty
-        var attempts: Int?
-        if verifying, let serial {
-            let cards = try await provider.listDevices()
-            guard let card = cards.first(where: { $0.serial == serial }), let count = card.pinAttemptsRemaining,
+        let destination = verifying ? serial : server.bootstrapCard
+        let cards = destination == nil && server.jumpCard == nil ? [] : try await provider.listDevices()
+        func remaining(_ serial: String?) throws -> Int? {
+            guard let serial else { return nil }
+            guard let count = cards.first(where: { $0.serial == serial })?.pinAttemptsRemaining,
                   count > 0 else { throw YubiKeyProvider.changed }
-            attempts = count
+            return count
         }
+        let attempts = try remaining(destination)
+        let jumpAttempts = try remaining(server.jumpCard)
         try Task.checkCancellation()
         guard let session = AskpassSession(target: server.label + server.hop,
                                             accounts: verifying ? [:] : server.accounts,
-                                            attempts: verifying && server.route.isEmpty ? attempts : nil,
+                                            attempts: attempts, jumpAttempts: jumpAttempts,
+                                            hopCount: server.route.isEmpty && server.jump == nil ? 1 : 2,
                                             window: window) else {
             throw KeyFailure("Native prompts unavailable. Use a terminal tab for this account.")
         }
@@ -337,8 +347,9 @@ final class SecurityKeysWindow: NSWindowController {
         if verifying, server.route.isEmpty, let selector = primary?.selector {
             environment["KEYCHAIN_CERTIFICATES"] = selector
         }
-        let result = try await KeyCommandRunner().run(args[0], Array(args.dropFirst()), input: input,
-                                                       timeout: 115, environment: environment)
+        let finish = ["-o", "PermitLocalCommand=yes", "-o", #"LocalCommand=exec "$SSH_ASKPASS" --gastty authenticated"#]
+        let result = try await KeyCommandRunner().run(args[0], finish + args.dropFirst(), input: input,
+                                                       timeout: 115, environment: environment) { session.targetPID = $0 }
         if session.cancelled { throw CancellationError() }
         return result
     }
