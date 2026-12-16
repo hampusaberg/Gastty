@@ -39,7 +39,10 @@ struct KeyCommandRunner {
         defer {
             try? writer.close()
             if task.isRunning {
-                task.terminate()
+                // Foundation creates a separate process group for child tools on
+                // macOS. Include a still-running ProxyCommand when possible.
+                let pid = task.processIdentifier
+                if getpgid(pid) == pid { kill(-pid, SIGTERM) } else { task.terminate() }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
                     if task.isRunning { kill(task.processIdentifier, SIGKILL) }
                 }

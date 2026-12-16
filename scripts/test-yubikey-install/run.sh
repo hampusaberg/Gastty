@@ -8,7 +8,7 @@ cleanup() {
     rm -rf "$tmp"
 }
 trap cleanup EXIT
-swiftc ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller}.swift main.swift -o "$tmp/install"
+swiftc ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$tmp/install"
 for base in alpine:3.21 debian:bookworm-slim; do
     docker build -q --build-arg BASE="$base" -t "gastty-key-test:${base%%:*}" .
 done
@@ -35,8 +35,20 @@ for shell in ash bash dash tcsh fish; do
     docker exec "$container" sh -ec 'cd /home/tester
         test "$(stat -c %a .ssh)" = 700
         test "$(stat -c %a .ssh/authorized_keys)" = 600
-        test "$(wc -l < .ssh/authorized_keys)" -eq 2
+        test "$(grep -c ssh-ed25519 .ssh/authorized_keys)" -eq 2
         grep -q "different comment" .ssh/authorized_keys'
+    docker exec "$container" sh -ec 'cd /home/tester/.ssh
+        sed -i "s/^ssh-ed25519/restrict ssh-ed25519/" authorized_keys'
+    ./install "$port" bootstrap primary | grep -q 'Already present'
+    docker exec "$container" sh -ec 'cd /home/tester/.ssh
+        test "$(grep -c ssh-ed25519 authorized_keys)" -eq 2
+        mv authorized_keys original; ln -s original authorized_keys'
+    if ./install "$port" bootstrap primary > result; then exit 1; fi
+    grep -q 'symlink' result
+    docker exec "$container" sh -ec 'cd /home/tester
+        mv .ssh old; chmod 555 .'
+    if ./install "$port" bootstrap primary > result; then exit 1; fi
+    grep -q 'not writable' result
     docker rm -f "$container" >/dev/null
     container=
     echo "PASS $base/$shell • 700/600 • two keys • deduplication • independent logins"

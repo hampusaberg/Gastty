@@ -1,3 +1,4 @@
+import CryptoKit
 import CryptoTokenKit
 import Foundation
 import YubiKit
@@ -22,6 +23,11 @@ struct CardSlot: Identifiable {
     var available = false
     var free: Bool { !unknown && publicKey == nil && certificate == nil && slot != .authentication }
     var key: SSHPublicKey? { publicKey.flatMap(SSHPublicKey.init) }
+    var selector: String? {
+        guard case .rsa(let rsa) = publicKey else { return nil }
+        // CTK uses the SHA-1 public key application label for selection only.
+        return Insecure.SHA1.hash(data: rsa.pkcs1).map { String(format: "%02X", $0) }.joined()
+    }
     var algorithm: String {
         switch publicKey {
         case .rsa(let key): return "RSA-\(key.size.bitCount)"
@@ -99,7 +105,8 @@ protocol SecurityKeyProvider {
 
 struct SSHAvailability {
     func keys() async throws -> [SSHPublicKey] {
-        let result = try await KeyCommandRunner().run("/usr/bin/ssh-keygen", ["-D", KeyTools.appleProvider])
+        let result = try await KeyCommandRunner().run("/usr/bin/ssh-keygen", ["-D", KeyTools.appleProvider],
+                                                       environment: ["SSH_ASKPASS_REQUIRE": "never"])
         return result.status == 0 ? result.output.components(separatedBy: .newlines).compactMap(SSHPublicKey.init) : []
     }
 }
@@ -200,7 +207,10 @@ extension KeyDevice {
         let info = try await session.getInfo()
         fidoMinimum = Int(info.minPinLength ?? 4)
         if let configured = info.options.clientPin {
-            fidoPINState = configured ? .set(try await session.getPinRetries().retries) : .unset
+            if configured {
+                let retries = try await session.getPinRetries()
+                fidoPINState = .set(retries.powerCycleState ? 0 : retries.retries)
+            } else { fidoPINState = .unset }
         }
     }
 

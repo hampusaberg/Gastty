@@ -140,7 +140,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         if port != 22 { options += ["-p", String(port)] }
         // OpenSSH expands percent tokens even within quoted ProxyCommand values.
         let prefix = KeyTools.command([ssh] + options).replacingOccurrences(of: "%", with: "%%")
-        return ["-o", "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + Self.shellQuote("\(user)@\(host)")]
+        return ["-o", "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + Self.shellQuote("\(user)@\(target.host)")]
     }
 
     private static func shellQuote(_ value: String) -> String {

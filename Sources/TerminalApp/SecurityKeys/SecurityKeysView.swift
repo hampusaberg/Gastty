@@ -221,7 +221,7 @@ struct SecurityKeysView: View {
             if destination == "address" { TextField("user@host:port or IP address", text: $address) }
             ForEach(model.results.indices, id: \.self) { Text(model.results[$0]) }
             Text("SSH config aliases are supported. Keep an existing session open for recovery. "
-                 + "You’ll see a result for each server in a new tab.").foregroundStyle(.secondary)
+                 + "Results appear below for each server.").foregroundStyle(.secondary)
             let targets = model.connections.filter { destination == "all" || $0.id.uuidString == destination }
             Button(model.backup.isEmpty ? "Install Key…" : "Install Both Keys…") {
                 model.install(targets, address: destination == "address" ? address : nil)

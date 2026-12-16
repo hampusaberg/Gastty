@@ -6,12 +6,16 @@ struct InstallTarget {
     let port: Int
     var bootstrapFile: String?
     var name = ""
+    var accounts: [String: UUID] = [:]
+    var hop = ""
     var bootstrapSSH = "/usr/bin/ssh"
     var bootstrapArgs = [String]()
     var route: [String] = []
     var jump: String?
 
     init(user: String, host: String, port: Int, bootstrapFile: String? = nil, jump: String? = nil) throws {
+        let host = host.hasPrefix("[") && host.hasSuffix("]") && host.contains(":")
+            ? String(host.dropFirst().dropLast()) : host
         guard Self.valid(user, pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"),
               Self.valid(host, pattern: "^[a-zA-Z0-9_:][a-zA-Z0-9_.:-]*$"), (1...65535).contains(port),
               jump.map({ Self.valid($0, pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_@.:\\[\\]\\-]*$") }) ?? true
@@ -49,31 +53,38 @@ struct InstallTarget {
 }
 
 enum KeyInstaller {
-    // The login shell sees just one quoted argument. No literal newlines, apostrophes
-    // or history expansion characters (including inside quotes, for tcsh).
-    static func remote(_ keys: [SSHPublicKey]) -> String {
-        let lines = keys.map { "\"\($0.line)\"" }.joined(separator: " ")
-        let script = """
-        set -efu; umask 077; cd "$HOME";
-        if [ -L .ssh ] || [ -L .ssh/authorized_keys ]; then exit 1; fi;
-        mkdir -p .ssh; chmod 700 .ssh;
-        f=.ssh/authorized_keys; touch "$f"; chmod 600 "$f";
-        for key in \(lines); do
-        found=no;
-        while IFS= read -r line || [ -n "$line" ]; do
-        set -- $line;
-        case "${1-}" in "#"*) continue ;; esac;
-        while [ "$#" -ge 2 ]; do
-        if [ "$1 $2" = "$key" ]; then found=yes; break; fi; shift;
-        done;
-        done < "$f";
-        if [ "$found" = no ]; then
-        if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo >> "$f"; fi;
-        echo "$key" >> "$f";
-        fi; done
-        """
-        return "sh -c " + KeyTools.quote(script.replacingOccurrences(of: "\n", with: " "))
-    }
+    // One fixed command, one or two canonical public lines on stdin. The
+    // login shell sees no newlines, apostrophes or history expansion tokens.
+    static let remote = "exec sh -c " + KeyTools.quote(#"""
+    set -eu; umask 077; export LC_ALL=C;
+    cd "$HOME" || exit 65;
+    if [ -f /etc/openwrt_release ] && [ "$(id -u)" = 0 ]; then exit 66; fi;
+    d=.ssh; f=$d/authorized_keys;
+    [ -L "$d" ] && exit 67;
+    if [ -d "$d" ]; then :; else mkdir "$d" && chmod g-s "$d" || exit 71; fi;
+    mkdir "$d/.gastty-install" || exit 68;
+    trap "rmdir .ssh/.gastty-install" 0;
+    [ -L "$f" ] && exit 67;
+    if [ -e "$f" ]; then [ -f "$f" ] || exit 67; else (set -C; : > "$f") || exit 71; fi;
+    result=match; count=0;
+    while read -r kind blob extra; do
+    [ -n "$blob" ] && [ -z "$extra" ] || exit 64;
+    count=$((count+1)); [ "$count" -le 2 ] || exit 64;
+    if grep -F -e "$blob" "$f" >/dev/null; then :;
+    else [ "$?" = 1 ] || exit 69;
+    printf "\n%s %s Gastty\n" "$kind" "$blob" >> "$f" || exit 71;
+    result=added; fi; done;
+    [ "$count" -gt 0 ] || exit 64;
+    if command -v restorecon >/dev/null 2>&1; then restorecon "$d" "$f" || exit 70; fi;
+    printf "gastty-%s\n" "$result";
+    """#.replacingOccurrences(of: "\n", with: " "))
+
+    static let failures: [Int32: String] = [
+        64: "Invalid key input", 65: "Home unavailable", 66: "OpenWrt root requires manual setup",
+        67: "Unsafe path or symlink", 68: "Install lock unavailable", 69: "Cannot check existing keys",
+        70: "Relabel failed after possible write", 71: "Home or keys file is not writable",
+        255: "SSH failed or authentication cancelled"
+    ]
 
     static func installationSSH(_ target: InstallTarget) -> [String] {
         let identity = target.bootstrapFile.map { ["-i", ($0 as NSString).expandingTildeInPath] } ?? []
@@ -82,32 +93,50 @@ enum KeyInstaller {
 
     static func verify(_ target: InstallTarget, ssh: String, identity: [String]) -> [String] {
         // Never reuse a master connection or a configured fallback identity.
-        [ssh, "-o", "StrictHostKeyChecking=yes", "-o", "PreferredAuthentications=publickey",
+        [ssh, "-vvv", "-o", "FingerprintHash=sha256", "-o", "StrictHostKeyChecking=yes", "-o", "PreferredAuthentications=publickey",
          "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "BatchMode=no"] + target.args + identity + ["--", "\(target.user)@\(target.host)", "true"]
     }
 
-    static func session(targets: [InstallTarget], primary: KeyIdentity, backup: KeyIdentity?) throws -> String {
-        guard let ssh = primary.ssh else { throw KeyFailure("The SSH provider is missing. Check OpenSSH or yubico-piv-tool.") }
+    typealias Execute = ([String], String) async throws -> KeyToolResult
+
+    @MainActor static func session(target: InstallTarget, primary: KeyIdentity, backup: KeyIdentity?,
+                        execute: Execute, progress: (String) -> Void) async throws {
+        guard let ssh = primary.ssh else { throw KeyFailure("The SSH provider or key handle is missing.") }
         var keys = [primary.key]
         if let backup, backup.key != primary.key { keys.append(backup.key) }
-        // Share the remote payload across the batch. Keep each
-        // destination as separate quoted arguments even when paths contain spaces.
-        var steps = ["summary=()", "payload=" + KeyTools.quote(remote(keys))]
-        for target in targets {
-            let write = KeyTools.command(installationSSH(target)) + " \"$payload\""
-            let check = KeyTools.command(verify(target, ssh: ssh, identity: primary.args))
-            steps.append("""
-            echo 'Installing on \(target.label)'
-            if \(write); then
-              echo 'Checking the primary key. Touch it if it flashes.'
-              if \(check); then result='Primary login verified'; else result='Installed, verification failed'; fi
-            else result='Installation failed'; fi
-            summary+=("\(target.label)  $result")
-            echo "$result"
-            """)
+        for key in keys {
+            let check = try await KeyCommandRunner().run("/usr/bin/ssh-keygen", ["-l", "-E", "sha256", "-f", "-"],
+                                                        input: key.line + "\n")
+            guard check.status == 0, check.output.split(separator: " ").dropFirst().first == Substring("SHA256:" + key.fingerprint)
+            else { throw KeyFailure("Invalid public key or mismatched fingerprint.") }
         }
-        steps.append("echo; printf '%s\\n' \"${summary[@]}\"")
-        return terminal(steps.joined(separator: "\n"))
+        let input = keys.map { $0.line + "\n" }.joined()
+        let result = try await execute(installationSSH(target) + [remote], input)
+        guard result.status == 0 else { throw KeyFailure(failures[result.status] ?? "Install exited \(result.status)") }
+        switch result.output.split(whereSeparator: \.isNewline).last {
+        case "gastty-added": progress("Added")
+        case "gastty-match": progress("Already present or restricted")
+        default: throw KeyFailure("Missing installer result. Check the server.")
+        }
+        try Task.checkCancellation()
+        // IdentityFile entries in ssh_config accumulate. Check the final signing
+        // fingerprint as well as the authentication method and exit status.
+        let proof = try await execute(verify(target, ssh: ssh, identity: primary.args), "")
+        guard proof.status == 0, authenticated(proof.error, primary.key) else {
+            throw KeyFailure("Couldn’t verify this key. Keep your existing login.")
+        }
+        progress("Verified")
+    }
+
+    static func authenticated(_ trace: String, _ key: SSHPublicKey) -> Bool {
+        var match = false
+        for line in trace.split(whereSeparator: \.isNewline) {
+            if line.hasPrefix("debug3: sign_and_send_pubkey: signing using ") {
+                match = line.split(separator: " ").last == Substring("SHA256:" + key.fingerprint)
+            }
+            if line.hasPrefix("Authenticated to "), line.hasSuffix("using \"publickey\".") { return match }
+        }
+        return false
     }
 
     static func terminal(_ script: String) -> String {

@@ -140,58 +140,29 @@ final class CredentialStore {
                                        lookup: (UUID) -> SavedConnection? = { id in
                                            ConnectionStore.shared.allConnections.first { $0.id == id }
                                        },
-                                       account: (UUID) -> (String, String)? = { id in
+                                       account: (UUID) -> String? = { id in
                                            guard let user = shared.credential(id: id)?.user,
-                                                 let password = shared.password(for: id) else { return nil }
-                                           return (user, password)
+                                                 shared.hasPassword(for: id) else { return nil }
+                                           return user
                                        }) -> String {
         let jump = connection.jumphostConnectionID.flatMap(lookup)
         guard connection.securityKeyID == nil, jump?.securityKeyID == nil,
               connection.jumphostConnectionID == nil || jump != nil else { return command }
 
-        var passwords = [String: String]()
+        var accounts = [String: UUID]()
         for server in [jump, connection].compactMap({ $0 }) {
-            guard let id = server.credentialID, let (user, password) = account(id),
+            guard let id = server.credentialID, let user = account(id),
                   !user.isEmpty, !server.host.isEmpty else { continue }
             let name = "\(user)@\(server.host)"
-            guard passwords[name] == nil else { return command }
-            passwords[name] = password
+            guard accounts[name] == nil else { return command }
+            accounts[name] = id
         }
         // A manual hop has no approved credential. An identical prompt is ambiguous.
         if let host = jump?.host ?? connection.jumpHost, host == connection.host { return command }
-        guard !passwords.isEmpty else { return command }
-        let path = (NSTemporaryDirectory() as NSString)
-            .appendingPathComponent("gastty-askpass-\(UUID().uuidString).sh")
-        let script = askpassScript(passwords)
-        guard FileManager.default.createFile(atPath: path, contents: Data(script.utf8),
-                                              attributes: [.posixPermissions: 0o700]) else { return command }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
-            try? FileManager.default.removeItem(atPath: path)
+        guard !accounts.isEmpty, let session = AskpassSession(target: connection.displayName, accounts: accounts) else {
+            return command
         }
-        return "env SSH_ASKPASS=\(shellQuote(path)) SSH_ASKPASS_REQUIRE=force \(command)"
-    }
-
-    static func askpassScript(_ passwords: [String: String]) -> String {
-        var script = """
-        #!/bin/sh
-        [ -z "${SSH_ASKPASS_PROMPT:-}" ] || exit 1
-        case "$1" in
-          *[Pp][Ii][Nn]*|*[Pp]assphrase*|*[Aa]uthenticator*|*[Tt]oken*|*[Tt]ouch*|*yes/no*) exit 1 ;;
-        """ + "\n"
-        for (name, password) in passwords {
-            let prompts = ["\(name)'s password:", "(\(name)) Password:"]
-            let patterns = prompts.flatMap { [$0, $0 + " "] }.map(shellQuote).joined(separator: "|")
-            script += "  \(patterns)) printf '%s\\n' \(shellQuote(password)); exit 0 ;;\n"
-        }
-        return script + "esac\nexit 1\n"
-    }
-
-    private static func shellQuote(_ s: String) -> String {
-        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let environment = session.environment.map { "\($0.key)=\(KeyTools.quote($0.value))" }.joined(separator: " ")
+        return "env \(environment) \(command)"
     }
 }
-
-// Older SavedConnection schemas have no hardware identity.
-private protocol HardwareIdentity { var securityKeyID: String? { get } }
-private extension HardwareIdentity { var securityKeyID: String? { nil } }
-extension SavedConnection: HardwareIdentity {}

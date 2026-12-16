@@ -41,6 +41,7 @@ struct KeyPromptSheet: View {
     @State private var new = ""
     @State private var repeatValue = ""
     @State private var management = ""
+    @State private var recoveryConfirmed = false
 
     var managementBytes: Int? {
         if prompt.kind == .generate, case .custom(let count) = prompt.device.managementKeyState { return count }
@@ -74,7 +75,10 @@ struct KeyPromptSheet: View {
                     SecureField("Management key (\(count * 2) hex digits)", text: $management)
                 }
             }
-            if action == .management { Text("Replace the factory key with a random PIN-protected key on the card. Confirm you have saved your PUK before continuing.") }
+            if action == .management {
+                Text("Replace the factory key with a random PIN-protected key on the card.")
+                Toggle("I’ve stored my PUK securely offline.", isOn: $recoveryConfirmed)
+            }
             if let item = prompt.resident { Text("Permanently delete \(item.name)? This can’t be undone.").foregroundColor(.red) }
             HStack {
                 Spacer()
@@ -85,7 +89,7 @@ struct KeyPromptSheet: View {
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!action.valid(device, current: current, new: new) || (needsNew && new != repeatValue) ||
+                .disabled((action == .management && !recoveryConfirmed) || !action.valid(device, current: current, new: new) || (needsNew && new != repeatValue) ||
                           managementBytes.map { KeyDevice.hex(management, $0) == nil } == true)
             }
         }.padding(24).frame(width: 440)

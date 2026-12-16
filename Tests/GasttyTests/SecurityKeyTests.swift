@@ -171,3 +171,41 @@ final class SecurityKeyTests: XCTestCase {
         catch { XCTAssertTrue(error.localizedDescription.contains("timed out")) }
     }
 }
+
+private actor FakeProvider: SecurityKeyProvider {
+    let devices: [KeyDevice]
+    var history = [DeviceAction]()
+    init(_ devices: [KeyDevice]) { self.devices = devices }
+    func listDevices() async throws -> [KeyDevice] { devices }
+    func perform(_ action: DeviceAction, on device: KeyDevice, current: String, new: String,
+                 management: String) async throws -> [Resident] {
+        history.append(action)
+        throw KeyFailure("Rejected")
+    }
+}
+
+extension SecurityKeyTests {
+    @MainActor func testDeviceChoiceAndNoRetry() async throws {
+        let other = KeyDevice(model: "second", serial: "43", firmware: "5.7.1", apps: ["FIDO2"])
+        let backend = FakeProvider([device, other])
+        let model = SecurityKeysModel(provider: backend, availability: { [] })
+        model.refresh()
+        while model.busy { try await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertEqual(model.devices.count, 2)
+        XCTAssertNil(model.device)
+        model.chosen = device.serial
+        model.change(.pin, device: device, current: "123456", new: "654321")
+        while model.busy { try await Task.sleep(nanoseconds: 1_000_000) }
+        let history = await backend.history
+        XCTAssertEqual(history, [.pin])
+        XCTAssertNil(model.device)
+        XCTAssertEqual(model.message, "Rejected")
+    }
+
+    func testProcessCancellation() async throws {
+        let task = Task { try await KeyCommandRunner().run("/bin/sleep", ["10"]) }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        task.cancel()
+        do { _ = try await task.value; XCTFail() } catch is CancellationError {}
+    }
+}

@@ -2,26 +2,16 @@ import XCTest
 
 final class CredentialStoreTests: XCTestCase {
     func testPromptAllowlist() throws {
-        let script = CredentialStore.askpassScript(["me@host": "a'b", "you@gate": "other"])
-        func answer(_ prompt: String, hint: String = "") throws -> String? {
-            let p = Process(), pipe = Pipe()
-            p.executableURL = URL(fileURLWithPath: "/bin/sh")
-            p.arguments = ["-c", script, "--", prompt]
-            p.environment = ["SSH_ASKPASS_PROMPT": hint]
-            p.standardOutput = pipe
-            try p.run()
-            p.waitUntilExit()
-            let output = pipe.fileHandleForReading.readDataToEndOfFile()
-            if p.terminationStatus != 0 { XCTAssertTrue(output.isEmpty); return nil }
-            return String(decoding: output, as: UTF8.self)
+        func answer(_ prompt: String, hint: String = "") -> AskpassMessage.Kind {
+            AskpassMessage(id: UUID(), text: prompt, hint: hint).classify(accounts: ["me@host", "you@gate"])
         }
-        XCTAssertEqual(try answer("me@host's password: "), "a'b\n")
-        XCTAssertEqual(try answer("(you@gate) Password:"), "other\n")
-        XCTAssertNil(try answer("me@host's password:", hint: "confirm"))
+        XCTAssertEqual(answer("me@host's password: "), .saved("me@host"))
+        XCTAssertEqual(answer("(you@gate) Password:"), .saved("you@gate"))
+        XCTAssertEqual(answer("me@host's password:", hint: "confirm"), .confirm)
         for prompt in ["Enter PIN for 'PIV_II'", "Enter PIN for authenticator", "Touch token",
                        "Enter passphrase for me@host", "yes/no", "Password:", "me@gate's password:",
                        "you@host's password:", "me@host.example's password:", "(me@host) Password: OTP"] {
-            XCTAssertNil(try answer(prompt))
+            if case .saved = answer(prompt) { XCTFail(prompt) }
         }
     }
 
@@ -30,6 +20,24 @@ final class CredentialStoreTests: XCTestCase {
         c.credentialID = UUID()
         c.jumpHost = "host"
         XCTAssertEqual(CredentialStore.applyPasswordInjection(to: "ssh", connection: c,
-                                                              account: { _ in ("me", "fake") }), "ssh")
+                                                              account: { _ in "me" }), "ssh")
+    }
+}
+
+extension CredentialStoreTests {
+    @MainActor func testBundledHelperRoundTripAndRejection() async throws {
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let helper = products.appendingPathComponent("Gastty.app/Contents/MacOS/GasttyAskpass").path
+        let session = try XCTUnwrap(AskpassSession(target: "fixture", accounts: [:], helper: helper))
+        defer { session.close() }
+        var env = session.environment
+        env["SSH_ASKPASS_PROMPT"] = "none"
+        let success = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
+        XCTAssertEqual(success.status, 0)
+        XCTAssertEqual(success.output, "\n")
+        env["GASTTY_PROMPT_KEY"] = Data(repeating: 0, count: 32).base64EncodedString()
+        let denied = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
+        XCTAssertNotEqual(denied.status, 0)
+        XCTAssertTrue(denied.output.isEmpty)
     }
 }

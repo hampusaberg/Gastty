@@ -77,6 +77,7 @@ struct SSHPublicKey: Hashable {
 struct KeyIdentity: Identifiable, Hashable {
     let url: URL
     let key: SSHPublicKey
+    var selector: String? = nil
     var id: String {
         url.deletingLastPathComponent().path == Self.directory.path ? url.lastPathComponent :
             url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent
@@ -114,12 +115,13 @@ struct KeyIdentity: Identifiable, Hashable {
                                                 attributes: [.posixPermissions: 0o700])
     }
 
-    static func remember(_ key: SSHPublicKey, slot: String, yubico: Bool) throws {
+    static func remember(_ key: SSHPublicKey, slot: String, selector: String?) throws {
         try prepare()
         let suffix = key.fingerprint.prefix(12).replacingOccurrences(of: "/", with: "_")
-        let prefix = yubico ? "YKCS11" : "PIV"
+        let prefix = "PIV"
         let url = directory.appendingPathComponent("\(prefix)-\(slot)-\(suffix).pub")
-        try (key.line + "\n").write(to: url, atomically: true, encoding: .utf8)
+        let comment = selector.map { " CTK-" + $0 } ?? ""
+        try (key.line + comment + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     static func load() -> [KeyIdentity] {
@@ -131,7 +133,10 @@ struct KeyIdentity: Identifiable, Hashable {
         return contents.compactMap { url -> KeyIdentity? in
             guard url.pathExtension == "pub", let text = try? String(contentsOf: url, encoding: .utf8),
                   let key = SSHPublicKey(text) else { return nil }
-            return KeyIdentity(url: url, key: key)
+            let last = text.split(whereSeparator: \.isWhitespace).last ?? ""
+            let selector = last.hasPrefix("CTK-") && last.count == 44 && last.dropFirst(4).allSatisfy(\.isHexDigit)
+                ? String(last.dropFirst(4)) : nil
+            return KeyIdentity(url: url, key: key, selector: selector)
         }.sorted { $0.label < $1.label }
     }
 }

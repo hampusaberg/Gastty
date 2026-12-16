@@ -26,11 +26,22 @@ packages:
     from: 2.6.0
 
 targets:
+  GasttyAskpass:
+    type: tool
+    platform: macOS
+    sources: [Sources/Auth, Sources/Askpass]
+    settings:
+      base:
+        PRODUCT_NAME: GasttyAskpass
+        PRODUCT_BUNDLE_IDENTIFIER: com.hampusaberg.GasttyAskpass
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
   Gastty:
     type: application
     platform: macOS
     sources:
       - path: Sources/TerminalApp
+      - path: Sources/Auth
       - path: Resources/YubiKit-LICENSE.txt
         buildPhase: resources
       - path: Resources/gastty-ssh
@@ -46,6 +57,11 @@ targets:
         buildPhase: resources
         type: folder
     dependencies:
+      - target: GasttyAskpass
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
       - framework: Frameworks/GhosttyKit.xcframework
         embed: false
         codeSign: false
@@ -92,6 +108,8 @@ targets:
     platform: macOS
     sources:
       - Tests
+      - Sources/Auth
+      - Sources/TerminalApp/SavedConnections/AskpassSession.swift
       - Sources/TerminalApp/Splits/SplitGeometry.swift
       - Sources/TerminalApp/Splits/HalfSplitView.swift
       - Sources/TerminalApp/KeyEventText.swift

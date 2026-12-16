@@ -12,6 +12,7 @@ final class SecurityKeysWindow: NSWindowController {
         window.center()
         super.init(window: window)
         model.terminal = terminal
+        model.window = window
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -26,6 +27,9 @@ final class SecurityKeysWindow: NSWindowController {
     @Published var devices = [KeyDevice]()
     @Published var chosen = "" { didSet { if chosen != oldValue { residents = nil } } }
     var device: KeyDevice? { devices.first { $0.id == chosen } }
+    weak var window: NSWindow?
+    private var promptSession: AskpassSession?
+    private var pendingRows = Set<Int>()
     private let provider: SecurityKeyProvider
     private let availability: () async throws -> [SSHPublicKey]
     private var operation: Task<Void, Never>?
@@ -90,13 +94,16 @@ final class SecurityKeysWindow: NSWindowController {
     func cancel() {
         request = UUID()
         operation?.cancel()
+        promptSession?.close()
+        for row in pendingRows where results.indices.contains(row) { results[row] += " — Cancelled" }
+        pendingRows.removeAll()
         busy = false
         devices = []
         residents = nil
         message = "Cancelled. Refresh before continuing. A card write may already have completed."
     }
 
-    func work<T>(_ status: String, invalidateOnFailure: Bool = false,
+    func work<T>(_ status: String, invalidateOnFailure: Bool = false, timeout: UInt64 = 120,
                  run: @escaping () async throws -> T, done: @escaping (T) -> Void) {
         guard !busy else { return }
         busy = true
@@ -104,7 +111,7 @@ final class SecurityKeysWindow: NSWindowController {
         request = id
         message = status
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 120_000_000_000)
+            try? await Task.sleep(nanoseconds: timeout * 1_000_000_000)
             guard let self, self.busy, self.request == id else { return }
             self.cancel()
         }
@@ -136,7 +143,7 @@ final class SecurityKeysWindow: NSWindowController {
     func remember(_ slot: CardSlot) {
         guard slot.available, let key = slot.key else { return }
         attempt {
-            try KeyIdentity.remember(key, slot: slot.id, yubico: false)
+            try KeyIdentity.remember(key, slot: slot.id, selector: slot.selector)
             reloadLibrary()
             selected = identities.first { $0.key == key && $0.usesYubicoProvider == false }?.id ?? ""
             message = "Public key saved. Select it in Use YubiKey when editing a connection."
@@ -242,19 +249,93 @@ final class SecurityKeysWindow: NSWindowController {
                         target.bootstrapSSH = tool
                     }
                     target.name = connection.displayName
+                    if !target.route.isEmpty, let host = jump?.host ?? connection.jumpHost {
+                        let user = jump?.credentialID.flatMap { CredentialStore.shared.credential(id: $0)?.user }
+                        let hop = try InstallTarget(user: user ?? jump?.user ?? connection.jumpUser ?? "",
+                                                    host: host, port: jump?.port ?? connection.jumpPort ?? 22)
+                        target.hop = " via " + hop.label
+                    }
+                    if connection.securityKeyID == nil, jump?.securityKeyID == nil,
+                       connection.host != (jump?.host ?? connection.jumpHost) {
+                        if let credential { target.accounts["\(credential.user)@\(connection.host)"] = credential.id }
+                        if let jump, let id = jump.credentialID, let credential = CredentialStore.shared.credential(id: id) {
+                            target.accounts["\(credential.user)@\(jump.host)"] = id
+                        }
+                    }
                     servers.append(target)
                 } catch { results.append(connection.displayName + " — " + error.localizedDescription) }
             }
             if let address { servers = [try InstallTarget(address: address)] }
             guard !servers.isEmpty else { return }
             let second = identities.first { $0.id == backup && $0.key != primary.key }
-            let session = try KeyInstaller.session(targets: servers, primary: primary, backup: second)
             let names = [primary.label, second?.label].compactMap { $0 }.joined(separator: " and ")
             let detail = "Add \(names) to authorized_keys for these accounts? SSH will ask for your existing login, "
                 + "then test the primary key. Keep your existing access until you test every key."
             let title = servers.count == 1 ? "Install on this server?" : "Install on \(servers.count) servers?"
-            if confirm(title, detail, button: "Install", accounts: servers.map(\.label)) { terminal(session) }
+            guard confirm(title, detail, button: "Install", accounts: servers.map({ $0.label + $0.hop })) else { return }
+            if let device, device.pinAttemptsRemaining == 0, device.slots.contains(where: { $0.key == primary.key }) {
+                throw KeyFailure("The PIV PIN is blocked. Stop and check recovery options.")
+            }
+            let start = results.count
+            let labels = servers.map { $0.name.isEmpty ? $0.label : $0.name + " (" + $0.label + ")" }
+            results += labels.map { $0 + " — Waiting" }
+            pendingRows = Set(start..<results.count)
+            let selectedCard = device.flatMap { card in
+                card.slots.contains { $0.key == primary.key } ? card.serial : nil
+            }
+            // One at a time also serializes jump prompts and hardware signatures.
+            work("Installing. Touch your YubiKey when it flashes.", timeout: UInt64(servers.count) * 240, run: { @MainActor in
+                for (offset, server) in servers.enumerated() {
+                    try Task.checkCancellation()
+                    let row = start + offset
+                    let label = labels[offset]
+                    self.results[row] = label + " — Connecting"
+                    do {
+                        try await KeyInstaller.session(target: server, primary: primary, backup: second,
+                            execute: { args, input in
+                                try await self.ssh(args, input: input, server: server, serial: selectedCard)
+                            }, progress: { state in
+                                self.results[row] = label + " — " + state
+                            })
+                    } catch is CancellationError {
+                        try Task.checkCancellation()
+                        self.results[row] += " — Cancelled"
+                    } catch {
+                        try Task.checkCancellation()
+                        self.results[row] += " — Needs attention. " + error.localizedDescription
+                    }
+                    self.pendingRows.remove(row)
+                }
+            }, done: { self.message = "Finished. Keep recovery access until every server is verified." })
         }
+    }
+
+    private func ssh(_ args: [String], input: String, server: InstallTarget, serial: String?) async throws -> KeyToolResult {
+        let verifying = input.isEmpty
+        var attempts: Int?
+        if verifying, let serial {
+            let cards = try await provider.listDevices()
+            guard let card = cards.first(where: { $0.serial == serial }), let count = card.pinAttemptsRemaining,
+                  count > 0 else { throw YubiKeyProvider.changed }
+            attempts = count
+        }
+        try Task.checkCancellation()
+        guard let session = AskpassSession(target: server.label + server.hop,
+                                            accounts: verifying ? [:] : server.accounts,
+                                            attempts: verifying && server.route.isEmpty ? attempts : nil,
+                                            window: window) else {
+            throw KeyFailure("Native prompts unavailable. Use a terminal tab for this account.")
+        }
+        promptSession = session
+        defer { session.close(); promptSession = nil }
+        var environment = session.environment
+        if verifying, server.route.isEmpty, let selector = primary?.selector {
+            environment["KEYCHAIN_CERTIFICATES"] = selector
+        }
+        let result = try await KeyCommandRunner().run(args[0], Array(args.dropFirst()), input: input,
+                                                       timeout: 115, environment: environment)
+        if session.cancelled { throw CancellationError() }
+        return result
     }
 
     func importAWS(_ identity: KeyIdentity) {

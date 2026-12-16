@@ -17,7 +17,10 @@ if {[string match stale-*ask $host]} {
     set env(SSH_ASKPASS) "$env(HOME)/confirm"
 }
 
-if {$mode eq "command"} {
+if {$mode eq "provider"} {
+    set env(GASTTY_SSH_BIN) "$env(HOME)/ssh"
+    spawn /bin/bash "$env(RESOURCES)/gastty-ssh" auto -I fake-provider -- $host
+} elseif {$mode eq "command"} {
     spawn /bin/bash "$env(RESOURCES)/gastty-ssh" shell -t $host sh /check
 } elseif {$mode eq "shell"} {
     set env(ZDOTDIR) "$env(GHOSTTY_RESOURCES_DIR)/shell-integration/zsh"

@@ -21,10 +21,23 @@ mkdir "$TEST_HOME/.ssh"
 ln -s "$RESOURCES/terminfo" "$TEST_HOME/terminfo"
 ssh-keygen -q -t ed25519 -N '' -f "$TEST_HOME/test user's key"
 cp "$RESOURCES/gastty-ssh" "$TEST_HOME/"
-swiftc ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller}.swift main.swift -o "$TEST_HOME/saved"
+swiftc ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$TEST_HOME/saved"
 # Isolate the user's SSH config and log setup attempts separately from logins.
 cat > "$TEST_HOME/ssh" <<'SH'
-#!/bin/sh
+#!/bin/bash
+# Keep the fixture provider away from OpenSSH. Check that the launcher
+# forwards it to both the setup probe and final multiplexed session.
+args=()
+while (( $# )); do
+    if [[ $1 == -I && $2 == fake-provider ]]; then
+        echo provider >> "$HOME/providers"
+        shift 2
+    else
+        args+=("$1")
+        shift
+    fi
+done
+set -- "${args[@]}"
 if [ "$1" != -G ]; then
     printf '%s\n' "$*" >> "$HOME/calls"
 fi
@@ -220,9 +233,10 @@ login shared auto xterm-ghostty 1
 login shared install xterm-ghostty 1
 login shared auto xterm-ghostty 0
 /usr/bin/ssh -F "$TEST_HOME/.ssh/config" -o ControlMaster=no -O exit shared
-SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$TEST_HOME/askpass" login password auto xterm-ghostty 1
+SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$TEST_HOME/askpass" login password provider xterm-ghostty 1
 [[ $(wc -l < "$TEST_HOME/prompts") -eq 1 ]]
-echo "PASS SSH_ASKPASS prompted once"
+[[ $(wc -l < "$TEST_HOME/providers") -ge 4 ]]
+echo "PASS fake -I provider reached probe and session, SSH_ASKPASS prompted once"
 for host in master separate final shared "${stale_hosts[@]}" password; do
     expected=1
     if [[ $host == separate || $host == final ]]; then expected=2; fi
