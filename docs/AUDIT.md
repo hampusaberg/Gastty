@@ -16,7 +16,7 @@ for data loss and credential exposure.**
 | Q3 Done | GhosttyRuntime.swift:59, SurfaceInput.swift:15–28 | Callback accesses the surface member before checking its union tag. Modifier-only events also reach text extraction. Guard both boundaries. | Keep app actions and non-text events out of surface/text-only paths. Low, check real input. |
 | Q4 Done | AppDelegate.swift:711,789, Settings/KeyboardShortcutsView.swift:123 | Explicit nil targets become the delegate, which lacks the zoom selectors. The shortcut recorder also force-unwraps an optional symbol. Route through AppKit, exclude contextual actions from the delegate-only monitor and supply a fallback. | Restore menu zoom without spurious diagnostics. Low, verify key-window focus. |
 | Q5 Done | SavedConnections/ConnectionsWindowController.swift:225–278 | Context rename edits the selection instead of the clicked folder. Five sheet paths unwrap the window. Pass the clicked item and guard the parent. | Avoid editing another record. Low, preserve toolbar selection behavior. |
-| Q6 Done | .github/workflows/release.yml:145–165 | DMG creation errors are suppressed and publication precedes file checks. Fail the step and require a verified disk image. | Prevent empty releases. Low, previously tolerated packaging failures will stop a tag. |
+| Q6 Done | .github/workflows/release.yml:145–165 | DMG creation errors are suppressed and publication precedes file checks. Skip Finder styling on headless runners and require a verified disk image. | Prevent empty releases. Low, previously tolerated packaging failures will stop a tag. |
 | Q7 Done | TerminalWindowController.swift:69–83, TabBar/TabBarView.swift:277–314,333, Session.swift:29 | Double tab-bar attachment, duplicate deferred scrolling, full-tree reinstallation on reselect and all-title rewrites. Limit work to actual selection/title changes. | Fewer AppKit mutations. Low, reselect must still restore keyboard focus. |
 | Q8 Done | Settings/KeyboardShortcutsView.swift:250 | A retained Settings window could keep consuming all app keystrokes while recording. Cancel when detached, superseded or no longer key, and pass unrelated events through. | Avoid lost terminal input. Low, recording now cancels on focus loss. |
 | Q9 Done | Splits/SplitNode.swift:307–321 | The overlay divider reserved a phantom point at exactly 160 pt. Drag started at the saved fraction even after layout clamped it. Share the actual bounds between drag and layout. | Remove initial dead travel and preserve two 80 pt panes. Low, retain relaxed behavior in narrower splits. |
@@ -51,6 +51,16 @@ view delegate or monitor links. The main recurring timer found belongs to tab
 dragging. Programmatic-only coder traps and the short-circuited focus candidate
 unwrap in Session.swift:189 have no demonstrated failure path.
 
+## Review follow-ups
+
+* Q7 and M4 now attach the surface container once and resolve the tab stack's
+  layout after interrupting a settle animation. Tab and sidebar completions
+  each capture the controller or view weakly once.
+* Q4 documents registry-based menu routing. Q8 enters recording mode only
+  after finding a window. M8 assigns the session owner before adding each
+  new or restored tab, including background tabs that have never been active.
+* M1, Q6 and Q9 follow-up results and remaining limits are recorded below.
+
 ## Verification
 
 On an arm64 Mac with Xcode 26.6, install the Metal toolchain if
@@ -65,29 +75,47 @@ xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
 ```
 
 * Each implementation group passed Debug build and the then-current suite.
-  Final result was 13 tests, zero failures. Only the test target requires
-  macOS 14 for the installed XCTest libraries. The application still targets 13.
+  The review follow-up passed 17 tests with zero failures. Only the test
+  target requires macOS 14 for the installed XCTest libraries. The application
+  still targets 13.
 * Q1–Q3 and Q9 have regression coverage for legacy splits, frame round trips,
   appcast parsing, partial and extreme settings, key event types and split
-  boundaries. Q3 reproduced an AppKit exception reading characters on a
-  synthetic Shift change before the guard. The same event passed afterward.
+  boundaries. The hostless suite now drives the actual HalfSplitView divider
+  on both axes after a resize and at 160 pt, checking pane frames and the
+  ratio callback. AppKit logged an AppIntents registration error for
+  `com.apple.linkd.autoShortcut` during that passing test. Q3 reproduced an
+  AppKit exception reading characters on a synthetic Shift change before the
+  guard. The same event passed afterward.
 * M1–M2 use temporary fixtures for v1/v2 merging, v3 preservation, unknown
   versions, malformed global retry, explicit-edit backup, index invalidation,
-  missing references and a pre-existing parent cycle. Failure injection for
-  disk exhaustion, multi-file transactions and conflicting duplicate IDs
-  remains open. Global records win ID collisions during migration.
+  missing references and a pre-existing parent cycle. Review tests reproduced
+  lost legacy records on relaunch after a folder edit and premature workspace
+  writes during add and removal. Migration and later edits now queue workspace
+  saves until the global write succeeds. A workspace edit cannot replace
+  a protected global file. An explicit global edit backs it up and logs the
+  path. Tests cover a corrupt or future global file, a directory blocking the
+  global write, relaunch and retry. Pending edits remain in memory until a
+  successful save. Disk exhaustion, multi-file transactions and conflicting
+  duplicate IDs remain open. Global records win ID collisions during migration.
 * The optional AppKit script replaces the entry point in a temporary copy
   of the Debug bundle, sets a temporary home and opens local terminal windows.
   Q3–Q5, Q7–Q8, M3–M4 and M8 passed modifier forwarding, zoom selector
   dispatch, folder sheet targeting, tab focus and title coalescing, recorder
   cancellation, Find dismissal, overlapping drags, closing a lifted tab,
-  detached title/exit and hidden-window snapshots. Closing a lifted tab had
+  detached title/exit and hidden-window snapshots. The follow-up checks zoom
+  through the key window's responder chain, every restored tab's owner before
+  switching tabs, a re-grab while scrolled, and a detached recorder click.
+  Calling `NSWindow.close()` now exercises the delegate's notification observer
+  and reduces the saved window count from two to one. Closing a lifted tab had
   also raised an NSStackView exception during development. The smoke run
   emitted a system sandbox-extension diagnostic for the temporary app and
-  exited successfully. It exercises callbacks directly, so repeat full GUI
+  exited successfully. Some callbacks still run directly, so repeat full GUI
   launch, workspace switching, wake and last-window quit before shipping.
-* Q6 passed workflow YAML parsing and local hdiutil verification of a valid
-  compressed test image and rejection of an invalid one. Hosted workflows,
+* Q6 passed actionlint 1.7.12. Homebrew create-dmg 1.3.0 exits with status
+  64 on Finder script failure before finalizing the image. The workflow uses
+  `--skip-jenkins` to omit custom window and icon placement, checks for the
+  file and runs `hdiutil verify`. The local arm64 Release DMG passed verification
+  and mounted with the Gastty executable and Applications link. Hosted workflows,
   universal packaging, notarization and update delivery were not run.
 * Debug and native arm64 Release builds succeeded. Both emit Xcode's existing
   AppIntents metadata skip. Release also emitted two Ghostty archive symbol
