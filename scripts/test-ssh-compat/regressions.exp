@@ -1,0 +1,75 @@
+#!/usr/bin/expect -f
+# Run before the first successful setup so a cache write is always an error.
+set timeout 10
+log_user 0
+set env(HOME) $env(TEST_HOME)
+set env(PATH) "$env(HOME):/usr/bin:/bin:/usr/sbin:/sbin"
+set env(TERM) xterm-ghostty
+set env(TERMINFO) "$env(HOME)/missing"
+set env(GHOSTTY_RESOURCES_DIR) "$env(RESOURCES)/ghostty"
+set env(GHOSTTY_SHELL_FEATURES) "ssh-env,ssh-terminfo"
+set launcher "$env(RESOURCES)/gastty-ssh"
+set cache "$env(HOME)/Library/Caches/com.hampusaberg.Gastty/ssh"
+
+proc check_exit {expected} {
+    global spawn_id cache
+    expect {
+        eof {}
+        timeout {error "timed out waiting for exit $expected"}
+    }
+    set result [wait]
+    if {[lindex $result 2] != 0 || [lindex $result 3] != $expected || [llength $result] > 4} {
+        error "expected exit $expected, got $result"
+    }
+    if {[llength [glob -nocomplain "$cache/*"]]} {error "unexpected cache entry"}
+}
+
+spawn /bin/bash $launcher shell debian exit 7
+check_exit 7
+puts "PASS remote command exit 7"
+spawn /bin/bash $launcher shell -o BatchMode=yes -o PubkeyAuthentication=no debian
+check_exit 255
+if {[string trim [read [open "$env(HOME)/probes"]]] ne "setup"} {error "expected exactly one setup attempt"}
+puts "PASS authentication failure, no cache"
+
+set env(INTERRUPT) status
+spawn /bin/bash $launcher shell debian
+check_exit 130
+puts "PASS interrupted probe status, no cache"
+
+set env(INTERRUPT) signal
+spawn /bin/bash $launcher shell debian
+expect {
+    "SETUP-STARTED" {send -- "\003"}
+    timeout {error "setup never started"}
+    eof {error "unexpected EOF"}
+}
+expect {
+    eof {}
+    timeout {error "SIGINT ignored"}
+}
+set result [wait]
+if {[lsearch -exact $result SIGINT] < 0} {error "expected SIGINT, got $result"}
+set socket [string trim [read [open "$env(HOME)/socket"]]]
+if {[file exists [file dirname $socket]] || [llength [glob -nocomplain "$cache/*"]]} {
+    error "SIGINT left socket directory or cache behind"
+}
+unset env(INTERRUPT)
+puts "PASS SIGINT cleaned up and propagated"
+
+# Run the real registration hooks after defining the user's function.
+spawn /bin/bash --noprofile --norc -ic {
+    ssh() { return 42; }
+    source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash" || exit 1
+    ssh
+}
+check_exit 42
+puts "PASS bash kept user ssh function"
+spawn /bin/zsh -fic {
+    ssh() { return 42; }
+    source "$GHOSTTY_RESOURCES_DIR/shell-integration/zsh/ghostty-integration"
+    _ghostty_deferred_init || exit 1
+    ssh
+}
+check_exit 42
+puts "PASS zsh kept user ssh function"

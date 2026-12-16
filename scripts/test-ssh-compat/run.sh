@@ -9,22 +9,36 @@ TEST_HOME=$(mktemp -d /tmp/gastty-test.XXXXXXXX)
 network=${TEST_HOME##*/}
 cleanup() {
     docker ps -aq --filter "label=gastty-test=$network" | while read -r id; do
-        docker rm -f "$id" >/dev/null
-    done
-    docker network rm "$network" >/dev/null
+        docker rm -f "$id" >/dev/null || true
+    done || true
+    docker network rm "$network" >/dev/null || true
     rm -rf "$TEST_HOME"
 }
-docker network create "$network" >/dev/null
 trap cleanup EXIT
-trap 'exit 1' INT TERM
+trap 'exit 1' INT TERM HUP
+docker network create "$network" >/dev/null
+mkdir "$TEST_HOME/.ssh"
+ln -s "$RESOURCES/terminfo" "$TEST_HOME/terminfo"
 ssh-keygen -q -t ed25519 -N '' -f "$TEST_HOME/test user's key"
 cp "$RESOURCES/gastty-ssh" "$TEST_HOME/"
 swiftc ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift main.swift -o "$TEST_HOME/saved"
 # Isolate the user's SSH config and log setup attempts separately from logins.
 cat > "$TEST_HOME/ssh" <<'SH'
 #!/bin/sh
-case "$*" in *gastty-terminfo-ok*) echo setup >> "$HOME/probes" ;; esac
-exec /usr/bin/ssh -F "$HOME/config" "$@"
+case "$*" in
+    *"gastty-terminfo- ok"*)
+        echo setup >> "$HOME/probes"
+        case "${INTERRUPT-}" in
+            signal)
+                for arg do
+                    case $arg in ControlPath=*) echo "${arg#ControlPath=}" > "$HOME/socket" ;; esac
+                done
+                echo SETUP-STARTED >&2
+                exec sleep 30 ;;
+            status) exit 130 ;;
+        esac ;;
+esac
+exec /usr/bin/ssh -F "$HOME/.ssh/config" "$@"
 SH
 chmod +x "$TEST_HOME/ssh"
 touch "$TEST_HOME/probes"
@@ -32,15 +46,24 @@ for base in alpine:3.21 debian:bookworm-slim ubuntu:16.04; do
     docker build -q --build-arg BASE="$base" -t "gastty-compat-${base%:*}" .
 done
 
+openssl rand -hex 16 > "$TEST_HOME/password"
+cat > "$TEST_HOME/askpass" <<'SH'
+#!/bin/sh
+echo prompt >> "$HOME/prompts"
+cat "$HOME/password"
+SH
+chmod +x "$TEST_HOME/askpass"
+
 start() {
     local id port
     id=$(docker run -d --rm --network "$network" --network-alias "$1" \
         --label "gastty-test=$network" -p 127.0.0.1::22 \
+        -e TEST_PASSWORD="$(cat "$TEST_HOME/password")" \
         -e PUBLIC_KEY="$(cat "$TEST_HOME/test user's key.pub")" \
         "gastty-compat-$2" "$3" "${4-}")
     echo "$id" > "$TEST_HOME/$1.id"
     port=$(docker port "$id" 22/tcp | cut -d: -f2)
-    printf 'Host %s\n  HostName 127.0.0.1\n  Port %s\n' "$1" "$port" >> "$TEST_HOME/config"
+    printf 'Host %s\n  HostName 127.0.0.1\n  Port %s\n' "$1" "$port" >> "$TEST_HOME/.ssh/config"
 }
 start alpine alpine ash
 start debian debian bash
@@ -52,7 +75,23 @@ start fish debian fish
 start tcsh debian tcsh
 start minimal alpine ash no-tic
 start broken debian bash broken-tic
-cat >> "$TEST_HOME/config" <<CONFIG
+start readonly debian bash readonly
+start master alpine ash
+start shared alpine ash
+start separate alpine ash
+start password debian bash password
+cat >> "$TEST_HOME/.ssh/config" <<CONFIG
+Host master
+  ControlMaster yes
+Host shared
+  ControlMaster yes
+  ControlPath $TEST_HOME/shared.socket
+  ControlPersist 30s
+Host separate
+  ControlPath none
+Host password
+  PubkeyAuthentication no
+  PreferredAuthentications password
 Host via-jump
   HostName alpine
 Host *
@@ -63,11 +102,18 @@ Host *
   UserKnownHostsFile $TEST_HOME/known_hosts
   ConnectTimeout 5
 CONFIG
-for id in $(docker ps -q --filter "label=gastty-test=$network"); do
+for file in "$TEST_HOME"/*.id; do
+    id=$(cat "$file")
     for attempt in {1..50}; do
-        if docker logs "$id" 2>&1 | grep -q 'Server listening'; then break; fi
+        logs=$(docker logs "$id" 2>&1) || break
+        if [[ $logs == *"Server listening"* ]]; then break; fi
         sleep 0.1
     done
+    if [[ $logs != *"Server listening"* ]]; then
+        echo "FAIL sshd did not start for $file" >&2
+        echo "$logs" >&2
+        exit 1
+    fi
 done
 
 login() {
@@ -81,19 +127,31 @@ login() {
     fi
     echo "PASS $1 $2 TERM=$3 probes=$4"
 }
+# Fish runs the registration hook on the first prompt.
+docker exec -i -e TERM=xterm -e GHOSTTY_SHELL_FEATURES=ssh-env,ssh-terminfo \
+    "$(cat "$TEST_HOME/fish.id")" fish -ic '
+        function ssh; echo preserved; end
+        source -; and __ghostty_setup; and ssh
+    ' < "$RESOURCES/ghostty/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish" |
+    grep preserved >/dev/null
+echo "PASS fish kept user ssh function"
+
 # An explicit remote command must run exactly once and keep its stdin.
 result=$(printf 'input\n' | HOME="$TEST_HOME" PATH="$TEST_HOME:$PATH" \
     GHOSTTY_SHELL_FEATURES=ssh-env,ssh-terminfo /bin/bash "$RESOURCES/gastty-ssh" \
     shell debian 'cat; echo once >> count; wc -l < count')
 [[ $result == $'input\n1' && ! -s $TEST_HOME/probes ]]
 echo "PASS remote command and stdin"
+/usr/bin/expect regressions.exp
 login alpine xterm xterm-256color 0
 for host in alpine debian bash3 old oldzsh dash tcsh; do
     login "$host" auto xterm-ghostty 1
     login "$host" shell xterm-ghostty 0
 done
-login fish shell xterm-ghostty 1
+login fish shell xterm-ghostty 1 -L 10211:localhost:22 -o ClearAllForwardings=yes
 login fish auto xterm-ghostty 0
+login debian shell xterm-ghostty 0 -D 1080 -R 10210:localhost:22 -o ClearAllForwardings=yes -t
+login debian command xterm-ghostty 0
 login broken auto xterm-256color 1
 login minimal shell xterm-256color 1
 login minimal auto xterm-256color 0
@@ -105,3 +163,22 @@ for host in fish minimal; do
 done
 login alpine install xterm-ghostty 1
 login via-jump auto xterm-ghostty 1 debian
+
+login readonly auto xterm-256color 1
+login master auto xterm-ghostty 1
+login separate auto xterm-ghostty 1
+login shared auto xterm-ghostty 1
+[[ -S $TEST_HOME/shared.socket ]]
+login shared install xterm-ghostty 1
+login shared auto xterm-ghostty 0
+/usr/bin/ssh -F "$TEST_HOME/.ssh/config" -o ControlMaster=no -O exit shared
+SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$TEST_HOME/askpass" login password auto xterm-ghostty 1
+[[ $(wc -l < "$TEST_HOME/prompts") -eq 1 ]]
+echo "PASS SSH_ASKPASS prompted once"
+for host in master separate shared password; do
+    expected=1
+    if [[ $host == separate ]]; then expected=2; fi
+    count=$(docker logs "$(cat "$TEST_HOME/$host.id")" 2>&1 | grep -c 'Accepted ')
+    [[ $count == "$expected" ]] || { echo "FAIL $host had $count authentications" >&2; exit 1; }
+    echo "PASS $host authentications=$count"
+done
