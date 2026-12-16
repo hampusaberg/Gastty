@@ -1,5 +1,6 @@
 import AppKit
 
+@MainActor
 protocol TabBarDelegate: AnyObject {
     func tabBar(_ bar: TabBarView, didActivate session: Session)
     func tabBar(_ bar: TabBarView, didRequestCloseOf session: Session)
@@ -149,7 +150,6 @@ final class TabBarView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
-        autoScrollTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -370,6 +370,7 @@ final class TabBarView: NSView {
 
     // MARK: - Lifted drag (called by TabItemView during mouseDown loop)
 
+    @MainActor
     private final class DragSession {
         var settling = false
         let item: TabItemView
@@ -505,10 +506,14 @@ final class TabBarView: NSView {
             return
         }
         if autoScrollTimer != nil { return }
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.autoScrollTick()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            MainActor.assumeIsolated { self.autoScrollTick() }
         }
-        RunLoop.current.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .common)
         autoScrollTimer = timer
     }
 
@@ -538,7 +543,7 @@ final class TabBarView: NSView {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             drag.item.animator().frame = targetFrame
         }, completionHandler: { [weak self] in
-            self?.finishDrag(drag)
+            DispatchQueue.main.async { [weak self] in self?.finishDrag(drag) }
         })
     }
 

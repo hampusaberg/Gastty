@@ -196,6 +196,7 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
 /// Completion delivers the updated credential plus an optional password
 /// delta: `nil` = don't touch the stored password; `""` = delete it;
 /// any other string = replace it.
+@MainActor
 final class CredentialEditor: NSObject {
 
     private let nameField = NSTextField()

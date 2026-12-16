@@ -9,6 +9,7 @@ import Sparkle
 /// We do menus and windows in AppKit (not SwiftUI's `.commands` / `WindowGroup`)
 /// because SwiftUI's window machinery doesn't give us reliable control over
 /// the responder chain plumbing needed for custom tab bars and panels.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var controllers: [TerminalWindowController] = []

@@ -208,7 +208,11 @@ final class GhosttyRuntime: ObservableObject {
         ghostty_config_finalize(cfg)
         return cfg
     }
+}
 
+// Runtime callbacks dispatch UI work to the main queue before entering here.
+@MainActor
+extension GhosttyRuntime {
     // MARK: - Split & close routing
 
     /// Interactive actions require a visible surface. Close and title

@@ -305,8 +305,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             sidebarWidthConstraint.animator().constant =
                 isSidebarVisible ? sidebarOpenWidth : 0
         }, completionHandler: { [weak self] in
-            guard let self else { return }
-            if !self.isSidebarVisible {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isSidebarVisible else { return }
                 self.sidebar.isHidden = true
                 self.sidebarSeparator.isHidden = true
             }

@@ -6,6 +6,7 @@ import AppKit
 /// direction. Rendering produces an NSView tree where leaves are the real
 /// surface views and inner nodes are `HalfSplitView`s (a custom split
 /// view — see below).
+@MainActor
 final class SplitNode {
     enum Kind {
         case leaf(SurfaceHostView)

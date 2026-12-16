@@ -2,6 +2,7 @@ import AppKit
 
 /// Floating, blurred panel that opens with ⌘K — type to fuzzy-filter saved
 /// connections, ↑/↓ to navigate, Enter to connect, Esc to dismiss.
+@MainActor
 final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
 
     private let panel: NSPanel

@@ -555,6 +555,7 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
 /// "Use jumphost" checkbox can target an `@objc` method to show/hide the
 /// jump-host fields — `NSAlert.accessoryView` doesn't get any other natural
 /// owner for that callback.
+@MainActor
 final class ConnectionEditor: NSObject {
     private let nameField = NSTextField()
     private let userField = NSTextField()
@@ -945,6 +946,7 @@ final class ConnectionEditor: NSObject {
 
 // MARK: - Folder name sheet
 
+@MainActor
 enum FolderNameEditor {
     static func present(over parent: NSWindow,
                         existingName: String?,

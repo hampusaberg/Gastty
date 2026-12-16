@@ -1,6 +1,7 @@
 import AppKit
 
 /// A tab in a window. Owns a tree of surfaces (one leaf per pane).
+@MainActor
 final class Session {
     let id = UUID()
 
