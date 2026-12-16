@@ -54,8 +54,9 @@ unwrap in Session.swift:189 have no demonstrated failure path.
 ## Review follow-ups
 
 * Q7 and M4 now attach the surface container once and resolve the tab stack's
-  layout after interrupting a settle animation. Tab and sidebar completions
-  each capture the controller or view weakly once.
+  layout after interrupting a settle animation. Finishing a drag also clears
+  animations from the lifted tab before returning it to the stack. Tab and
+  sidebar completions each capture the controller or view weakly once.
 * Q4 documents registry-based menu routing. Q8 enters recording mode only
   after finding a window. M8 assigns the session owner before adding each
   new or restored tab, including background tabs that have never been active.
@@ -75,7 +76,7 @@ xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
 ```
 
 * Each implementation group passed Debug build and the then-current suite.
-  The review follow-up passed 17 tests with zero failures. Only the test
+  The review follow-up passed 19 tests with zero failures. Only the test
   target requires macOS 14 for the installed XCTest libraries. The application
   still targets 13.
 * Q1–Q3 and Q9 have regression coverage for legacy splits, frame round trips,
@@ -91,12 +92,20 @@ xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
   missing references and a pre-existing parent cycle. Review tests reproduced
   lost legacy records on relaunch after a folder edit and premature workspace
   writes during add and removal. Migration and later edits now queue workspace
-  saves until the global write succeeds. A workspace edit cannot replace
-  a protected global file. An explicit global edit backs it up and logs the
-  path. Tests cover a corrupt or future global file, a directory blocking the
-  global write, relaunch and retry. Pending edits remain in memory until a
-  successful save. Disk exhaustion, multi-file transactions and conflicting
-  duplicate IDs remain open. Global records win ID collisions during migration.
+  saves until the global write succeeds. Migration waits for an unreadable
+  global file to be removed or repaired. Global records win ID collisions.
+  Explicit edits back up protected files before replacement. Backups and
+  atomic writes follow symlinks. Tests check the global file and v3 workspace
+  before relaunch, same-session recovery, relative links with present and
+  missing targets, and a fresh warning after a successful retry.
+* M1 logs each deferral and warns once per failure episode with the affected
+  path and any backup made before the write failed. The next edit and
+  applicationWillTerminate retry pending writes. In a separate temporary
+  AppKit harness, a directory blocking the global file produced two log
+  entries and one NSAlert with the file path. After removing the directory
+  and calling the quit handler, a fresh store loaded both queued edits.
+  Pending edits are lost if the final write still fails. Disk exhaustion,
+  multi-file transactions and conflicting duplicate IDs remain open.
 * The optional AppKit script replaces the entry point in a temporary copy
   of the Debug bundle, sets a temporary home and opens local terminal windows.
   Q3–Q5, Q7–Q8, M3–M4 and M8 passed modifier forwarding, zoom selector
