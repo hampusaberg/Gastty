@@ -83,22 +83,29 @@ struct SecurityKeysView: View {
         }
     }
 
+    private func attempts(_ count: Int?) -> String {
+        guard let count else { return "attempts unknown" }
+        return count == 1 ? "1 attempt left" : "\(count) attempts left"
+    }
+
     @ViewBuilder private func inventory(_ device: KeyDevice) -> some View {
         block("Enabled applications") {
             Text(device.apps.joined(separator: "  ·  ")).foregroundStyle(.secondary)
         }
         if device.pinAttemptsRemaining != nil {
             block("Smart card keys (PIV)") {
-                Text("PIN attempts left  \(device.pinAttemptsRemaining ?? 0)    ·    PUK attempts left  \(device.pukAttemptsRemaining ?? 0)")
+                Text("PIN  \(attempts(device.pinAttemptsRemaining))    ·    PUK  \(attempts(device.pukAttemptsRemaining))")
                     .fontWeight(.medium)
                 ForEach(device.slots.filter { !$0.free }) { entry in
                     HStack {
                         Image(systemName: "key.fill")
                         Text("Slot \(entry.id.uppercased())  ·  \(entry.algorithm)").fontWeight(.medium)
                         Spacer()
-                        let saved = model.identities.contains { $0.key == entry.key }
-                        Button(saved ? "Saved" : "Add to Gastty") { model.remember(entry) }
-                            .disabled(!entry.available || saved)
+                        if !entry.empty {
+                            let saved = model.identities.contains { $0.key == entry.key }
+                            Button(saved ? "Saved" : "Add to Gastty") { model.remember(entry) }
+                                .disabled(!entry.available || saved)
+                        }
                     }
                     if !entry.empty && !entry.available {
                         Label(["P-256", "Ed25519"].contains(entry.algorithm) ?
@@ -107,8 +114,10 @@ struct SecurityKeysView: View {
                               "SSH can’t see a matching identity. Reinsert the key and refresh.",
                               systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
                     }
-                    DisclosureGroup(entry.certificate == nil ? "No certificate" : "Certificate present · Show public key") {
-                        Text(entry.key?.line ?? "Public key unavailable").font(.caption.monospaced()).textSelection(.enabled)
+                    if !entry.empty {
+                        DisclosureGroup(entry.certificate == nil ? "No certificate" : "Certificate present · Show public key") {
+                            Text(entry.key?.line ?? "Public key unavailable").font(.caption.monospaced()).textSelection(.enabled)
+                        }
                     }
                 }
                 let free = device.slots.filter(\.free).map { $0.id.uppercased() }
