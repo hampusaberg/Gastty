@@ -36,6 +36,15 @@ final class ModelTests: XCTestCase {
         XCTAssertFalse(settings.renderConfigFile().contains("theme ="))
     }
 
+    func testInvalidSettingsAreIsolatedAndBounded() throws {
+        let json = #"{"fontSize":1e100,"backgroundOpacity":-3,"cursorStyle":"future","hasCompletedOnboarding":true}"#
+        let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(settings.cursorStyle, .bar)
+        XCTAssertTrue(settings.hasCompletedOnboarding)
+        XCTAssertEqual(settings.backgroundOpacity, 0.2)
+        XCTAssertTrue(settings.renderConfigFile().contains("font-size = 32\n"))
+    }
+
     func testConnectionRoundTrip() throws {
         let record = SavedConnection(name: "", host: "example.test", user: "alex", credentialID: UUID())
         let restored = try JSONDecoder().decode(SavedConnection.self, from: JSONEncoder().encode(record))
