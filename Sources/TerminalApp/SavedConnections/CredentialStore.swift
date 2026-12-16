@@ -136,76 +136,62 @@ final class CredentialStore {
 
     // MARK: - SSH_ASKPASS password injection
 
-    /// Wraps `command` with `SSH_ASKPASS` infrastructure if any of the
-    /// credentials involved in the connection have a stored password.
-    ///
-    /// OpenSSH 8.4+ honours `SSH_ASKPASS_REQUIRE=force` even inside a PTY,
-    /// so SSH calls our tiny shell script instead of prompting the user.
-    /// The script maps the prompt string (e.g. `(user@host) Password:`) to
-    /// the right password from Keychain.
-    ///
-    /// A UUID-named script is written to the user's temp directory with mode
-    /// 700 and scheduled for deletion after 60 seconds — long enough for
-    /// interactive auth to complete.
-    static func applyPasswordInjection(to command: String,
-                                       connection: SavedConnection) -> String {
-        var passwordMap: [(host: String, password: String)] = []
+    static func applyPasswordInjection(to command: String, connection: SavedConnection,
+                                       lookup: (UUID) -> SavedConnection? = { id in
+                                           ConnectionStore.shared.allConnections.first { $0.id == id }
+                                       },
+                                       account: (UUID) -> (String, String)? = { id in
+                                           guard let user = shared.credential(id: id)?.user,
+                                                 let password = shared.password(for: id) else { return nil }
+                                           return (user, password)
+                                       }) -> String {
+        let jump = connection.jumphostConnectionID.flatMap(lookup)
+        guard connection.securityKeyID == nil, jump?.securityKeyID == nil,
+              connection.jumphostConnectionID == nil || jump != nil else { return command }
 
-        // Jump host — prefer the saved jumphost connection's own credential;
-        // fall back to assuming the same credential as the target.
-        if let jcID = connection.jumphostConnectionID,
-           let jc = ConnectionStore.shared.allConnections.first(where: { $0.id == jcID }),
-           let jCredID = jc.credentialID,
-           let pwd = shared.password(for: jCredID) {
-            passwordMap.append((host: jc.host, password: pwd))
-        } else if let jh = connection.jumpHost, !jh.isEmpty,
-                  let credID = connection.credentialID,
-                  let pwd = shared.password(for: credID) {
-            passwordMap.append((host: jh, password: pwd))
+        var passwords = [String: String]()
+        for server in [jump, connection].compactMap({ $0 }) {
+            guard let id = server.credentialID, let (user, password) = account(id),
+                  !user.isEmpty, !server.host.isEmpty else { continue }
+            let name = "\(user)@\(server.host)"
+            guard passwords[name] == nil else { return command }
+            passwords[name] = password
         }
-
-        // Target host
-        if let credID = connection.credentialID,
-           let pwd = shared.password(for: credID) {
-            passwordMap.append((host: connection.host, password: pwd))
-        }
-
-        guard !passwordMap.isEmpty else { return command }
-
-        return wrapWithAskpass(command, passwordMap: passwordMap)
-    }
-
-    private static func wrapWithAskpass(_ command: String,
-                                        passwordMap: [(host: String, password: String)]) -> String {
+        // A manual hop has no approved credential. An identical prompt is ambiguous.
+        if let host = jump?.host ?? connection.jumpHost, host == connection.host { return command }
+        guard !passwords.isEmpty else { return command }
         let path = (NSTemporaryDirectory() as NSString)
             .appendingPathComponent("gastty-askpass-\(UUID().uuidString).sh")
-
-        // Build a shell case statement: match the prompt string SSH passes as $1.
-        // The prompt format is `(user@host) Password:` so we match on the host.
-        var script = "#!/bin/sh\ncase \"$1\" in\n"
-        for (host, pwd) in passwordMap {
-            script += "  *\"\(host)\"*) printf '%s\\n' \(shellQuote(pwd)) ;;\n"
-        }
-        // Fallback — covers the target host if its prompt didn't match above.
-        if let (_, fallback) = passwordMap.last {
-            script += "  *) printf '%s\\n' \(shellQuote(fallback)) ;;\n"
-        }
-        script += "esac\n"
-
-        try? script.write(toFile: path, atomically: true, encoding: .utf8)
-        try? FileManager.default.setAttributes(
-            [.posixPermissions: NSNumber(value: Int16(0o700))],
-            ofItemAtPath: path)
-
-        // Schedule cleanup — long enough to survive slow auth roundtrips.
+        let script = askpassScript(passwords)
+        guard FileManager.default.createFile(atPath: path, contents: Data(script.utf8),
+                                              attributes: [.posixPermissions: 0o700]) else { return command }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
             try? FileManager.default.removeItem(atPath: path)
         }
-
         return "env SSH_ASKPASS=\(shellQuote(path)) SSH_ASKPASS_REQUIRE=force \(command)"
+    }
+
+    static func askpassScript(_ passwords: [String: String]) -> String {
+        var script = """
+        #!/bin/sh
+        [ -z "${SSH_ASKPASS_PROMPT:-}" ] || exit 1
+        case "$1" in
+          *[Pp][Ii][Nn]*|*[Pp]assphrase*|*[Aa]uthenticator*|*[Tt]oken*|*[Tt]ouch*|*yes/no*) exit 1 ;;
+        """ + "\n"
+        for (name, password) in passwords {
+            let prompts = ["\(name)'s password:", "(\(name)) Password:"]
+            let patterns = prompts.flatMap { [$0, $0 + " "] }.map(shellQuote).joined(separator: "|")
+            script += "  \(patterns)) printf '%s\\n' \(shellQuote(password)); exit 0 ;;\n"
+        }
+        return script + "esac\nexit 1\n"
     }
 
     private static func shellQuote(_ s: String) -> String {
         "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }
+
+// Older SavedConnection schemas have no hardware identity.
+private protocol HardwareIdentity { var securityKeyID: String? { get } }
+private extension HardwareIdentity { var securityKeyID: String? { nil } }
+extension SavedConnection: HardwareIdentity {}
