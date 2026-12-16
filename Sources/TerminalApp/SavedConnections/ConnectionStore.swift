@@ -353,6 +353,7 @@ final class ConnectionStore {
          onSaveFailure: ((String, URL?) -> Void)? = nil,
          activeWorkspaceID: @escaping () -> UUID) {
         self.directory = directory
+        if let directory { PrivateStorage.prepare(directory) }
         self.onSaveFailure = onSaveFailure
         self.activeWorkspaceID = activeWorkspaceID
         loadAll(workspaceIDs)
@@ -360,7 +361,7 @@ final class ConnectionStore {
 
     private convenience init() {
         let store = WorkspaceStore.shared
-        self.init(directory: Self.supportDir(), workspaceIDs: store.workspaces.map(\.id)) { store.activeID }
+        self.init(directory: PrivateStorage.supportDirectory(), workspaceIDs: store.workspaces.map(\.id)) { store.activeID }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(activeWorkspaceDidSwitch(_:)),
@@ -411,7 +412,7 @@ final class ConnectionStore {
     // at startup and preserve a copy before an explicit edit replaces one.
     private func read(_ url: URL) -> Data? {
         do {
-            return try Data(contentsOf: url)
+            return try PrivateStorage.read(url)
         } catch CocoaError.fileReadNoSuchFile {
             return nil
         } catch {
@@ -555,26 +556,13 @@ final class ConnectionStore {
 
     // MARK: - Paths
 
-    private static func supportDir() -> URL? {
-        let fm = FileManager.default
-        guard let base = fm.urls(for: .applicationSupportDirectory,
-                                 in: .userDomainMask).first else { return nil }
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
-        let dir = base.appendingPathComponent(bundleID, isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
     private func globalURL() -> URL? {
         directory?.appendingPathComponent("connections.json")
     }
 
     private func workspaceURL(_ id: UUID) -> URL? {
         guard let base = directory else { return nil }
-        let dir = base
-            .appendingPathComponent("workspaces", isDirectory: true)
-            .appendingPathComponent(id.uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = PrivateStorage.workspace(id, under: base)
         return dir.appendingPathComponent("connections.json")
     }
 
@@ -613,7 +601,7 @@ final class ConnectionStore {
             return backup
         }
         let copy = target.appendingPathExtension("backup-\(UUID().uuidString)")
-        try fm.copyItem(at: target, to: copy)
+        try PrivateStorage.write(Data(contentsOf: target), to: copy)
         backups[target] = copy
         os_log("Backed up connections to %{public}@", type: .default, copy.path)
         return copy
@@ -629,7 +617,7 @@ final class ConnectionStore {
             if protectedFiles.contains(url), target.exists {
                 backup = try backupIfNeeded(target.url)
             }
-            try data.write(to: target.url, options: .atomic)
+            try PrivateStorage.write(data, to: target.url)
             protectedFiles.remove(url)
             return true
         } catch {

@@ -46,6 +46,6 @@ for count in [100, 1000, 5000] {
 }
 SWIFT
 swiftc -O "$tmp/main.swift" "$store" "$src"/SavedConnections/{SavedConnection,CredentialStore}.swift \
-  "$src/Persistence/SavedConnectionDecoding.swift" "$src"/Workspaces/{Workspace,WorkspaceStore}.swift \
+  "$src"/Persistence/{SavedConnectionDecoding,PrivateStorage}.swift "$src"/Workspaces/{Workspace,WorkspaceStore}.swift \
   -o "$tmp/measure"
 "$tmp/measure" "$tmp"

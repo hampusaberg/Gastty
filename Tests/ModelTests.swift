@@ -115,3 +115,15 @@ extension ModelTests {
         XCTAssertEqual(updates.last, 0.5)
     }
 }
+
+extension ModelTests {
+    func testMalformedLayoutsFailDecoding() {
+        let leaf = #"{"leaf":{}}"#
+        let nested = (0..<70).reduce(leaf) { previous, _ in
+            #"{"split":{"orientation":"vertical","first":\#(previous),"second":\#(leaf)}}"#
+        }
+        for json in ["", "null", "{", "{}", #"{"leaf":{"workingDirectory":42}}"#, #"{"split":{}}"#, nested] {
+            XCTAssertThrowsError(try JSONDecoder().decode(PersistedSplitNode.self, from: Data(json.utf8)))
+        }
+    }
+}

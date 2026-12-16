@@ -18,7 +18,7 @@ final class SettingsStore {
 
     private init() {
         if let url = Self.settingsURL(),
-           let data = try? Data(contentsOf: url),
+           let data = try? PrivateStorage.read(url),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
             self.settings = decoded
         } else {
@@ -48,7 +48,7 @@ final class SettingsStore {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             if let data = try? encoder.encode(settings) {
-                try? data.write(to: url, options: .atomic)
+                try? PrivateStorage.write(data, to: url)
             }
         }
         writeRuntimeConf()
@@ -56,23 +56,14 @@ final class SettingsStore {
 
     private func writeRuntimeConf() {
         guard let url = Self.runtimeConfURL() else { return }
-        try? settings.renderConfigFile().write(to: url, atomically: true, encoding: .utf8)
-    }
-
-    private static func supportDir() -> URL? {
-        let fm = FileManager.default
-        guard let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
-        let dir = base.appendingPathComponent(bundleID, isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        try? PrivateStorage.write(Data(settings.renderConfigFile().utf8), to: url)
     }
 
     private static func settingsURL() -> URL? {
-        supportDir()?.appendingPathComponent("settings.json")
+        PrivateStorage.supportDirectory()?.appendingPathComponent("settings.json")
     }
 
     private static func runtimeConfURL() -> URL? {
-        supportDir()?.appendingPathComponent("runtime.conf")
+        PrivateStorage.supportDirectory()?.appendingPathComponent("runtime.conf")
     }
 }
