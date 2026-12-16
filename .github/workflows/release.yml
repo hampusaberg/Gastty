@@ -140,20 +140,21 @@ jobs:
           xcrun stapler staple "$APP_PATH"
 
       - name: Create DMG
+        env:
+          VERSION_TAG: ${{ steps.tag.outputs.name }}
         run: |
-          APP_PATH="build/Build/Products/Release/Gastty.app"
+          DMG="Gastty-$VERSION_TAG.dmg"
+          # Headless runners cannot reliably run Finder's styling AppleScript.
+          # The Applications link is still created without custom positioning.
           create-dmg \
-            --volname "Gastty ${{ steps.tag.outputs.name }}" \
-            --window-pos 200 120 \
-            --window-size 600 400 \
-            --icon-size 128 \
-            --icon "Gastty.app" 160 200 \
-            --hide-extension "Gastty.app" \
+            --volname "Gastty $VERSION_TAG" \
+            --skip-jenkins \
             --app-drop-link 440 200 \
             --no-internet-enable \
-            "Gastty-${{ steps.tag.outputs.name }}.dmg" \
-            "$APP_PATH"
-          hdiutil verify "Gastty-${{ steps.tag.outputs.name }}.dmg"
+            "$DMG" \
+            "build/Build/Products/Release/Gastty.app"
+          test -f "$DMG"
+          hdiutil verify "$DMG"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
