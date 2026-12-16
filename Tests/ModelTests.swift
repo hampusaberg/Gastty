@@ -171,3 +171,60 @@ extension ModelTests {
         XCTAssertEqual(settings.renderConfigFile().split(separator: "\n").count, 4)
     }
 }
+
+extension ModelTests {
+    func testSSHAuthorityPolicy() {
+        for url in ["ssh://[2001:db8::1]", "ssh://alex@[::1]:2200/", "ssh://a.b-c_d@dev-box:22"] {
+            XCTAssertNotNil(TerminalContent.link(url), url)
+        }
+        for url in ["ssh://-oProxyCommand=id@example.test", "ssh://alex%20-oProxyCommand=id@host",
+                    "ssh://alex%0a@host", "ssh://%61lex@host", "ssh://%2dhost", "ssh://bad%20host",
+                    "ssh://-host", "ssh://alex@-host", "ssh://user:pass@host", "ssh://host:65536",
+                    "ssh://host:99999999999999999999999", "ssh://host:0", "ssh://host:", "ssh://host/%2F", "ssh://a;b@host"] {
+            XCTAssertNil(TerminalContent.link(url), url)
+        }
+    }
+
+    func testLegacyJumpFieldsDoNotEnableProxyJump() throws {
+        let json = """
+        {"id":"\(UUID())","name":"Dev","host":"dev","user":"alex","port":22,"jumpHost":"","jumpUser":"","jumpPort":0}
+        """
+        var connection = try JSONDecoder().decode(SavedConnection.self, from: Data(json.utf8))
+        for (host, user) in [("", ""), ("jump", ""), ("", "user"), (nil, "user"), ("jump", nil)] {
+            connection.jumpHost = host
+            connection.jumpUser = user
+            XCTAssertNil(connection.launchIssue(with: nil))
+            XCTAssertFalse(connection.sshCommand.contains("'-J'"))
+        }
+    }
+
+    func testProxyJumpAuthorities() {
+        var connection = SavedConnection(name: "", host: "dev", user: "alex", jumpHost: "one:22,two,sam@[::1]:2222", jumpUser: "j")
+        XCTAssertNil(connection.launchIssue(with: nil))
+        XCTAssertTrue(connection.sshCommand.contains("'-J' 'j@one:22,two,sam@[::1]:2222'"))
+        connection.jumpHost = "2001:db8::1"
+        connection.jumpPort = 2200
+        XCTAssertNil(connection.launchIssue(with: nil))
+        XCTAssertTrue(connection.sshCommand.contains("'j@[2001:db8::1]:2200'"))
+        connection.jumpPort = nil
+        for host in ["-bad", "one,", ",two", "one,,two", "one,-bad", "one,user@-bad", "one,a b", "a\tb", "a\nb",
+                     "one,-oProxyCommand=id@example.test", "one,alex%20-oProxyCommand=id@host", "one,alex%0a@host",
+                     "one,a@b@c", "one,host:bad", "one,host:0", "one,host:65536", "one,[::1]:", "one,[]"] {
+            connection.jumpHost = host
+            XCTAssertNotNil(connection.launchIssue(with: nil), host)
+        }
+    }
+
+    func testCredentialFieldPolicy() {
+        XCTAssertNil(SSHFields.accountIssue(user: "alex", identityFile: "/keys/Sam's key"))
+        XCTAssertNotNil(SSHFields.accountIssue(user: "-alex", identityFile: nil))
+        XCTAssertNotNil(SSHFields.accountIssue(user: "alex", identityFile: "key\npath"))
+    }
+
+    func testPastePreviewEscapesAndBoundsDisplayedContent() {
+        XCTAssertEqual(TerminalContent.pastePreview("ls\n\r\t\u{1b}\u{202e}"), #"ls\n\r\t\u{1b}\u{202e}"#)
+        let preview = TerminalContent.pastePreview(String(repeating: "\u{1b}", count: 100))
+        XCTAssertTrue(preview.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(preview.count, 161)
+    }
+}

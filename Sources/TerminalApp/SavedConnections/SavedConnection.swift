@@ -88,12 +88,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         // ProxyJump (`-J`) — OpenSSH 7.3+ syntax. Port is encoded inside
         // the spec (`user@host:port`) so it doesn't conflict with `-p`,
         // which targets the final host.
-        if let jumpHost, !jumpHost.isEmpty,
-           let jumpUser, !jumpUser.isEmpty {
-            var spec = "\(jumpUser)@\(jumpHost)"
-            if let jumpPort, jumpPort != 22 {
-                spec += ":\(jumpPort)"
-            }
+        if let spec = jumpSpec {
             // -t forces PTY allocation on the target. Without it, some SSH
             // server configurations don't put the remote PTY in raw mode
             // when the connection is tunnelled via ProxyJump, which breaks
@@ -132,27 +127,31 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         return copy
     }
 
+    // Legacy records can contain empty strings or a stale port. Only
+    // validate a route that will actually be passed to OpenSSH.
+    private var jumpSpec: String? {
+        guard let jumpHost, !jumpHost.isEmpty, let jumpUser, !jumpUser.isEmpty else { return nil }
+        var hops = jumpHost.components(separatedBy: ",")
+        for index in hops.indices where SSHFields.isIPv6(hops[index]) {
+            hops[index] = "[\(hops[index])]"
+        }
+        var spec = "\(jumpUser)@\(hops.joined(separator: ","))"
+        if let jumpPort, jumpPort != 22 { spec += ":\(jumpPort)" }
+        return spec
+    }
+
     /// Check the effective values, including credentials changed after saving.
-    /// Keep SSH aliases, IPv6 literals and identity paths with spaces intact.
     func launchIssue(with credential: SavedCredential?) -> String? {
         let target = applying(credential)
-        let forbidden = CharacterSet.controlCharacters.union(.whitespacesAndNewlines)
-        func validName(_ value: String) -> Bool {
-            !value.isEmpty && !value.hasPrefix("-") && value.rangeOfCharacter(from: forbidden) == nil
+        guard SSHFields.validName(host) else {
+            return "Enter a host without whitespace or a leading dash."
         }
-        guard validName(target.host), validName(target.user) else {
-            return "Check the host and username. Neither can start with a dash or contain whitespace."
-        }
-        guard (1...65535).contains(port), (1...65535).contains(jumpPort ?? 22) else {
-            return "Use a port between 1 and 65535 for each host."
-        }
-        if let identity = target.identityFile, identity.rangeOfCharacter(from: .controlCharacters) != nil {
-            return "Choose an identity file with a single-line path."
-        }
-        if jumpHost != nil || jumpUser != nil {
-            guard let jumpHost, let jumpUser, validName(jumpHost), validName(jumpUser),
-                  !jumpHost.contains(","), !jumpUser.contains(",") else {
-                return "Enter a single jump host and username without whitespace or a leading dash."
+        guard (1...65535).contains(port) else { return "Use a port between 1 and 65535." }
+        if let issue = SSHFields.accountIssue(user: target.user, identityFile: target.identityFile) { return issue }
+        if let spec = jumpSpec {
+            guard let jumpUser, SSHFields.validComponent(jumpUser),
+                  spec.components(separatedBy: ",").allSatisfy(SSHFields.validHop) else {
+                return "Check each jump host. Use [user@]host[:port] and bracket IPv6 addresses."
             }
         }
         return nil
@@ -160,6 +159,54 @@ struct SavedConnection: Identifiable, Codable, Hashable {
 
     private func expandedIdentity(_ path: String) -> String {
         (path as NSString).expandingTildeInPath
+    }
+}
+
+enum SSHFields {
+    static func validName(_ value: String) -> Bool {
+        !value.isEmpty && !value.hasPrefix("-") &&
+            value.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.whitespacesAndNewlines)) == nil
+    }
+
+    static func accountIssue(user: String, identityFile: String?) -> String? {
+        guard validName(user) else { return "Enter a username without whitespace or a leading dash." }
+        if let identityFile, identityFile.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) != nil {
+            return "Choose an identity file with a single-line path."
+        }
+        return nil
+    }
+
+    static func validComponent(_ value: String) -> Bool {
+        !value.isEmpty && !value.hasPrefix("-") && value.unicodeScalars.allSatisfy {
+            $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-._".unicodeScalars.contains($0))
+        }
+    }
+
+    static func isIPv6(_ value: String) -> Bool {
+        var address = in6_addr()
+        return value.contains(":") && !value.utf8.contains(0) && inet_pton(AF_INET6, value, &address) == 1
+    }
+
+    // Parse the encoded authority so Foundation never decodes an option,
+    // a delimiter or whitespace before we validate it.
+    static func validSSHURL(_ value: String, allowTrailingSlash: Bool) -> Bool {
+        guard value.utf8.allSatisfy({ $0 < 128 }), !value.contains("%"),
+              !value.hasSuffix(":"), !value.hasSuffix(":/"),
+              let parts = URLComponents(string: value),
+              parts.percentEncodedUser.map(validComponent) ?? true, parts.password == nil,
+              let host = parts.percentEncodedHost,
+              parts.percentEncodedPath.isEmpty || (allowTrailingSlash && parts.percentEncodedPath == "/"),
+              parts.query == nil, parts.fragment == nil else { return false }
+        // An overflowing port also produces nil, just like an absent port.
+        if parts.rangeOfPort != nil {
+            guard let port = parts.port, (1...65535).contains(port) else { return false }
+        }
+        if host.hasPrefix("["), host.hasSuffix("]") { return isIPv6(String(host.dropFirst().dropLast())) }
+        return validComponent(host)
+    }
+
+    static func validHop(_ hop: String) -> Bool {
+        validName(hop) && validSSHURL("ssh://" + hop, allowTrailingSlash: false)
     }
 }
 

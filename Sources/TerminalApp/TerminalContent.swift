@@ -11,12 +11,33 @@ enum TerminalContent {
         case "mailto":
             guard !url.path.isEmpty else { return nil }
         case "ssh":
-            guard let host = url.host, !host.isEmpty, !host.hasPrefix("-"),
-                  url.path.isEmpty || url.path == "/", url.query == nil, url.fragment == nil else { return nil }
+            guard SSHFields.validSSHURL(value, allowTrailingSlash: true) else { return nil }
         default:
             return nil
         }
         return url
+    }
+
+    static func pastePreview(_ text: String) -> String {
+        var preview = ""
+        for scalar in text.unicodeScalars {
+            let visible: String
+            switch scalar {
+            case "\n": visible = "\\n"
+            case "\r": visible = "\\r"
+            case "\t": visible = "\\t"
+            case "\\": visible = "\\\\"
+            default:
+                if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) {
+                    visible = "\\u{\(String(scalar.value, radix: 16))}"
+                } else {
+                    visible = String(scalar)
+                }
+            }
+            if preview.utf8.count + visible.utf8.count > 160 { return preview + "…" }
+            preview += visible
+        }
+        return preview
     }
 
     static func title(_ text: String) -> String {

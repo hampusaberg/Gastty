@@ -185,7 +185,8 @@ final class GhosttyRuntime: ObservableObject {
                 }
             }
             DispatchQueue.main.async {
-                GhosttyRuntime.confirmClipboard(on: host, operation: paste ? .paste : .read, completion: finish)
+                GhosttyRuntime.confirmClipboard(on: host, operation: paste ? .paste : .read,
+                                                pasteText: value, completion: finish)
             }
         }
         runtime.write_clipboard_cb = { userdata, _, content, len, confirm in
@@ -256,7 +257,7 @@ final class GhosttyRuntime: ObservableObject {
 extension GhosttyRuntime {
     enum ClipboardOperation { case paste, read, write }
 
-    static func confirmClipboard(on host: SurfaceHostView, operation: ClipboardOperation,
+    static func confirmClipboard(on host: SurfaceHostView, operation: ClipboardOperation, pasteText: String = "",
                                  completion: @escaping (Bool) -> Void) {
         guard let window = host.window, window.isKeyWindow, window.firstResponder === host,
               window.attachedSheet == nil else {
@@ -268,6 +269,7 @@ extension GhosttyRuntime {
         case .paste:
             alert.messageText = "Paste into this terminal?"
             alert.informativeText = "The clipboard contains text that could run commands immediately."
+                + "\n\n" + TerminalContent.pastePreview(pasteText)
         case .read:
             alert.messageText = "Allow this terminal to read your clipboard?"
             alert.informativeText = "The running program will receive your clipboard text, even over SSH."
@@ -275,7 +277,7 @@ extension GhosttyRuntime {
             alert.messageText = "Allow this terminal to replace your clipboard?"
             alert.informativeText = "The running program wants to copy text to your Mac."
         }
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: operation == .paste ? "Paste" : "Allow")
         alert.beginSheetModal(for: window) { response in
             completion(response == .alertSecondButtonReturn && host.window === window)

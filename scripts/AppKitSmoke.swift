@@ -77,7 +77,11 @@ struct Smoke {
             var decision: Bool?
             GhosttyRuntime.confirmClipboard(on: host, operation: operation) { decision = $0 }
             guard let sheet = window.attachedSheet else { fatalError("Missing sheet for \(operation)") }
-            window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+            let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                          timestamp: 0, windowNumber: sheet.windowNumber, context: nil,
+                                          characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                          isARepeat: false, keyCode: 53)!
+            precondition(sheet.performKeyEquivalent(with: escape))
             let until = Date().addingTimeInterval(2)
             while (decision == nil || window.attachedSheet != nil || !window.isKeyWindow) && Date() < until {
                 if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
@@ -104,6 +108,30 @@ struct Smoke {
         func descendants(_ view: NSView) -> [NSView] {
             [view] + view.subviews.flatMap(descendants)
         }
+        for isConnection in [true, false] {
+            var savedUser: String?
+            if isConnection {
+                ConnectionEditor.present(over: window, editing: SavedConnection(name: "Dev", host: "dev", user: "-bad")) {
+                    connection, _ in savedUser = connection.user
+                }
+            } else {
+                CredentialEditor.present(over: window, editing: nil) { credential, _ in savedUser = credential.user }
+            }
+            let sheet = window.attachedSheet!
+            let views = descendants(sheet.contentView!)
+            let fields = views.compactMap { $0 as? NSTextField }
+            let user = fields.first { $0.isEditable && $0.stringValue == (isConnection ? "-bad" : NSUserName()) }!
+            let save = views.compactMap { $0 as? NSButton }.first { $0.title == (isConnection ? "Save" : "Add") }!
+            user.stringValue = "-bad"
+            save.performClick(nil)
+            precondition(savedUser == nil && window.attachedSheet === sheet)
+            precondition(fields.contains { !$0.isEditable && $0.stringValue.contains("username") })
+            user.stringValue = " alex\n"
+            save.performClick(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+            precondition(savedUser == "alex" && window.attachedSheet == nil)
+        }
+        print("Inline connection and credential validation passed")
         func tabs() -> [TabItemView] { descendants(bar).compactMap { $0 as? TabItemView } }
         let clip = bar.subviews.compactMap { $0 as? NSScrollView }.first!.contentView
         clip.scroll(to: NSPoint(x: 90, y: 0))

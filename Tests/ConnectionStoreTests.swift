@@ -363,3 +363,16 @@ extension ConnectionStoreTests {
         for url in items { XCTAssertEqual(try mode(url), 0o600) }
     }
 }
+
+extension ConnectionStoreTests {
+    func testPrivateReadLeavesSymlinkTargetPermissionsAlone() throws {
+        let fm = FileManager.default
+        let target = try workspaceFile(workspace)
+        let contents = Data("shared".utf8)
+        try contents.write(to: target)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
+        try fm.createSymbolicLink(at: global, withDestinationURL: target)
+        XCTAssertEqual(try PrivateStorage.read(global), contents)
+        XCTAssertEqual(try fm.attributesOfItem(atPath: target.path)[.posixPermissions] as? Int, 0o644)
+    }
+}
