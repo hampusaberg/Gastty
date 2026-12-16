@@ -238,12 +238,10 @@ final class ShortcutRecorderButton: NSButton {
     }
 
     @objc private func toggleRecording(_ sender: Any?) {
-        recording.toggle()
-        refreshTitle()
         if recording {
-            startMonitor()
-        } else {
             stopMonitor()
+        } else {
+            startMonitor()
         }
     }
 
@@ -256,6 +254,8 @@ final class ShortcutRecorderButton: NSButton {
         guard keyMonitor == nil, let window else { return }
         Self.currentRecorder?.stopMonitor()
         Self.currentRecorder = self
+        recording = true
+        refreshTitle()
         NotificationCenter.default.addObserver(self, selector: #selector(windowResigned(_:)),
                                                name: NSWindow.didResignKeyNotification, object: window)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in

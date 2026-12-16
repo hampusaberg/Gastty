@@ -11,8 +11,14 @@ struct Smoke {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         precondition(base.path.hasPrefix(NSHomeDirectory()) && NSHomeDirectory() == ProcessInfo.processInfo.environment["HOME"]!)
         precondition(Bundle.main.bundleIdentifier == "com.hampusaberg.Gastty.audit")
+        app.setActivationPolicy(.regular)
+        app.finishLaunching()
         _ = SettingsStore.shared
-        let wc = TerminalWindowController(runtime: .shared)
+        let tab = PersistedSessionState(title: "Restored", titleLocked: false, root: .leaf(workingDirectory: nil))
+        let state = PersistedWindowState(frame: nil, sessions: Array(repeating: tab, count: 8), activeSessionIndex: 0)
+        let wc = TerminalWindowController(runtime: .shared, restoring: state)
+        let bar = wc.tabBar
+        precondition(bar.sessions.count == 8 && bar.sessions.allSatisfy { $0.owner === wc })
         let window = wc.window!
         window.makeKeyAndOrderFront(nil)
         window.contentView!.layoutSubtreeIfNeeded()
@@ -27,21 +33,44 @@ struct Smoke {
         host.flagsChanged(with: flags)
         print("Modifier forwarded")
 
+        app.activate(ignoringOtherApps: true)
+        let deadline = Date().addingTimeInterval(2)
+        while app.keyWindow !== window && Date() < deadline {
+            if let event = app.nextEvent(matching: .any, until: deadline, inMode: .default, dequeue: true) {
+                app.sendEvent(event)
+            }
+        }
+        precondition(app.keyWindow === window)
+        precondition(window.firstResponder === host)
         let delegate = AppDelegate()
         _ = delegate.perform(NSSelectorFromString("shortcutsDidChange:"), with: nil)
         let menu = app.mainMenu!.items.compactMap(\.submenu).flatMap(\.items)
         for title in ["Zoom In", "Zoom Out", "Actual Size"] {
             let item = menu.first { $0.title == title }!
             precondition(item.target == nil)
-            precondition(host.responds(to: item.action))
-            precondition(app.sendAction(item.action!, to: host, from: item))
+            precondition(app.target(forAction: item.action!, to: nil, from: item) as? NSResponder === host)
+            precondition(app.sendAction(item.action!, to: nil, from: item))
         }
         precondition(menu.first { $0.title == "New Tab" }?.target === delegate)
-        print("Zoom actions passed")
+        print("Responder-chain zoom passed")
 
         func descendants(_ view: NSView) -> [NSView] {
             [view] + view.subviews.flatMap(descendants)
         }
+        func tabs() -> [TabItemView] { descendants(bar).compactMap { $0 as? TabItemView } }
+        let clip = bar.subviews.compactMap { $0 as? NSScrollView }.first!.contentView
+        clip.scroll(to: NSPoint(x: 90, y: 0))
+        precondition(clip.bounds.minX > 0)
+        let regrab = tabs().first { $0.session === bar.sessions[2] }!
+        let start = regrab.convert(regrab.bounds, to: bar)
+        bar.beginDrag(regrab, mouseLocationInWindow: .zero)
+        bar.layoutSubtreeIfNeeded()
+        bar.endDrag()
+        bar.beginDrag(regrab, mouseLocationInWindow: .zero)
+        precondition(regrab.superview === bar && abs(regrab.frame.minX - start.minX) < 1)
+        for inactive in bar.sessions.dropFirst() { bar.remove(session: inactive) }
+        print("Restored tab ownership and scrolled re-grab passed")
+
         let store = ConnectionStore.shared
         store.addFolder(name: "First")
         store.addFolder(name: "Second")
@@ -94,9 +123,7 @@ struct Smoke {
         precondition(search.isHidden)
         print("Search focus, dismiss and tab switch passed")
 
-        let bar = wc.tabBar
         window.contentView!.layoutSubtreeIfNeeded()
-        func tabs() -> [TabItemView] { descendants(bar).compactMap { $0 as? TabItemView } }
         let dragged = tabs().first { $0.session === other }!
         bar.beginDrag(dragged, mouseLocationInWindow: .zero)
         bar.updateDrag(mouseLocationInWindow: .zero)
@@ -119,6 +146,8 @@ struct Smoke {
 
         let recorder1 = ShortcutRecorderButton(binding: .unbound)
         let recorder2 = ShortcutRecorderButton(binding: .unbound)
+        recorder1.performClick(nil)
+        precondition(recorder1.title != "Press shortcut…")
         window.contentView!.addSubview(recorder1)
         window.contentView!.addSubview(recorder2)
         recorder1.performClick(nil)
@@ -147,8 +176,9 @@ struct Smoke {
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         precondition(AppPersistence.load()?.windows.count == 1)
         delegate.openNewWindow(nil)
-        let closing = Notification(name: NSWindow.willCloseNotification, object: owned)
-        _ = delegate.perform(NSSelectorFromString("terminalWindowWillClose:"), with: closing)
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        precondition(AppPersistence.load()?.windows.count == 2)
+        owned.close()
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         precondition(AppPersistence.load()?.windows.count == 1)
         print("Hidden window snapshot and closed window removal passed")

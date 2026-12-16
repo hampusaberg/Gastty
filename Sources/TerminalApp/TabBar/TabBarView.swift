@@ -404,7 +404,11 @@ final class TabBarView: NSView {
     /// `self` (the tab bar) so it floats above the scroll view rather than
     /// being clipped by it.
     func beginDrag(_ item: TabItemView, mouseLocationInWindow: NSPoint) {
-        if let previous = dragSession, previous.settling { finishDrag(previous) }
+        if let previous = dragSession, previous.settling {
+            finishDrag(previous)
+            // Resolve the reinserted item's stack frame before converting it.
+            layoutSubtreeIfNeeded()
+        }
         guard dragSession == nil, let stackIndex = stack.arrangedSubviews.firstIndex(of: item) else { return }
         let originalSize = item.bounds.size
         let frameInBar = item.convert(item.bounds, to: self)
@@ -543,7 +547,8 @@ final class TabBarView: NSView {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             drag.item.animator().frame = targetFrame
         }, completionHandler: { [weak self] in
-            DispatchQueue.main.async { [weak self] in self?.finishDrag(drag) }
+            guard let self else { return }
+            DispatchQueue.main.async { self.finishDrag(drag) }
         })
     }
 

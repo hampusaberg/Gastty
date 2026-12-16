@@ -51,15 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     #endif
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.mainMenu = makeMainMenu()
-        NSApp.applicationIconImage = Self.makeAppIcon()
-        _ = SettingsStore.shared               // generates runtime.conf early
-        _ = GhosttyRuntime.shared              // loads runtime.conf during init
-        _ = WorkspaceStore.shared              // bootstrap workspaces + migrate
-        _ = ConnectionStore.shared             // loads from active workspace
-
+    override init() {
+        super.init()
         // SwiftUI can proxy NSApp.delegate. Observe closes directly and use
         // the controller list so minimized and hidden windows stay alive.
         NotificationCenter.default.addObserver(
@@ -68,6 +61,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSWindow.willCloseNotification,
             object: nil
         )
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.mainMenu = makeMainMenu()
+        NSApp.applicationIconImage = Self.makeAppIcon()
+        _ = SettingsStore.shared               // generates runtime.conf early
+        _ = GhosttyRuntime.shared              // loads runtime.conf during init
+        _ = WorkspaceStore.shared              // bootstrap workspaces + migrate
+        _ = ConnectionStore.shared             // loads from active workspace
 
         // Listen for workspace switches so we can save the current
         // tabs/splits into the OLD workspace's state before AppKit
@@ -699,8 +702,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Add an NSMenuItem whose title + key equivalent come from the
     /// `ShortcutRegistry`. Looks up by stable `id` so renaming the
     /// menu label (or letting a user remap the shortcut) doesn't
-    /// require touching this code. Defaults `target` to `self`; pass
-    /// `nil` to leave it as a responder-chain action (zoom etc.).
+    /// require touching this code. Entries with `usesResponderChain`
+    /// leave the target nil. Other entries target this delegate.
     @discardableResult
     private func addRegistryItem(
         to menu: NSMenu,

@@ -66,11 +66,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         backgroundEffect.isHidden = true
         root.addSubview(backgroundEffect)
 
-        surfaceContainer.translatesAutoresizingMaskIntoConstraints = false
-        surfaceContainer.wantsLayer = true
-        surfaceContainer.layer?.backgroundColor = NSColor.clear.cgColor
-        root.addSubview(surfaceContainer)
-
         tabBar.translatesAutoresizingMaskIntoConstraints = false
         tabBar.delegate = self
         // The workspace switcher inside the tab bar needs a window
@@ -188,6 +183,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             }
             for sessionState in restoreState.sessions {
                 let session = Session(runtime: runtime, restoring: sessionState)
+                session.owner = self
                 tabBar.add(session: session, activate: false)
             }
             if !restoreState.sessions.isEmpty {
@@ -209,6 +205,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     @discardableResult
     func addNewSession(title: String = "Gastty", command: String? = nil) -> Session {
         let session = Session(runtime: runtime, title: title, command: command)
+        session.owner = self
         tabBar.add(session: session, activate: true)
         // setActive (inside tabBar.add) routes through TabBarDelegate, which
         // installs the surface view for us — no manual install needed here.
@@ -305,8 +302,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             sidebarWidthConstraint.animator().constant =
                 isSidebarVisible ? sidebarOpenWidth : 0
         }, completionHandler: { [weak self] in
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.isSidebarVisible else { return }
+            guard let self else { return }
+            DispatchQueue.main.async {
+                guard !self.isSidebarVisible else { return }
                 self.sidebar.isHidden = true
                 self.sidebarSeparator.isHidden = true
             }
@@ -316,7 +314,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - TabBarDelegate
 
     func tabBar(_ bar: TabBarView, didActivate session: Session) {
-        session.owner = self
         installSurfaceView(for: session)
         window?.title = session.title
     }
