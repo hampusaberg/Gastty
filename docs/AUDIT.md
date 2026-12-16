@@ -11,7 +11,7 @@ for data loss and credential exposure.**
 
 | ID / status | Location | Problem → fix | Expected impact / risk |
 |---|---|---|---|
-| Q1 Done | project.yml:24, .github/workflows/ci.yml:65 | Only build and lint run. Add a hostless XCTest bundle to the generated scheme and run it in CI. | Catch config, session and model regressions without launching shells. Low, keep test products out of Release. |
+| Q1 Done | project.yml:24, .github/workflows/ci.yml:65 | CI lacked tests. Add a hostless XCTest bundle to the generated scheme and run it in CI. | Catch config, session and model regressions without launching shells. Low, keep test products out of Release. |
 | Q2 Done | Settings/AppSettings.swift:35–50, Settings/SettingsWindowController.swift:174 | Large valid JSON numbers can trap during Int conversion. Bound restored values to UI ranges and isolate invalid fields. | Prevent a launch crash and preserve other preferences. Low, out-of-range manual values change. |
 | Q3 Done | GhosttyRuntime.swift:59, SurfaceInput.swift:15–28 | Callback accesses the surface member before checking its union tag. Modifier-only events also reach text extraction. Guard both boundaries. | Keep app actions and non-text events out of surface/text-only paths. Low, check real input. |
 | Q4 Done | AppDelegate.swift:711,789, Settings/KeyboardShortcutsView.swift:123 | Explicit nil targets become the delegate, which lacks the zoom selectors. The shortcut recorder also force-unwraps an optional symbol. Route through AppKit, exclude contextual actions from the delegate-only monitor and supply a fallback. | Restore menu zoom without spurious diagnostics. Low, verify key-window focus. |
@@ -40,7 +40,7 @@ for data loss and credential exposure.**
 | ID / status | Location | Problem → fix | Expected impact / risk |
 |---|---|---|---|
 | H1 Deferred | SavedConnections/CredentialStore.swift:173–205, SavedConnections/SavedConnection.swift:63–97 | Temporary askpass script contains plaintext, cleanup depends on the app staying alive and command construction loses argument boundaries. Coordinate a reviewed helper and argument-safe launch with the SSH owner. | Reduce secret lifetime and preserve literal paths. High, SSH launch and terminfo explicitly out of scope. |
-| H2 Deferred | Workspaces/WorkspaceStore.swift:48,125,174–211, Persistence/AppPersistence.swift:104, Settings/SettingsStore.swift:20, SavedConnections/CredentialStore.swift:118 | Missing, unreadable and malformed files collapse to defaults. Best-effort saves can overwrite originals and failed moves can strand data. Distinguish load failures, preserve originals, surface recovery and persist deletion intent before removing directories. | Protect user state across disk failure. High, test partial writes, future schemas, restart and restore from backup before rollout. |
+| H2 Deferred | Workspaces/WorkspaceStore.swift:48,125,174–211, Persistence/AppPersistence.swift:104, Settings/SettingsStore.swift:20, SavedConnections/CredentialStore.swift:118 | Missing, unreadable and malformed files collapse to defaults. A missing workspace index can even cause the global connection file to be moved as legacy data. Best-effort saves can overwrite originals and failed moves can strand data. Distinguish load failures, preserve originals, surface recovery and persist deletion intent before removing directories. | Protect user state across disk failure. High, test partial writes, future schemas, restart and restore from backup before rollout. |
 | H3 Deferred | vendor/ghostty, scripts/build-libghostty.sh:16–28, GhosttyRuntime.swift:28–185 | The [pin comparison](https://github.com/ghostty-org/ghostty/compare/19e20f7664dc7a755d2d7a16ab545b2503f26caf...86836ac85f02af3443454f0731b176b1b73211bf) is 0 ahead and 3,017 behind upstream main by git rev-list. Public header diff spans 205 lines including callback nullability. Zig minimum moves from [0.15.2](https://github.com/ghostty-org/ghostty/blob/19e20f7664dc7a755d2d7a16ab545b2503f26caf/build.zig.zon) to [0.17.0](https://github.com/ghostty-org/ghostty/blob/86836ac85f02af3443454f0731b176b1b73211bf/build.zig.zon). | High. Keep Homebrew zig@0.15 (tested 0.15.2, plain zig here is 0.16.0). Trial a tagged upgrade separately, adjust CI and Swift imports, build native and universal, smoke input, clipboard, splits, exit and restore before changing the pin. |
 | H4 Deferred | project.yml:5–14, Info.plist:27, scripts/append-appcast-entry.py | macOS 13 remains aligned with the feed. Swift 5.10 in the spec emits -swift-version 5. This compatibility mode has no explicit complete concurrency checks. Keep deployment floor, stage isolation for UI stores and C callbacks before Swift 6. | Preserve compatibility. High, test oldest supported OS and triage strict diagnostics before enforcement. |
 | H5 Deferred | project.yml:20–22, .github/workflows/release.yml:170–179, .github/workflows/ci.yml:38,47, .github/workflows/release-notes.yml:37 | Sparkle floats from 2.6.0 within 2.x (resolved 2.11.0 locally) while CLI uses 2.9.2. Align both to a tested [Sparkle 2.11.0](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.0). Checkout v6 and cache v5 trail [checkout 7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1) and [cache 6.1.0](https://github.com/actions/cache/releases/tag/v6.1.0). [Upload v7](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) and [release v3](https://github.com/softprops/action-gh-release/releases/tag/v3.0.6) track current majors. | Reproducible releases. Medium to high, exercise hosted runners, submodule checkout, cache restore and a signed upgrade before switching. |
@@ -50,6 +50,50 @@ No persistent strong cycle was established in the inspected session, split paren
 view delegate or monitor links. The main recurring timer found belongs to tab
 dragging. Programmatic-only coder traps and the short-circuited focus candidate
 unwrap in Session.swift:189 have no demonstrated failure path.
+
+## Verification
+
+On an arm64 Mac with Xcode 26.6, install the Metal toolchain if
+`xcrun metal --version` reports a missing component. Build the pinned
+framework with the README steps, then run from the project root.
+
+```sh
+xcodegen
+xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
+  -derivedDataPath build/ -destination 'platform=macOS' build test
+./scripts/smoke-appkit.sh
+```
+
+* Each implementation group passed Debug build and the then-current suite.
+  Final result was 13 tests, zero failures. Only the test target requires
+  macOS 14 for the installed XCTest libraries. The application still targets 13.
+* Q1–Q3 and Q9 have regression coverage for legacy splits, frame round trips,
+  appcast parsing, partial and extreme settings, key event types and split
+  boundaries. Q3 reproduced an AppKit exception reading characters on a
+  synthetic Shift change before the guard. The same event passed afterward.
+* M1–M2 use temporary fixtures for v1/v2 merging, v3 preservation, unknown
+  versions, malformed global retry, explicit-edit backup, index invalidation,
+  missing references and a pre-existing parent cycle. Failure injection for
+  disk exhaustion, multi-file transactions and conflicting duplicate IDs
+  remains open. Global records win ID collisions during migration.
+* The optional AppKit script replaces the entry point in a temporary copy
+  of the Debug bundle, sets a temporary home and opens local terminal windows.
+  Q3–Q5, Q7–Q8, M3–M4 and M8 passed modifier forwarding, zoom selector
+  dispatch, folder sheet targeting, tab focus and title coalescing, recorder
+  cancellation, Find dismissal, overlapping drags, closing a lifted tab,
+  detached title/exit and hidden-window snapshots. Closing a lifted tab had
+  also raised an NSStackView exception during development. The smoke run
+  emitted a system sandbox-extension diagnostic for the temporary app and
+  exited successfully. It exercises callbacks directly, so repeat full GUI
+  launch, workspace switching, wake and last-window quit before shipping.
+* Q6 passed workflow YAML parsing and local hdiutil verification of a valid
+  compressed test image and rejection of an invalid one. Hosted workflows,
+  universal packaging, notarization and update delivery were not run.
+* Debug and native arm64 Release builds succeeded. Both emit Xcode's existing
+  AppIntents metadata skip. Release also emitted two Ghostty archive symbol
+  warnings for ImFontConfig and ImGuiStyle, reproduced from b438cee with the
+  same framework. SwiftLint passed with the same 39 warnings as baseline.
+  M9 strict-concurrency diagnostics are counted separately below.
 
 ## Measurements
 

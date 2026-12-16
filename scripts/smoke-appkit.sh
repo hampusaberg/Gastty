@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Run after the README Debug build from a logged-in macOS desktop.
+# Link the Debug objects with a small test entry point in a temporary app.
+# Opens real terminal surfaces and windows, then exits without saving them.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+arch=$(uname -m)
+products="$PWD/build/Build/Products/Debug"
+objects="build/Build/Intermediates.noindex/Gastty.build/Debug/Gastty.build/Objects-normal/$arch"
+if [[ ! -f "$objects/Gastty.LinkFileList" ]]; then
+  echo "Build Gastty in Debug with -derivedDataPath build/ first." >&2
+  exit 1
+fi
+
+tmp=$(mktemp -d)
+cleanup() {
+  # A shell may still be writing history when its PTY closes.
+  for delay in 0.1 0.2 0.4; do
+    rm -rf "$tmp" 2>/dev/null && return
+    sleep "$delay"
+  done
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+cp -R "$products/Gastty.app" "$tmp/Smoke.app"
+app="$tmp/Smoke.app/Contents"
+rm "$app/MacOS/Gastty"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.hampusaberg.Gastty.audit' "$app/Info.plist"
+inputs=()
+while IFS= read -r file; do
+  [[ "$file" == */TerminalApp.o ]] || inputs+=("$file")
+done < "$objects/Gastty.LinkFileList"
+
+swiftc -parse-as-library -module-name Smoke -target "$arch-apple-macosx13.0" \
+  -I "$products" -I "$products/include" -F "$products" \
+  -framework Sparkle -framework Carbon -framework Metal -framework MetalKit \
+  -framework MetalPerformanceShaders -framework QuartzCore -framework AppKit \
+  -framework CoreText -framework UniformTypeIdentifiers -framework UserNotifications \
+  -lc++ -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+  scripts/AppKitSmoke.swift "${inputs[@]}" "$products/libghostty-internal-fat.a" \
+  -o "$app/MacOS/Gastty"
+codesign --force --sign - "$tmp/Smoke.app"
+env HISTFILE=/dev/null CFFIXED_USER_HOME="$tmp" HOME="$tmp" ZDOTDIR="$tmp" XDG_CONFIG_HOME="$tmp/config" \
+  "$app/MacOS/Gastty"
