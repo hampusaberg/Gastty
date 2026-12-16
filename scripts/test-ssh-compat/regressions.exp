@@ -45,7 +45,7 @@ puts "PASS authentication failure, one ssh invocation, no cache"
 # Fail before OpenSSH can unlink the socket, so the launcher's error path
 # sees a socket file but cannot use it to start a second session.
 set env(INTERRUPT) failure
-foreach host {stale-auto stale-yes} {
+foreach host $argv {
     exec /usr/bin/python3 -c {import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])} "$env(HOME)/$host.socket"
     close [open $calls w]
     spawn /bin/bash $launcher shell $host

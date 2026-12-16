@@ -67,6 +67,11 @@ unwrap in Session.swift:189 have no demonstrated failure path.
   The app installs the save warning handler after opening the initial terminal
   windows, including after first-run onboarding. It activates Gastty before
   showing the alert and drops failures resolved before the handler was ready.
+* SSH compatibility follow-up to `6672ac8` covers the generated shell wrappers
+  and the Docker suite. Elvish and Nushell fall back to plain `ssh` when the
+  launcher is missing. The fish fallback check silences both streams of
+  `ssh -V`. The stale socket tests now include ControlMaster `ask` and
+  `autoask` alongside `yes` and `auto`.
 
 ## Verification
 
@@ -79,6 +84,8 @@ xcodegen
 xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
   -derivedDataPath build/ -destination 'platform=macOS' build test
 ./scripts/smoke-appkit.sh
+# Requires Docker and macOS Expect
+./scripts/test-ssh-compat/run.sh
 ```
 
 * Each implementation group passed Debug build and the then-current suite.
@@ -109,6 +116,15 @@ xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
   failed workspace, and an immutable file. The last case produced three
   backups before the fix and one after retry and recovery. The hostless
   tests exercise the warning callback. The signed Sparkle flow remains untested.
+* Running `scripts/adapt-ssh.py` twice on the pinned integration files produced
+  identical output. Elvish 0.21.0 and Nushell 0.117.0 passed checks with the
+  resource variable unset, empty, pointing to resources without a launcher,
+  and pointing to a launcher under a path containing spaces.
+  The Docker suite passed all 71 checks. For both confirmation modes a failed
+  probe made one attempt and left no cache. A temporary askpass helper answered
+  the persistent master's confirmation requests outside Expect's terminal.
+  Setup and two logins used one authentication per host. Cleanup left no test
+  containers, networks or temporary directories.
 * M1 logs each deferral and warns once per failure episode with the affected
   path and any backup made before the write failed. The next edit and
   applicationWillTerminate retry pending writes. In a separate temporary

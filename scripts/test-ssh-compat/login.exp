@@ -12,6 +12,10 @@ unset -nocomplain env(TERMINFO)
 set env(GHOSTTY_RESOURCES_DIR) "$env(RESOURCES)/ghostty"
 set env(GHOSTTY_SHELL_FEATURES) "ssh-env,ssh-terminfo"
 set env(TEST_IDENTITY) "$env(HOME)/test user's key"
+if {[string match stale-*ask $host]} {
+    set env(SSH_ASKPASS_REQUIRE) force
+    set env(SSH_ASKPASS) "$env(HOME)/confirm"
+}
 
 if {$mode eq "command"} {
     spawn /bin/bash "$env(RESOURCES)/gastty-ssh" shell -t $host sh /check

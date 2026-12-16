@@ -57,6 +57,13 @@ echo prompt >> "$HOME/prompts"
 cat "$HOME/password"
 SH
 chmod +x "$TEST_HOME/askpass"
+# A persistent master requests confirmation via askpass, outside Expect's PTY.
+cat > "$TEST_HOME/confirm" <<'SH'
+#!/bin/sh
+test "$SSH_ASKPASS_PROMPT" = confirm || exit 1
+echo confirmed >> "$HOME/confirmations"
+SH
+chmod +x "$TEST_HOME/confirm"
 
 start() {
     local id port
@@ -84,8 +91,11 @@ start master alpine ash
 start shared alpine ash
 start separate alpine ash
 start final alpine ash
-start stale-auto alpine ash
-start stale-yes alpine ash
+stale_hosts=(stale-auto stale-yes stale-ask stale-autoask)
+for host in "${stale_hosts[@]}"; do
+    start "$host" alpine ash
+    printf '  ControlMaster %s\n' "${host#stale-}" >> "$TEST_HOME/.ssh/config"
+done
 start password debian bash password
 cat >> "$TEST_HOME/.ssh/config" <<CONFIG
 Host master
@@ -94,10 +104,6 @@ Host shared
   ControlMaster yes
   ControlPath $TEST_HOME/shared.socket
   ControlPersist 30s
-Host stale-auto
-  ControlMaster auto
-Host stale-yes
-  ControlMaster yes
 Host stale-*
   ControlPath $TEST_HOME/%n.socket
   ControlPersist 30s
@@ -156,7 +162,7 @@ echo "PASS fish kept user ssh function"
 docker exec -i -e TERM=xterm -e GHOSTTY_SHELL_FEATURES=ssh-env,ssh-terminfo \
     -e GHOSTTY_RESOURCES_DIR=/missing "$(cat "$TEST_HOME/fish.id")" fish -ic '
         source -; and __ghostty_setup; and functions -q ssh; and ssh -V
-    ' < "$RESOURCES/ghostty/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish" >/dev/null
+    ' < "$RESOURCES/ghostty/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish" >/dev/null 2>&1
 echo "PASS fish used system ssh without launcher"
 
 # An explicit remote command must run exactly once and keep its stdin.
@@ -165,7 +171,7 @@ result=$(printf 'input\n' | HOME="$TEST_HOME" PATH="$TEST_HOME:$PATH" \
     shell debian 'cat; echo once >> count; wc -l < count')
 [[ $result == $'input\n1' && ! -s $TEST_HOME/probes ]]
 echo "PASS remote command and stdin"
-/usr/bin/expect regressions.exp
+/usr/bin/expect regressions.exp "${stale_hosts[@]}"
 login alpine xterm xterm-256color 0
 for host in alpine debian bash3 old oldzsh dash tcsh; do
     login "$host" auto xterm-ghostty 1
@@ -192,15 +198,20 @@ login master auto xterm-ghostty 1
 login separate auto xterm-ghostty 1
 login final auto xterm-ghostty 1
 # regressions.exp left a dead socket at each configured path.
-for host in stale-auto stale-yes; do
+for host in "${stale_hosts[@]}"; do
     [[ -S $TEST_HOME/$host.socket ]]
+    : > "$TEST_HOME/confirmations"
     login "$host" auto xterm-ghostty 1
     /usr/bin/ssh -F "$TEST_HOME/.ssh/config" -o ControlMaster=no -O check "$host"
     : > "$TEST_HOME/calls"
     login "$host" auto xterm-ghostty 0
-    if [[ $host == stale-auto ]]; then
+    if [[ $host == stale-*ask ]]; then
+        [[ $(wc -l < "$TEST_HOME/confirmations") -ge 2 ]]
+        echo "PASS $host requested master confirmations"
+    fi
+    if [[ $host == stale-auto || $host == stale-autoask ]]; then
         [[ $(wc -l < "$TEST_HOME/calls") -eq 1 ]]
-        echo "PASS cached ControlMaster auto skipped socket check"
+        echo "PASS cached ControlMaster ${host#stale-} skipped socket check"
     fi
     /usr/bin/ssh -F "$TEST_HOME/.ssh/config" -o ControlMaster=no -O exit "$host"
 done
@@ -212,7 +223,7 @@ login shared auto xterm-ghostty 0
 SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$TEST_HOME/askpass" login password auto xterm-ghostty 1
 [[ $(wc -l < "$TEST_HOME/prompts") -eq 1 ]]
 echo "PASS SSH_ASKPASS prompted once"
-for host in master separate final shared stale-auto stale-yes password; do
+for host in master separate final shared "${stale_hosts[@]}" password; do
     expected=1
     if [[ $host == separate || $host == final ]]; then expected=2; fi
     count=$(docker logs "$(cat "$TEST_HOME/$host.id")" 2>&1 | grep -c 'Accepted ')

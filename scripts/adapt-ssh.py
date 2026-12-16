@@ -49,15 +49,19 @@ else
     command ssh $argv
 end""", "if not functions -q ssh", end="end", step="    ")
 adapt("elvish/lib/ghostty-integration.elv", r"fn[ \t]+ssh-integration[ \t]+\{[ \t]*\|@args\|",
-      """if (and (has-env GHOSTTY_RESOURCES_DIR) (not-eq $E:GHOSTTY_RESOURCES_DIR "")) {
+      """use os
+if (and (has-env GHOSTTY_RESOURCES_DIR) (not-eq $E:GHOSTTY_RESOURCES_DIR "") ^
+        (os:is-regular $E:GHOSTTY_RESOURCES_DIR"/../gastty-ssh")) {
   /bin/bash $E:GHOSTTY_RESOURCES_DIR"/../gastty-ssh" shell $@args
 } else {
   (external ssh) $@args
 }""")
 adapt("nushell/vendor/autoload/ghostty.nu",
       r"export[ \t]+def[ \t]+--wrapped[ \t]+ssh[ \t]+\[\.\.\.args\][ \t]*\{",
-      """if ($env.GHOSTTY_RESOURCES_DIR? | is-empty) {
-  ^ssh ...$args
+      """let resources = $env.GHOSTTY_RESOURCES_DIR? | default ""
+let launcher = $resources | path join ".." "gastty-ssh"
+if ($resources | is-not-empty) and ($launcher | path exists) {
+  ^/bin/bash $launcher shell ...$args
 } else {
-  ^/bin/bash ($env.GHOSTTY_RESOURCES_DIR | path join ".." "gastty-ssh") shell ...$args
+  ^ssh ...$args
 }""")
