@@ -59,6 +59,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = WorkspaceStore.shared              // bootstrap workspaces + migrate
         _ = ConnectionStore.shared             // loads from active workspace
 
+        // SwiftUI can proxy NSApp.delegate. Observe closes directly and use
+        // the controller list so minimized and hidden windows stay alive.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(terminalWindowWillClose(_:)),
+            name: NSWindow.willCloseNotification,
+            object: nil
+        )
+
         // Listen for workspace switches so we can save the current
         // tabs/splits into the OLD workspace's state before AppKit
         // closes them, then restore the new workspace's state.
@@ -203,9 +212,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for (idx, frame) in frames.enumerated() where idx < controllers.count {
             controllers[idx].window?.setFrame(frame, display: true)
         }
-        // Old windows close through the normal path; the `remaining`
-        // check in `TerminalWindowController.windowWillClose` sees the
-        // freshly-opened new workspace windows and skips the terminate.
+        // The old controllers are no longer in the active set, so their
+        // close notifications cannot terminate the new workspace.
         for old in oldControllers {
             old.window?.close()
         }
@@ -511,10 +519,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // The Connections window doesn't count — quit only when the user
         // explicitly closes terminal windows.
-        let terminalWindowsRemaining = NSApp.windows.contains { window in
-            window.windowController is TerminalWindowController && window.isVisible
-        }
-        return !terminalWindowsRemaining
+        return controllers.isEmpty
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -525,7 +530,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func snapshotState() -> PersistedAppState {
         let windowStates = controllers.compactMap { controller -> PersistedWindowState? in
-            guard controller.window?.isVisible == true else { return nil }
             let sessions = controller.tabBar.sessions
             guard !sessions.isEmpty else { return nil }
             let activeIdx = controller.tabBar.activeSession.flatMap { active in
@@ -673,8 +677,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.addNewSession(title: connection.displayName, command: command)
     }
 
-    func purge(_ controller: TerminalWindowController) {
-        controllers.removeAll { $0 === controller }
+    @objc private func terminalWindowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let index = controllers.firstIndex(where: { $0.window === window }) else { return }
+        controllers.remove(at: index)
+        guard controllers.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard self?.controllers.isEmpty == true else { return }
+            NSApp.terminate(nil)
+        }
     }
 
     private func currentTerminalController() -> TerminalWindowController? {

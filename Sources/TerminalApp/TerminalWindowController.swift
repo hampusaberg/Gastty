@@ -316,6 +316,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - TabBarDelegate
 
     func tabBar(_ bar: TabBarView, didActivate session: Session) {
+        session.owner = self
         installSurfaceView(for: session)
         window?.title = session.title
     }
@@ -526,22 +527,5 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         // Also kick AppKit into making the surface view the
         // firstResponder so keyDown events route correctly.
         window?.makeFirstResponder(active.activeSurface)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        if let app = NSApp.delegate as? AppDelegate {
-            app.purge(self)
-            // If this was the last terminal window, quit the app. Without
-            // this an open Settings/Connections window would keep the
-            // process alive even after the user closed every terminal.
-            let remaining = NSApp.windows.contains { other in
-                other !== window
-                    && other.windowController is TerminalWindowController
-                    && other.isVisible
-            }
-            if !remaining {
-                DispatchQueue.main.async { NSApp.terminate(nil) }
-            }
-        }
     }
 }

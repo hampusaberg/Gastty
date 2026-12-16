@@ -4,6 +4,9 @@ import AppKit
 final class Session {
     let id = UUID()
 
+    // A background tab has no view in the window hierarchy.
+    weak var owner: TerminalWindowController?
+
     /// Root of the split tree. Single-pane sessions have a leaf root.
     var rootNode: SplitNode
 

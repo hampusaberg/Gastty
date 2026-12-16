@@ -211,10 +211,8 @@ final class GhosttyRuntime: ObservableObject {
 
     // MARK: - Split & close routing
 
-    /// Find the TerminalWindowController that owns the session containing
-    /// `host`. We look it up via the AppDelegate's controller list rather
-    /// than walking up the view hierarchy because the surface may have just
-    /// been replaced in its parent and `host.window` could be stale.
+    /// Interactive actions require a visible surface. Close and title
+    /// notifications use session ownership so detached tabs still receive them.
     private func controllerHosting(_ host: SurfaceHostView) -> TerminalWindowController? {
         return host.window?.windowController as? TerminalWindowController
     }
@@ -261,8 +259,7 @@ final class GhosttyRuntime: ObservableObject {
     }
 
     func handleSurfaceClose(_ host: SurfaceHostView) {
-        guard let controller = controllerHosting(host) else { return }
-        controller.handleSurfaceClose(host)
+        host.session?.owner?.handleSurfaceClose(host)
     }
 
     func showSearch(from host: SurfaceHostView) {
@@ -284,7 +281,7 @@ final class GhosttyRuntime: ObservableObject {
 
     func updateTitle(from host: SurfaceHostView, to title: String) {
         guard let session = host.session,
-              let controller = controllerHosting(host) else { return }
+              let controller = session.owner else { return }
         // Respect a user rename — once the user double-clicks-renames a tab,
         // OSC titles from the shell shouldn't clobber the new name.
         if session.titleLocked { return }
