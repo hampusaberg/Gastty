@@ -18,6 +18,9 @@ settings:
     PRODUCT_NAME: Gastty
 
 packages:
+  YubiKit:
+    url: https://github.com/Yubico/yubikit-swift
+    exactVersion: 1.5.0
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: 2.6.0
@@ -28,6 +31,8 @@ targets:
     platform: macOS
     sources:
       - path: Sources/TerminalApp
+      - path: Resources/YubiKit-LICENSE.txt
+        buildPhase: resources
       - path: Resources/gastty-ssh
         buildPhase: resources
       - path: Resources/default.conf
@@ -46,6 +51,8 @@ targets:
         codeSign: false
         link: true
       - package: Sparkle
+      - package: YubiKit
+        product: YubiKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.hampusaberg.Gastty
@@ -96,8 +103,10 @@ targets:
       - Sources/TerminalApp/SavedConnections/SavedConnection.swift
       - Sources/TerminalApp/SavedConnections/CredentialStore.swift
       - Sources/TerminalApp/SavedConnections/ConnectionStore.swift
-      - Sources/TerminalApp/SecurityKeys/SSHKey.swift
-      - Sources/TerminalApp/SecurityKeys/KeyInstaller.swift
+      - Sources/TerminalApp/SecurityKeys
+    dependencies:
+      - package: YubiKit
+        product: YubiKit
     settings:
       base:
         PRODUCT_NAME: GasttyTests

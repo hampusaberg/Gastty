@@ -6,7 +6,7 @@ struct SecurityKeysView: View {
     @State private var reveal = false
     @State private var prompt: KeyPrompt?
     @State private var type = Enrollment.rsa
-    @State private var slot = "9a"
+    @State private var advanced = false
     @State private var destination = "address"
     @State private var address = ""
 
@@ -28,6 +28,12 @@ struct SecurityKeysView: View {
                 if model.busy { ProgressView().controlSize(.small) }
                 Button { reveal = false; model.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
             }.padding(20)
+            if model.devices.count > 1 {
+                Picker("Choose a YubiKey", selection: $model.chosen) {
+                    Text("Select a device…").tag("")
+                    ForEach(model.devices) { Text($0.model + " · " + $0.serial).tag($0.id) }
+                }.padding(.horizontal)
+            }
             Picker("Section", selection: $section) {
                 ForEach(["Device", "Set Up", "Servers", "Export"], id: \.self) { Text($0) }
             }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 20)
@@ -37,6 +43,8 @@ struct SecurityKeysView: View {
                         library
                     } else if let device = model.device {
                         if section == "Device" { inventory(device) } else { setup(device) }
+                    } else if model.devices.count > 1 {
+                        Text("Multiple YubiKeys connected. Choose one above.")
                     } else if !model.busy {
                         Text("Connect a YubiKey and click Refresh. Your saved public keys are still available in Servers and Export.")
                     }
@@ -48,19 +56,18 @@ struct SecurityKeysView: View {
                     .font(.callout).foregroundStyle(model.message.isEmpty ? Color.secondary : Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                if let device = model.device {
+                if !model.busy, let device = model.device {
                     Menu("Reset…") {
-                        if !device.piv.isEmpty { Button("Erase PIV…") { model.reset(device, app: "PIV") } }
-                        if !device.fido.isEmpty { Button("Erase FIDO…") { model.reset(device, app: "FIDO") } }
+                        if device.pinAttemptsRemaining != nil { Button("Erase PIV…") { model.reset(device, app: "PIV") } }
+                        if device.fidoPINState != .unavailable { Button("Erase FIDO…") { model.reset(device, app: "FIDO") } }
                     }.fixedSize()
                 }
             }.padding(.horizontal, 20).frame(minHeight: 54)
         }
-        .frame(width: 608, height: 568)
+        .frame(minWidth: 640, idealWidth: 660, minHeight: 610, idealHeight: 680)
         .disabled(model.busy)
-        .onChange(of: section) { _ in
-            model.reloadLibrary()
-            if model.device != nil { model.message = "" }
+        .overlay(alignment: .bottomTrailing) {
+            if model.busy { Button("Cancel") { model.cancel() }.padding() }
         }
         .sheet(item: $prompt) { item in KeyPromptSheet(prompt: item, model: model) }
     }
@@ -79,52 +86,49 @@ struct SecurityKeysView: View {
         block("Enabled applications") {
             Text(device.apps.joined(separator: "  ·  ")).foregroundStyle(.secondary)
         }
-        if !device.piv.isEmpty {
+        if device.pinAttemptsRemaining != nil {
             block("Smart card keys (PIV)") {
-                if device.slots.isEmpty { Text("No SSH keys found in the four standard slots.") }
-                ForEach(device.slots) { entry in
+                Text("PIN attempts left  \(device.pinAttemptsRemaining ?? 0)    ·    PUK attempts left  \(device.pukAttemptsRemaining ?? 0)")
+                    .fontWeight(.medium)
+                ForEach(device.slots.filter { !$0.free }) { entry in
                     HStack {
-                        Image(systemName: "key.fill").foregroundStyle(.secondary)
+                        Image(systemName: "key.fill")
                         Text("Slot \(entry.id.uppercased())  ·  \(entry.algorithm)").fontWeight(.medium)
                         Spacer()
-                        let saved = model.identities.contains {
-                            $0.key == entry.key && $0.usesYubicoProvider == entry.usesYubicoProvider
-                        }
-                        Button(saved ? "Saved" : "Add to Gastty") {
-                            model.remember(entry)
-                        }.disabled(entry.key == nil || saved)
+                        let saved = model.identities.contains { $0.key == entry.key }
+                        Button(saved ? "Saved" : "Add to Gastty") { model.remember(entry) }
+                            .disabled(!entry.available || saved)
                     }
-                    if entry.usesYubicoProvider {
-                        Label("Available through Yubico’s SSH provider", systemImage: "checkmark.circle")
-                    } else if !entry.available {
-                        Label("SSH can’t see this key. Try brew install yubico-piv-tool and refresh.",
-                              systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout)
+                    if !entry.available {
+                        Label(entry.algorithm == "P-256" ?
+                              "Mac SSH can’t use this P-256 key through Apple’s provider. Set Up creates a separate RSA key in a free slot and leaves 9A untouched." :
+                              "SSH can’t see a matching identity. Reinsert the key and refresh.",
+                              systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
                     }
-                    DisclosureGroup("Certificate and public key") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(entry.details)
-                            Text(entry.key?.line ?? "Public key unavailable")
-                        }.font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    DisclosureGroup(entry.certificate == nil ? "No certificate" : "Certificate present · Show public key") {
+                        Text(entry.key?.line ?? "Public key unavailable").font(.caption.monospaced()).textSelection(.enabled)
                     }
-                    Divider()
                 }
-                let empty = KeyDevice.slots.filter { id in !device.slots.contains { $0.id == id } }
-                Text("PIN attempts left  \(device.pinTries)     ·     Unlisted slots  \(empty.joined(separator: ", ").uppercased())")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text("Other slots confirmed free  " + device.slots.filter(\.free).map { $0.id.uppercased() }.joined(separator: ", "))
+                    .foregroundStyle(.secondary)
             }
+        } else {
+            Text("PIV metadata is unavailable. FIDO-only keys can’t use built-in SSH setup.")
         }
         if device.apps.contains("FIDO2") {
-            block("Resident SSH keys (FIDO2)") {
-                HStack {
-                    Text("Your FIDO2 PIN unlocks this list.").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Show Keys…") { prompt = KeyPrompt(device, .list) }
-                        .disabled(device.fidoPIN == nil || device.fidoPIN == "Not set")
-                }
+            block("Discoverable credentials (FIDO2)") {
+                Text("FIDO SSH keys need an extra component — coming later.").foregroundStyle(.secondary)
+                Button("Show Credentials…") { prompt = KeyPrompt(device, .list) }
+                    .disabled((device.fidoPINState.attempts ?? 0) == 0)
                 if let residents = model.residents {
-                    if residents.isEmpty { Text("No resident SSH credentials found.") }
-                    ForEach(residents.indices, id: \.self) { Text(residents[$0]) }
-                    if !residents.isEmpty { Button("Download SSH References…") { model.fido(device, create: false) } }
+                    if residents.isEmpty { Text("No discoverable credentials.") }
+                    ForEach(residents) { item in
+                        HStack {
+                            Text(item.name)
+                            Spacer()
+                            Button("Delete…") { prompt = KeyPrompt(device, .delete, resident: item) }
+                        }
+                    }
                 }
             }
         }
@@ -132,67 +136,62 @@ struct SecurityKeysView: View {
 
     @ViewBuilder private func setup(_ device: KeyDevice) -> some View {
         block("1. Protect a new YubiKey") {
-            if !device.piv.isEmpty {
-                Text("Change the factory codes, then protect the management key with your PIN. Keep the recovery code (PUK) offline.")
+            if let attempts = device.pinAttemptsRemaining {
+                Text("Change factory codes only on a new key. Keep your separate recovery code (PUK) offline.")
                 HStack {
-                    Button("Change PIN…") { prompt = KeyPrompt(device, .pin) }
-                    Button("Change PUK…") { prompt = KeyPrompt(device, .puk) }
-                    Button("Protect Management Key…") { prompt = KeyPrompt(device, .management) }
-                        .disabled(!device.defaultManagement || device.piv.contains("Using default PIN!"))
+                    Button("Change PIN…") { prompt = KeyPrompt(device, .pin) }.disabled(attempts == 0)
+                    Button("Change PUK…") { prompt = KeyPrompt(device, .puk) }.disabled(device.pukAttemptsRemaining == 0)
+                    if device.managementKeyState == .factory {
+                        Button("Protect Management Key…") { prompt = KeyPrompt(device, .management) }
+                            .disabled(device.isDefaultPIN || device.isDefaultPUK || attempts == 0)
+                    }
                 }
-                if device.hasProtectedKey {
-                    Label("Management key protected by PIN", systemImage: "checkmark.circle")
-                } else if !device.defaultManagement {
-                    Text("Custom management key detected. Use ykman to enable PIN protection before generating PIV keys.")
-                        .foregroundStyle(.secondary)
+                if case .custom = device.managementKeyState {
+                    Text("A custom management key is required. If you don’t have it, stop here. Do not reset the card.")
                 }
             }
-            if let state = device.fidoPIN {
-                HStack {
-                    Text("FIDO2 PIN  ·  \(state)").foregroundStyle(.secondary)
-                    Spacer()
-                    Button(state == "Not set" ? "Set FIDO2 PIN…" : "Change FIDO2 PIN…") { prompt = KeyPrompt(device, .fidoPIN) }
-                }
+            if device.fidoPINState != .unavailable {
+                Button(device.fidoPINState == .unset ? "Set FIDO2 PIN…" : "Change FIDO2 PIN…") {
+                    prompt = KeyPrompt(device, .fidoPIN)
+                }.disabled(device.fidoPINState.attempts == 0)
             }
         }
-        block("2. Create an SSH key on the device") {
-            Picker("Key type", selection: $type) {
-                ForEach(Enrollment.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            Text(type.explanation).foregroundStyle(.secondary)
-            if type == .fido {
-                if KeyTools.fidoDirectory == nil { Text("Install with brew install openssh. Apple’s SSH lacks a FIDO provider.") }
-                Button("Create Resident Key…") { model.fido(device, create: true) }
-                    .disabled(device.fidoPIN == nil || device.fidoPIN == "Not set" || !device.supports("5.2.3")
-                              || KeyTools.fidoDirectory == nil)
-            } else {
-                let free = KeyDevice.slots.filter { id in !device.slots.contains { $0.id == id } }
-                HStack {
-                    Picker("PIV slot", selection: $slot) {
-                        ForEach(KeyDevice.slots, id: \.self) { id in
-                            Text(id.uppercased() + (free.contains(id) ? "" : "  ·  In use")).tag(id).disabled(!free.contains(id))
+        if let attempts = device.pinAttemptsRemaining {
+            block("2. Create an SSH key on the device") {
+                if let slot = device.pending ?? device.slots.first(where: \.free) {
+                    let chosen = slot.publicKey?.enrollment ?? (advanced ? type : .rsa)
+                    Text("Slot \(slot.id.uppercased())  ·  \(chosen.rawValue)  ·  PIN once per session, touch for each signature")
+                    if slot.free {
+                        Toggle("Advanced algorithms", isOn: $advanced)
+                        if advanced {
+                            Picker("Key type", selection: $type) {
+                                ForEach(Enrollment.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                            Text("Apple’s built-in SSH provider requires RSA. AWS doesn’t accept P-256. Ed25519 is limited to Linux on EC2.")
                         }
                     }
-                    Button("Create Key…") { prompt = KeyPrompt(device, .generate, type: type, slot: slot) }
-                        .disabled(!free.contains(slot) || !device.hasProtectedKey || !device.supports(type == .ed ? "5.7" : "5.4"))
-                }
-                Text("PIN once per card session. Touch for every signature. Existing slots are skipped.").font(.callout)
+                    Button(slot.free ? "Create Key…" : "Finish Certificate…") {
+                        prompt = KeyPrompt(device, .generate, type: chosen, slot: slot.id)
+                    }.disabled(attempts == 0 || device.isDefaultPIN || device.managementKeyState == .factory ||
+                               device.managementKeyState == .unknown || device.serial == "0" ||
+                               (chosen == .ed && device.firmware.compare("5.7", options: .numeric) == .orderedAscending))
+                } else { Text("No confirmed free slot. Gastty never overwrites an existing key.") }
             }
-        }
-        Text("3. Add the public key in Device, then open Servers to install it.").font(.headline)
+            Text("3. Add the public key in Device, then open Servers to install it.").font(.headline)
+        } else { Text("PIV setup requires a smart card with readable slot metadata.") }
     }
 
     @ViewBuilder private var library: some View {
         if model.identities.isEmpty {
             block("Add a public key first") {
-                Text("Choose Add to Gastty on the Device tab or download your resident SSH references.")
+                Text("Choose Add to Gastty on the Device tab.")
                 Button("Show Device") { section = "Device" }
             }
         } else {
             block("SSH identity") {
                 Picker("Primary", selection: $model.selected) {
                     ForEach(model.identities) { Text($0.label).tag($0.id) }
-                }.onChange(of: model.selected) { _ in model.backup = "" }
+                }
                 if let primary = model.primary {
                     Text("SHA256:" + primary.key.fingerprint).textSelection(.enabled).font(.system(.callout, design: .monospaced))
                 }
