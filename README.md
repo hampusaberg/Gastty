@@ -59,6 +59,9 @@ Daily-driver feature-complete. The small / medium polish items from the original
 | Find in scrollback (⌘F) | ✅ |
 
 ### SSH & connections
+
+The [YubiKey SSH prototype](docs/yubikey-demo/README.md) is available under **File → Security Keys…**. Start with a spare key and a test server.
+
 | Feature | Status |
 |---|---|
 | Saved SSH connections + ⌘K Quick Connect palette (dismisses on click outside) | ✅ |
