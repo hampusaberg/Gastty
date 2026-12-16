@@ -33,6 +33,8 @@ targets:
     settings:
       base:
         PRODUCT_NAME: GasttyAskpass
+        INFOPLIST_FILE: Askpass-Info.plist
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.hampusaberg.GasttyAskpass
         ENABLE_HARDENED_RUNTIME: YES
         SKIP_INSTALL: YES

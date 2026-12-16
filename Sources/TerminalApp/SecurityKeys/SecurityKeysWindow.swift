@@ -151,7 +151,9 @@ final class SecurityKeysWindow: NSWindowController {
     }
 
     func remove(_ identity: KeyIdentity) {
-        guard confirm("Remove \(identity.label)?", "Remove only the saved public file. Existing connections that use it will stop opening. The card and server are unchanged.", button: "Remove") else { return }
+        let detail = "Remove only the saved public file. Existing connections that use it will stop opening. "
+            + "The card and server are unchanged."
+        guard confirm("Remove \(identity.label)?", detail, button: "Remove") else { return }
         attempt {
             try FileManager.default.removeItem(at: identity.url)
             reloadLibrary()
@@ -257,8 +259,11 @@ final class SecurityKeysWindow: NSWindowController {
                     }
                     if connection.securityKeyID == nil, jump?.securityKeyID == nil,
                        connection.host != (jump?.host ?? connection.jumpHost) {
-                        if let credential { target.accounts["\(credential.user)@\(connection.host)"] = credential.id }
-                        if let jump, let id = jump.credentialID, let credential = CredentialStore.shared.credential(id: id) {
+                        if let credential, CredentialStore.shared.hasPassword(for: credential.id) {
+                            target.accounts["\(credential.user)@\(connection.host)"] = credential.id
+                        }
+                        if let jump, let id = jump.credentialID, let credential = CredentialStore.shared.credential(id: id),
+                           CredentialStore.shared.hasPassword(for: id) {
                             target.accounts["\(credential.user)@\(jump.host)"] = id
                         }
                     }

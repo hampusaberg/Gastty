@@ -58,7 +58,8 @@ struct SecurityKeysView: View {
                 Spacer()
                 if !model.busy, let device = model.device {
                     Menu("Reset…") {
-                        if device.slots.first?.publicKey == nil && device.pinAttemptsRemaining != nil { Button("Erase PIV…") { model.reset(device, app: "PIV") } }
+                        Button("Erase PIV…") { model.reset(device, app: "PIV") }
+                            .disabled(!device.canResetPIV)
                         if device.fidoPINState != .unavailable { Button("Erase FIDO…") { model.reset(device, app: "FIDO") } }
                     }.fixedSize()
                 }
@@ -99,9 +100,10 @@ struct SecurityKeysView: View {
                         Button(saved ? "Saved" : "Add to Gastty") { model.remember(entry) }
                             .disabled(!entry.available || saved)
                     }
-                    if !entry.available {
-                        Label(entry.algorithm == "P-256" ?
-                              "Mac SSH can’t use this P-256 key through Apple’s provider. Set Up creates a separate RSA key in a free slot and leaves 9A untouched." :
+                    if !entry.empty && !entry.available {
+                        Label(["P-256", "Ed25519"].contains(entry.algorithm) ?
+                              "Apple’s built-in SSH provider supports only RSA. P-256 and Ed25519 need a different provider. "
+                              + "Set Up can create a separate RSA key in a free slot without changing 9A." :
                               "SSH can’t see a matching identity. Reinsert the key and refresh.",
                               systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
                     }
@@ -109,7 +111,8 @@ struct SecurityKeysView: View {
                         Text(entry.key?.line ?? "Public key unavailable").font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }
-                Text("Other slots confirmed free  " + device.slots.filter(\.free).map { $0.id.uppercased() }.joined(separator: ", "))
+                let free = device.slots.filter(\.free).map { $0.id.uppercased() }
+                Text("Other slots confirmed free  " + (free.isEmpty ? "None" : free.joined(separator: ", ")))
                     .foregroundStyle(.secondary)
             }
         } else {
@@ -156,7 +159,7 @@ struct SecurityKeysView: View {
                 }.disabled(device.fidoPINState.attempts == 0)
             }
         }
-        if let attempts = device.pinAttemptsRemaining {
+        if device.pinAttemptsRemaining != nil {
             block("2. Create an SSH key on the device") {
                 if let slot = device.pending ?? device.slots.first(where: \.free) {
                     let chosen = slot.publicKey?.enrollment ?? (advanced ? type : .rsa)
@@ -172,9 +175,7 @@ struct SecurityKeysView: View {
                     }
                     Button(slot.free ? "Create Key…" : "Finish Certificate…") {
                         prompt = KeyPrompt(device, .generate, type: chosen, slot: slot.id)
-                    }.disabled(attempts == 0 || device.isDefaultPIN || device.managementKeyState == .factory ||
-                               device.managementKeyState == .unknown || device.serial == "0" ||
-                               (chosen == .ed && device.firmware.compare("5.7", options: .numeric) == .orderedAscending))
+                    }.disabled(!device.canGenerate(chosen, in: slot))
                 } else { Text("No confirmed free slot. Gastty never overwrites an existing key.") }
             }
             Text("3. Add the public key in Device, then open Servers to install it.").font(.headline)

@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import CryptoTokenKit
 import XCTest
 import YubiKit
 
@@ -76,6 +77,44 @@ final class SecurityKeyTests: XCTestCase {
         } catch { XCTAssertEqual(card.log, ["auth 24"]) }
     }
 
+    func testProtectedGenerationAndCertificate() async throws {
+        let card = FakeCard()
+        device.managementKeyState = .protected
+        card.objects[PIV.ObjectId.pivmanProtected] = Data([0x88, 26, 0x89, 24]) + Data(repeating: 7, count: 24)
+        XCTAssertTrue(device.canResetPIV)
+        XCTAssertFalse(device.canGenerate(.ecc, in: device.slots[0]))
+        XCTAssertTrue(device.canGenerate(.ecc, in: device.slots[1]))
+        try await device.update(card, .generate(.ecc, "9c"), "fixture", "", "")
+        XCTAssertEqual(card.log, ["verify fixture", "read", "auth 24", "inspect 156", "create 156 P-256",
+                                  "sign 156", "inspect 156", "store 156", "inspect 156"])
+        let cert = try XCTUnwrap(card.slot.certificate)
+        try checkSignature(cert, algorithm: .ecdsaSignatureMessageX962SHA256)
+        device.slots[0].certificate = cert
+        XCTAssertFalse(device.canResetPIV)
+        device.slots[0].certificate = nil
+        device.slots[0].unknown = true
+        XCTAssertFalse(device.canResetPIV)
+        device.slots[1].unknown = true
+        XCTAssertFalse(device.canGenerate(.ecc, in: device.slots[1]))
+    }
+
+    private func signedParts(_ cert: X509Cert) throws -> (SecCertificate, Data, Data) {
+        let parsed = try XCTUnwrap(SecCertificateCreateWithData(nil, cert.der as CFData))
+        let der = SecCertificateCopyData(parsed) as Data
+        let outer = try XCTUnwrap(TKBERTLVRecord.sequenceOfRecords(from: der)?.first)
+        let fields = try XCTUnwrap(TKBERTLVRecord.sequenceOfRecords(from: outer.value))
+        guard fields.count == 3, fields[2].tag == 3, fields[2].value.first == 0 else {
+            throw KeyFailure("Malformed certificate signature")
+        }
+        return (parsed, fields[0].data, Data(fields[2].value.dropFirst()))
+    }
+
+    private func checkSignature(_ cert: X509Cert, algorithm: SecKeyAlgorithm) throws {
+        let (parsed, signed, signature) = try signedParts(cert)
+        let key = try XCTUnwrap(SecCertificateCopyKey(parsed))
+        XCTAssertTrue(SecKeyVerifySignature(key, algorithm, signed as CFData, signature as CFData, nil))
+    }
+
     func testFIDOOperations() async throws {
         let card = FakeCard()
         device.fidoPINState = .unset
@@ -118,11 +157,14 @@ final class SecurityKeyTests: XCTestCase {
             SecKeyCreateSignature(rsa, .rsaSignatureMessagePKCS1v15SHA256, $0 as CFData, nil)! as Data
         }
         XCTAssertEqual(rsaCert.publicKey, publicKey)
+        try checkSignature(rsaCert, algorithm: .rsaSignatureMessagePKCS1v15SHA256)
         XCTAssertEqual(SSHPublicKey(publicKey)?.ec2Compatible, true)
         let ed = Curve25519.Signing.PrivateKey()
         let edKey = PublicKey.ed25519(Ed25519.PublicKey(keyData: ed.publicKey.rawRepresentation)!)
         let edCert = try await Enrollment.ed.certificate(key: edKey) { try ed.signature(for: $0) }
         XCTAssertEqual(edCert.publicKey, edKey)
+        let (_, signed, signature) = try signedParts(edCert)
+        XCTAssertTrue(ed.publicKey.isValidSignature(signature, for: signed))
     }
 
     func testBlockedAndChangedDevice() {

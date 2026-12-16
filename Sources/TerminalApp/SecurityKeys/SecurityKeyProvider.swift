@@ -21,7 +21,8 @@ struct CardSlot: Identifiable {
     var certificate: X509Cert?
     var unknown = false
     var available = false
-    var free: Bool { !unknown && publicKey == nil && certificate == nil && slot != .authentication }
+    var empty: Bool { !unknown && publicKey == nil && certificate == nil }
+    var free: Bool { empty && slot != .authentication }
     var key: SSHPublicKey? { publicKey.flatMap(SSHPublicKey.init) }
     var selector: String? {
         guard case .rsa(let rsa) = publicKey else { return nil }
@@ -52,6 +53,19 @@ struct KeyDevice: Identifiable {
     var fidoPINState = FIDOPINState.unavailable
     var fidoMinimum = 4
     var slots: [CardSlot] = []
+    var canResetPIV: Bool {
+        serial != "0" && pinAttemptsRemaining != nil && slots.count == 4 &&
+            slots.first(where: { $0.slot == .authentication })?.empty == true
+    }
+
+    func canGenerate(_ type: Enrollment, in slot: CardSlot) -> Bool {
+        serial != "0" && (pinAttemptsRemaining ?? 0) > 0 && !isDefaultPIN &&
+            managementKeyState != .factory && managementKeyState != .unknown &&
+            slot.slot != .authentication && !slot.unknown && slot.certificate == nil &&
+            (slot.free || (pending?.id == slot.id && slot.publicKey?.enrollment == type)) &&
+            (type != .ed || firmware.compare("5.7", options: .numeric) != .orderedAscending)
+    }
+
     var pending: CardSlot? {
         slots.first { slot in
             guard let key = slot.key, slot.certificate == nil else { return false }

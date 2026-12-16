@@ -54,6 +54,7 @@ enum Enrollment: String, CaseIterable {
         func time(_ date: Date) -> Data {
             let format = DateFormatter()
             format.locale = Locale(identifier: "en_US_POSIX")
+            format.calendar = Calendar(identifier: .gregorian)
             format.timeZone = TimeZone(secondsFromGMT: 0)
             format.dateFormat = "yyMMddHHmmss'Z'"
             return der(23, Data(format.string(from: date).utf8))

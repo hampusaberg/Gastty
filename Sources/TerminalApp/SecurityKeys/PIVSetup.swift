@@ -61,8 +61,7 @@ extension KeyDevice {
         case .pin: try await session.changePin(from: current, to: new)
         case .puk: try await session.changePuk(from: current, to: new)
         case .resetPIV:
-            guard slots.count == 4, slots.first?.publicKey == nil, slots.first?.certificate == nil,
-                  slots.first?.unknown == false else { throw KeyFailure("Reset unavailable while 9A is occupied or unknown.") }
+            guard canResetPIV else { throw KeyFailure("Reset unavailable while 9A is occupied or unknown.") }
             try await session.reset()
         case .management:
             guard managementKeyState == .factory, !isDefaultPIN, !isDefaultPUK else { throw YubiKeyProvider.changed }
@@ -80,9 +79,9 @@ extension KeyDevice {
             try await session.putObject(Data([0x80,3,0x81,1,2]), objectId: PIV.ObjectId.pivman)
             try await session.setManagementKey(random, type: type, requiresTouch: false)
         case .generate(let type, let id):
-            guard !isDefaultPIN, let target = slots.first(where: { $0.id == id }),
-                  target.slot != .authentication, !target.unknown, target.certificate == nil,
-                  target.free || pending?.id == id else { throw YubiKeyProvider.changed }
+            guard let target = slots.first(where: { $0.id == id }), canGenerate(type, in: target) else {
+                throw YubiKeyProvider.changed
+            }
             switch managementKeyState {
             case .custom(let count):
                 guard let key = Self.hex(management, count) else { throw KeyFailure("Invalid management key length.") }
