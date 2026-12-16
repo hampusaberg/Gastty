@@ -60,10 +60,21 @@ resolved=${resolved#*$'\n'}
 socket=${resolved%%$'\n'*}
 target=${resolved#*$'\n'}
 
-# Even ControlMaster=yes/ask must act as a client of an existing master,
-# including on cached logins.
-if [[ $master != false && -S $socket ]]; then
-    options+=(-o ControlMaster=no)
+live_socket() {
+    [[ -S $1 ]] && command ssh -F /dev/null -S "$1" -O check localhost >/dev/null 2>&1
+}
+
+# Auto modes already reuse live masters and replace stale sockets. Only
+# yes/ask need a local check, including when terminfo is cached.
+if [[ ( $master == true || $master == ask ) && -S $socket ]]; then
+    if live_socket "$socket"; then
+        options+=(-o ControlMaster=no)
+    elif [[ $master == ask ]]; then
+        options+=(-o ControlMaster=autoask)
+    else
+        options+=(-o ControlMaster=auto)
+    fi
+    # The same override handles the session after setup.
     master=false
 fi
 
@@ -93,7 +104,7 @@ fi
 # This synthetic config is never used for a connection. If in doubt leave
 # multiplexing to ssh, even if the separate setup costs a second prompt.
 default_control_path() {
-    local include
+    local include config=$config
     case $config in
         none) include='' ;;
         '') include="Include \"$HOME/.ssh/config\"
@@ -103,21 +114,25 @@ Include /etc/ssh/ssh_config" ;;
             [[ $config != *$'\n'* && $config != *'"'* && $config != *'\'* ]] || return 1
             include="Include \"$config\"" ;;
     esac
-    command ssh -G "${probe[@]}" -F /dev/stdin -- "$host" 2>/dev/null <<CONFIG |
+    # OpenSSH rereads the file for Match final and canonicalization.
+    /bin/cat > "$dir/config" <<CONFIG || return 1
 $include
-Host *
+Match final all
     ControlPath /gastty-default
 CONFIG
+    command ssh -G "${probe[@]}" -F "$dir/config" -- "$host" 2>/dev/null |
         /usr/bin/grep -qx 'controlpath /gastty-default'
 }
 
 dir=
 cleanup() {
-    if [[ $dir ]]; then
-        if [[ -S $dir/socket ]]; then
-            command ssh -F /dev/null -S "$dir/socket" -O exit localhost >/dev/null 2>&1
+    local d=$dir
+    dir=
+    if [[ $d ]]; then
+        if [[ -S $d/socket ]]; then
+            command ssh -F /dev/null -S "$d/socket" -O exit localhost >/dev/null 2>&1
         fi
-        /bin/rm -rf "$dir"
+        /bin/rm -rf "$d"
     fi
 }
 interrupted() {
@@ -132,11 +147,16 @@ trap 'interrupted HUP' HUP
 
 # Never change persistence or close a socket managed by the user.
 mux=()
-if [[ ! $socket ]] && default_control_path; then
+if [[ ! $socket ]]; then
     dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX) || exec ssh "${options[@]}" "$@"
-    socket=$dir/socket
-    options+=(-o "ControlPath=$socket")
-    mux=(-o ControlMaster=yes -o ControlPersist=5s)
+    if default_control_path; then
+        /bin/rm -f "$dir/config"
+        socket=$dir/socket
+        options+=(-o "ControlPath=$socket")
+        mux=(-o ControlMaster=yes -o ControlPersist=5s)
+    else
+        cleanup
+    fi
 fi
 
 # Pass a single quoted argument to sh, including on fish and csh. Split the
@@ -151,7 +171,7 @@ setup+=' && printf %s%s gastty-terminfo- ok'
 result=$(command ssh "${options[@]}" -T "${mux[@]}" -o ClearAllForwardings=yes \
     "${probe[@]}" -- "$host" "sh -c '$setup'" <<< "$info")
 status=$?
-if [[ $status -ge 128 && ! -S $socket ]]; then
+if [[ $status -ge 128 ]] && ! live_socket "$socket"; then
     # Interrupted or failed to connect. Don't cache or prompt all over again.
     exit "$status"
 fi
@@ -170,7 +190,7 @@ if [[ $key && $status -lt 128 ]]; then
             /bin/mv -f "$entry.$$" "$entry" || /bin/rm -f "$entry.$$"
     ) 2>/dev/null
 fi
-if [[ $dir || ( $master != false && -S $socket ) ]]; then
+if [[ $dir ]] || { [[ $master == true || $master == ask ]] && live_socket "$socket"; }; then
     options+=(-o ControlMaster=no)
 fi
 command ssh "${options[@]}" "$@"

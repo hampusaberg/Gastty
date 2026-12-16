@@ -25,6 +25,9 @@ swiftc ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift main.swi
 # Isolate the user's SSH config and log setup attempts separately from logins.
 cat > "$TEST_HOME/ssh" <<'SH'
 #!/bin/sh
+if [ "$1" != -G ]; then
+    printf '%s\n' "$*" >> "$HOME/calls"
+fi
 case "$*" in
     *"gastty-terminfo- ok"*)
         echo setup >> "$HOME/probes"
@@ -36,6 +39,7 @@ case "$*" in
                 echo SETUP-STARTED >&2
                 exec sleep 30 ;;
             status) exit 130 ;;
+            failure) exit 255 ;;
         esac ;;
 esac
 exec /usr/bin/ssh -F "$HOME/.ssh/config" "$@"
@@ -79,6 +83,9 @@ start readonly debian bash readonly
 start master alpine ash
 start shared alpine ash
 start separate alpine ash
+start final alpine ash
+start stale-auto alpine ash
+start stale-yes alpine ash
 start password debian bash password
 cat >> "$TEST_HOME/.ssh/config" <<CONFIG
 Host master
@@ -87,6 +94,13 @@ Host shared
   ControlMaster yes
   ControlPath $TEST_HOME/shared.socket
   ControlPersist 30s
+Host stale-auto
+  ControlMaster auto
+Host stale-yes
+  ControlMaster yes
+Host stale-*
+  ControlPath $TEST_HOME/%n.socket
+  ControlPersist 30s
 Host separate
   ControlPath none
 Host password
@@ -94,6 +108,8 @@ Host password
   PreferredAuthentications password
 Host via-jump
   HostName alpine
+  # The final pass also matches Host alpine. Use its Docker-internal port.
+  Port 22
 Host *
   User tester
   IdentityFile "$TEST_HOME/test user's key"
@@ -101,6 +117,8 @@ Host *
   StrictHostKeyChecking accept-new
   UserKnownHostsFile $TEST_HOME/known_hosts
   ConnectTimeout 5
+Match final originalhost final
+  ControlPath none
 CONFIG
 for file in "$TEST_HOME"/*.id; do
     id=$(cat "$file")
@@ -167,6 +185,20 @@ login via-jump auto xterm-ghostty 1 debian
 login readonly auto xterm-256color 1
 login master auto xterm-ghostty 1
 login separate auto xterm-ghostty 1
+login final auto xterm-ghostty 1
+# regressions.exp left a dead socket at each configured path.
+for host in stale-auto stale-yes; do
+    [[ -S $TEST_HOME/$host.socket ]]
+    login "$host" auto xterm-ghostty 1
+    /usr/bin/ssh -F "$TEST_HOME/.ssh/config" -o ControlMaster=no -O check "$host"
+    : > "$TEST_HOME/calls"
+    login "$host" auto xterm-ghostty 0
+    if [[ $host == stale-auto ]]; then
+        [[ $(wc -l < "$TEST_HOME/calls") -eq 1 ]]
+        echo "PASS cached ControlMaster auto skipped socket check"
+    fi
+    /usr/bin/ssh -F "$TEST_HOME/.ssh/config" -o ControlMaster=no -O exit "$host"
+done
 login shared auto xterm-ghostty 1
 [[ -S $TEST_HOME/shared.socket ]]
 login shared install xterm-ghostty 1
@@ -175,9 +207,9 @@ login shared auto xterm-ghostty 0
 SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$TEST_HOME/askpass" login password auto xterm-ghostty 1
 [[ $(wc -l < "$TEST_HOME/prompts") -eq 1 ]]
 echo "PASS SSH_ASKPASS prompted once"
-for host in master separate shared password; do
+for host in master separate final shared stale-auto stale-yes password; do
     expected=1
-    if [[ $host == separate ]]; then expected=2; fi
+    if [[ $host == separate || $host == final ]]; then expected=2; fi
     count=$(docker logs "$(cat "$TEST_HOME/$host.id")" 2>&1 | grep -c 'Accepted ')
     [[ $count == "$expected" ]] || { echo "FAIL $host had $count authentications" >&2; exit 1; }
     echo "PASS $host authentications=$count"
