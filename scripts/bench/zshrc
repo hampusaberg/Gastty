@@ -1,0 +1,38 @@
+# Installed only in a benchmark ZDOTDIR. Keep zle idle between requests.
+HISTFILE=/dev/null
+SAVEHIST=0
+PROMPT='bench> '
+zmodload zsh/datetime
+typeset -g bench_dir=$ZDOTDIR
+function bench_blue {
+    printf '\e[48;2;0;0;255m\e[2J\e[H'
+}
+zle -N bench_blue
+bindkey x bench_blue
+
+function bench_command {
+    local cmd start result
+    IFS= read -r -u "$1" cmd || return
+    start=$EPOCHREALTIME
+    case $cmd in
+        seq) /usr/bin/seq -f '%.0f' 1 1000000 ;;
+        cat) /bin/cat "$bench_dir/mixed" ;;
+        red) printf '\e[48;2;255;0;0m\e[2J\e[H' ;;
+        blue) bench_blue ;;
+        *) return 1 ;;
+    esac
+    result=$?
+    print -r -- "$result $(( EPOCHREALTIME - start ))" > "$bench_dir/$cmd.done"
+}
+
+function bench_ready {
+    # One marker per shell lets the controller verify that tabs really opened.
+    print -r -- "$COLUMNS $LINES" > "$bench_dir/ready.$$"
+    precmd_functions=( ${precmd_functions:#bench_ready} )
+}
+if [[ ! -e $bench_dir/primary ]]; then
+    : > "$bench_dir/primary"
+    exec {bench_fd}<>"$bench_dir/control"
+    zle -F $bench_fd bench_command
+fi
+precmd_functions+=(bench_ready)
