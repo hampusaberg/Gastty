@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var controllers: [TerminalWindowController] = []
     private var connectionsWindow: ConnectionsWindowController?
+    private var securityKeysWindow: SecurityKeysWindow?
     private var quickConnectPanel: QuickConnectPanel?
     private var settingsWindow: SettingsWindowController?
     private var onboardingWindow: OnboardingWindowController?
@@ -621,6 +622,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc func showSecurityKeys(_ sender: Any?) {
+        if securityKeysWindow == nil {
+            securityKeysWindow = SecurityKeysWindow { [weak self] command in
+                guard let self else { return }
+                if self.controllers.isEmpty { self.openNewWindow(nil) }
+                guard let terminal = self.currentTerminalController() else { return }
+                terminal.window?.makeKeyAndOrderFront(nil)
+                terminal.addNewSession(title: "Security Keys", command: command)
+            }
+        }
+        securityKeysWindow?.present()
+    }
+
     @objc func showConnectionsWindow(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "openConnections")
         if connectionsWindow == nil {
@@ -795,6 +809,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         action: #selector(showQuickConnect(_:)))
         addRegistryItem(to: fileMenu, id: "openConnections",
                         action: #selector(showConnectionsWindow(_:)))
+        let keys = fileMenu.addItem(withTitle: "Security Keys…", action: #selector(showSecurityKeys(_:)), keyEquivalent: "")
+        keys.target = self
         fileMenu.addItem(.separator())
         addRegistryItem(to: fileMenu, id: "closeActive",
                         action: #selector(closeActiveSession(_:)))

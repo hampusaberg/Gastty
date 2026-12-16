@@ -34,6 +34,8 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     /// the credential's values override the connection's own `user` and
     /// `identityFile` at launch time.
     var credentialID: UUID?
+    /// Local public key filename selected in Security Keys. Nil preserves ordinary SSH.
+    var securityKeyID: String?
 
     enum Compatibility: String, Codable, CaseIterable {
         case auto, xterm, install
@@ -66,6 +68,13 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     /// jumphost tunnel. Prefixing with `env` puts argv[0] back to `ssh`.
     var sshCommand: String {
         var parts: [String] = []
+        if let securityKeyID {
+            guard let identity = KeyIdentity.load().first(where: { $0.id == securityKeyID }),
+                  identity.ssh != nil else {
+                return KeyInstaller.terminal("echo 'Missing YubiKey identity or OpenSSH. Check File → Security Keys.'")
+            }
+            parts += identity.args
+        }
         // Keep idle connections alive — without these, a NAT/firewall on
         // the path (home router, corporate gateway, mobile carrier) will
         // silently drop the TCP flow after a few minutes of inactivity
@@ -82,7 +91,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         // but the default just-works case wins.
         parts += ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3"]
         if port != 22 { parts += ["-p", String(port)] }
-        if let identityFile, !identityFile.isEmpty {
+        if securityKeyID == nil, let identityFile, !identityFile.isEmpty {
             parts += ["-i", expandedIdentity(identityFile)]
         }
         // ProxyJump (`-J`) — OpenSSH 7.3+ syntax. Port is encoded inside

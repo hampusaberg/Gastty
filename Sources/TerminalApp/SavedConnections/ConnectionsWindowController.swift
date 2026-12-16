@@ -562,6 +562,7 @@ final class ConnectionEditor: NSObject {
     private let hostField = NSTextField()
     private let portField = NSTextField()
     private let identityField = NSTextField()
+    private let securityKeyPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let folderPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let jumphostCheckbox = NSButton(checkboxWithTitle: "Use jumphost",
                                             target: nil, action: nil)
@@ -617,6 +618,27 @@ final class ConnectionEditor: NSObject {
         Self.row(stack, label: "Host", field: hostField, value: existing?.host ?? "")
         Self.row(stack, label: "Port", field: portField, value: String(existing?.port ?? 22))
         Self.row(stack, label: "Identity file", field: identityField, value: existing?.identityFile ?? "")
+        securityKeyPicker.addItem(withTitle: "Off")
+        for identity in KeyIdentity.load() {
+            securityKeyPicker.addItem(withTitle: identity.label)
+            securityKeyPicker.lastItem?.representedObject = identity.id
+        }
+        if let id = existing?.securityKeyID {
+            if let item = securityKeyPicker.itemArray.first(where: { $0.representedObject as? String == id }) {
+                securityKeyPicker.select(item)
+            } else {
+                securityKeyPicker.addItem(withTitle: "Unavailable key")
+                securityKeyPicker.lastItem?.representedObject = id
+                securityKeyPicker.select(securityKeyPicker.lastItem)
+            }
+        }
+        if securityKeyPicker.numberOfItems == 1 {
+            securityKeyPicker.addItem(withTitle: "Add in File → Security Keys")
+            securityKeyPicker.autoenablesItems = false
+            securityKeyPicker.lastItem?.isEnabled = false
+        }
+        securityKeyPicker.toolTip = "Replaces the identity file and password. Use a real host name instead of an SSH config alias."
+        Self.popupRow(stack, label: "Use YubiKey", popup: securityKeyPicker)
         configureCredentialPicker(currentID: existing?.credentialID)
         Self.popupRow(stack, label: "Credential", popup: credentialPicker)
         for mode in SavedConnection.Compatibility.allCases {
@@ -694,7 +716,7 @@ final class ConnectionEditor: NSObject {
         // resize the alert window — empty space below when off is fine.
         // Bumped to fit the workspaces picker too.
         let perWorkspaceRow: CGFloat = 22
-        let baseHeight: CGFloat = 480
+        let baseHeight: CGFloat = 520
         let extra = CGFloat(max(0, WorkspaceStore.shared.workspaces.count - 1)) * perWorkspaceRow
         stack.frame = NSRect(x: 0, y: 0, width: 380, height: baseHeight + extra)
         alert.accessoryView = stack
@@ -712,6 +734,7 @@ final class ConnectionEditor: NSObject {
             let identity = identityField.stringValue.trimmingCharacters(in: .whitespaces)
             connection.identityFile = identity.isEmpty ? nil : identity
             connection.compatibility = compatibilityPicker.selectedItem?.representedObject as? SavedConnection.Compatibility
+            connection.securityKeyID = securityKeyPicker.selectedItem?.representedObject as? String
             connection.credentialID = credentialPicker.selectedItem?.representedObject as? UUID
             connection.folderID = folderPopup.selectedItem?.representedObject as? UUID
             connection.isJumphost = isJumphostCheckbox.state == .on
