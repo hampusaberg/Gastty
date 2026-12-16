@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyKit
 @testable import Gastty
 
 @main
@@ -42,6 +43,52 @@ struct Smoke {
         }
         precondition(app.keyWindow === window)
         precondition(window.firstResponder === host)
+        // Send only printable keys directly to this isolated surface. Verify
+        // the echoed text via libghostty without touching the system clipboard.
+        let surface = host.surface!
+        func viewport() -> String {
+            var selection = ghostty_selection_s()
+            selection.top_left.tag = GHOSTTY_POINT_VIEWPORT
+            selection.top_left.coord = GHOSTTY_POINT_COORD_TOP_LEFT
+            selection.bottom_right.tag = GHOSTTY_POINT_VIEWPORT
+            selection.bottom_right.coord = GHOSTTY_POINT_COORD_BOTTOM_RIGHT
+            var text = ghostty_text_s()
+            guard ghostty_surface_read_text(surface, selection, &text) else { return "" }
+            defer { ghostty_surface_free_text(surface, &text) }
+            return String(cString: text.text)
+        }
+        let ready = Date().addingTimeInterval(4)
+        while viewport().isEmpty && Date() < ready { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        for (char, code) in zip("gastty", [5, 0, 1, 17, 17, 16]) {
+            let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                       timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                       characters: String(char), charactersIgnoringModifiers: String(char),
+                                       isARepeat: false, keyCode: UInt16(code))!
+            host.keyDown(with: key)
+        }
+        let echo = Date().addingTimeInterval(3)
+        while !viewport().contains("gastty") && Date() < echo { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        precondition(viewport().contains("gastty"))
+        print("Terminal input echoed")
+        for operation in [GhosttyRuntime.ClipboardOperation.paste, .read, .write] {
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(host)
+            precondition(window.isKeyWindow && window.firstResponder === host, "No focused surface for \(operation)")
+            var decision: Bool?
+            GhosttyRuntime.confirmClipboard(on: host, operation: operation) { decision = $0 }
+            guard let sheet = window.attachedSheet else { fatalError("Missing sheet for \(operation)") }
+            window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+            let until = Date().addingTimeInterval(2)
+            while (decision == nil || window.attachedSheet != nil || !window.isKeyWindow) && Date() < until {
+                if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                    app.sendEvent(event)
+                }
+            }
+            precondition(decision == false)
+            window.makeFirstResponder(host)
+        }
+        print("Clipboard sheet cancellation passed")
+
         let delegate = AppDelegate()
         _ = delegate.perform(NSSelectorFromString("shortcutsDidChange:"), with: nil)
         let menu = app.mainMenu!.items.compactMap(\.submenu).flatMap(\.items)

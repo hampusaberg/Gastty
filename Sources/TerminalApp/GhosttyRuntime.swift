@@ -108,6 +108,15 @@ final class GhosttyRuntime: ObservableObject {
                 }
                 return true
 
+            case GHOSTTY_ACTION_OPEN_URL:
+                let link = action.action.open_url
+                // Consume unsupported actions too, so no fallback opener runs.
+                guard host.handlingLinkClick, let bytes = link.url, link.len <= 8192,
+                      let value = String(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(link.len)), encoding: .utf8),
+                      let url = TerminalContent.link(value) else { return true }
+                DispatchQueue.main.async { NSWorkspace.shared.open(url) }
+                return true
+
             case GHOSTTY_ACTION_PWD:
                 // OSC 7 (or shell integration) reports a directory change.
                 // We capture per-surface so session restore can start the
@@ -162,8 +171,24 @@ final class GhosttyRuntime: ObservableObject {
             }
             return true
         }
-        runtime.confirm_read_clipboard_cb = { _, _, _, _ in }
-        runtime.write_clipboard_cb = { _, _, content, len, _ in
+        runtime.confirm_read_clipboard_cb = { userdata, text, state, request in
+            guard let userdata else { return }
+            let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
+            let value = text.map { String(cString: $0) } ?? ""
+            let paste = request == GHOSTTY_CLIPBOARD_REQUEST_PASTE
+            // Retain the host until completion. The request belongs to this
+            // surface even if the user switches tabs while the sheet is up.
+            let finish: (Bool) -> Void = { allowed in
+                guard let surface = host.surface else { return }
+                (allowed ? value : "").withCString {
+                    ghostty_surface_complete_clipboard_request(surface, $0, state, true)
+                }
+            }
+            DispatchQueue.main.async {
+                GhosttyRuntime.confirmClipboard(on: host, operation: paste ? .paste : .read, completion: finish)
+            }
+        }
+        runtime.write_clipboard_cb = { userdata, _, content, len, confirm in
             // content is an array of {mime, data} structs of length `len`.
             // We only honor text/plain — image/file URLs are out of scope.
             guard let content, len > 0 else { return }
@@ -174,8 +199,17 @@ final class GhosttyRuntime: ObservableObject {
                 let mime = String(cString: mimePtr)
                 guard mime == "text/plain" else { continue }
                 let str = String(cString: dataPtr)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(str, forType: .string)
+                let write: (Bool) -> Void = { allowed in
+                    guard allowed else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(str, forType: .string)
+                }
+                if confirm, let userdata {
+                    let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
+                    DispatchQueue.main.async { GhosttyRuntime.confirmClipboard(on: host, operation: .write, completion: write) }
+                } else if !confirm {
+                    write(true)
+                }
                 return
             }
         }
@@ -220,6 +254,34 @@ final class GhosttyRuntime: ObservableObject {
 // Runtime callbacks dispatch UI work to the main queue before entering here.
 @MainActor
 extension GhosttyRuntime {
+    enum ClipboardOperation { case paste, read, write }
+
+    static func confirmClipboard(on host: SurfaceHostView, operation: ClipboardOperation,
+                                 completion: @escaping (Bool) -> Void) {
+        guard let window = host.window, window.isKeyWindow, window.firstResponder === host,
+              window.attachedSheet == nil else {
+            completion(false)
+            return
+        }
+        let alert = NSAlert()
+        switch operation {
+        case .paste:
+            alert.messageText = "Paste into this terminal?"
+            alert.informativeText = "The clipboard contains text that could run commands immediately."
+        case .read:
+            alert.messageText = "Allow this terminal to read your clipboard?"
+            alert.informativeText = "The running program will receive your clipboard text, even over SSH."
+        case .write:
+            alert.messageText = "Allow this terminal to replace your clipboard?"
+            alert.informativeText = "The running program wants to copy text to your Mac."
+        }
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: operation == .paste ? "Paste" : "Allow")
+        alert.beginSheetModal(for: window) { response in
+            completion(response == .alertSecondButtonReturn && host.window === window)
+        }
+    }
+
     // MARK: - Split & close routing
 
     /// Interactive actions require a visible surface. Close and title
@@ -296,7 +358,7 @@ extension GhosttyRuntime {
         // Respect a user rename — once the user double-clicks-renames a tab,
         // OSC titles from the shell shouldn't clobber the new name.
         if session.titleLocked { return }
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = TerminalContent.title(title)
         guard !trimmed.isEmpty else { return }
         // Debounce: shells (zsh themes, oh-my-zsh) often fire multiple OSC 0/2
         // sequences in quick succession on every prompt — one for `user@host`,

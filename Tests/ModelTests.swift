@@ -127,3 +127,19 @@ extension ModelTests {
         }
     }
 }
+
+extension ModelTests {
+    func testTerminalLinksRequireSupportedSchemes() {
+        for link in ["https://example.test", "HTTP://example.test", "ssh://alex@example.test:22", "mailto:alex@example.test"] {
+            XCTAssertNotNil(TerminalContent.link(link), link)
+        }
+        for link in ["file:///tmp/document", "/tmp/file", "custom:doc", "javascript:void(0)", "https:", "ssh://example.test/path"] {
+            XCTAssertNil(TerminalContent.link(link), link)
+        }
+    }
+
+    func testTerminalTitlesAreSingleLineAndBounded() {
+        XCTAssertEqual(TerminalContent.title(" Work\n\u{202e}👩‍💻\t"), "Work👩‍💻")
+        XCTAssertEqual(TerminalContent.title(String(repeating: "a", count: 1000)).count, 512)
+    }
+}
