@@ -34,7 +34,22 @@ final class ConnectionStore {
     /// Every saved connection that exists anywhere, identified by
     /// `SavedConnection.id`. Reused across workspaces (one record, many
     /// references).
-    private(set) var allConnections: [SavedConnection] = []
+    private(set) var allConnections: [SavedConnection] = [] {
+        didSet { indicesByID = nil }
+    }
+
+    // Build once per edit, including bulk migration. As with first(where:),
+    // the first occurrence wins if an old file contains duplicate IDs.
+    private var indicesByID: [UUID: Int]?
+
+    private func resolve(_ ref: WorkspaceConnectionRef) -> SavedConnection? {
+        if indicesByID == nil {
+            indicesByID = Dictionary(allConnections.indices.map { (allConnections[$0].id, $0) },
+                                     uniquingKeysWith: { first, _ in first })
+        }
+        guard let index = indicesByID?[ref.connectionID] else { return nil }
+        return allConnections[index]
+    }
 
     // MARK: - Per-workspace state
 
@@ -70,8 +85,9 @@ final class ConnectionStore {
     func wouldCreateCycle(moving folderID: UUID, into targetID: UUID?) -> Bool {
         guard let targetID else { return false }
         var current: UUID? = targetID
+        var visited = Set<UUID>()
         while let cur = current {
-            if cur == folderID { return true }
+            if cur == folderID || !visited.insert(cur).inserted { return true }
             current = folders.first(where: { $0.id == cur })?.parentID
         }
         return false
@@ -82,9 +98,7 @@ final class ConnectionStore {
     /// `allConnections` for cross-workspace management.)
     var connections: [SavedConnection] {
         let refs = refsByWorkspace[activeWorkspaceID()] ?? []
-        return refs.compactMap { ref in
-            allConnections.first(where: { $0.id == ref.connectionID })
-        }
+        return refs.compactMap(resolve)
     }
 
     /// Active-workspace connections that aren't placed in any folder.
@@ -92,7 +106,7 @@ final class ConnectionStore {
         let refs = refsByWorkspace[activeWorkspaceID()] ?? []
         return refs
             .filter { $0.folderID == nil }
-            .compactMap { ref in allConnections.first(where: { $0.id == ref.connectionID }) }
+            .compactMap(resolve)
     }
 
     /// Active-workspace connections placed in the given folder.
@@ -100,7 +114,7 @@ final class ConnectionStore {
         let refs = refsByWorkspace[activeWorkspaceID()] ?? []
         return refs
             .filter { $0.folderID == folderID }
-            .compactMap { ref in allConnections.first(where: { $0.id == ref.connectionID }) }
+            .compactMap(resolve)
     }
 
     func folder(with id: UUID) -> ConnectionFolder? {
@@ -398,6 +412,7 @@ final class ConnectionStore {
         }
 
         var legacyIDs: [UUID] = []
+        var known = Set(allConnections.map(\.id))
         for id in workspaceIDs {
             foldersByWorkspace[id] = []
             refsByWorkspace[id] = []
@@ -422,7 +437,7 @@ final class ConnectionStore {
             for var record in records {
                 refs.append(WorkspaceConnectionRef(connectionID: record.id, folderID: record.folderID))
                 record.folderID = nil
-                if !allConnections.contains(where: { $0.id == record.id }) {
+                if known.insert(record.id).inserted {
                     allConnections.append(record)
                 }
             }

@@ -79,3 +79,38 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertEqual(load().connections.map(\.id), [recordID])
     }
 }
+
+extension ConnectionStoreTests {
+    func testIndexTracksUpdatesAndRemovals() throws {
+        _ = try workspaceFile(workspace)
+        let store = load()
+        let first = SavedConnection(name: "First", host: "one.test", user: "alex")
+        var second = SavedConnection(name: "Second", host: "two.test", user: "alex")
+        store.add(first)
+        XCTAssertEqual(store.connections, [first])
+        store.add(second)
+        store.moveConnection(second.id, toFolder: nil, at: 0)
+        XCTAssertEqual(store.rootConnections, [second, first])
+        second.name = "Changed"
+        store.update(second)
+        XCTAssertEqual(store.filtered(by: "CHANGED"), [second])
+        store.remove(first)
+        XCTAssertEqual(store.connections, [second])
+        store.removeFromAllWorkspaces(second)
+        XCTAssertTrue(store.connections.isEmpty)
+    }
+
+    func testDanglingReferencesAndCyclicFolderParents() throws {
+        let a = UUID()
+        let b = UUID()
+        let json = """
+        {"version":3,"folders":[{"id":"\(a)","name":"A","parentID":"\(b)"},
+        {"id":"\(b)","name":"B","parentID":"\(a)"}],"refs":[{"connectionID":"\(recordID)"}]}
+        """
+        try Data(json.utf8).write(to: workspaceFile(workspace))
+        let store = load()
+        XCTAssertTrue(store.connections.isEmpty)
+        XCTAssertTrue(store.wouldCreateCycle(moving: UUID(), into: a))
+        XCTAssertFalse(store.wouldCreateCycle(moving: a, into: nil))
+    }
+}

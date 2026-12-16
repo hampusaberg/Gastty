@@ -24,7 +24,7 @@ for data loss and credential exposure.**
 | ID / status | Location | Problem → fix | Expected impact / risk |
 |---|---|---|---|
 | M1 Done | SavedConnections/ConnectionStore.swift:369–417,495–551 | With no global file the migration overwrites unreadable or v3 workspaces with empty v3 data. Interrupted migration can replace v2 before a successful global write. Read v1 arrays and v2 including missing isJumphost, commit global first and preserve invalid files. Explicit edits back up unreadable formats before replacement. | Keep the only copy of connection records. Medium, exercise partial failure and relaunch with temporary files. |
-| M2 Planned | SavedConnections/ConnectionStore.swift:71–112, SavedConnections/QuickConnectPanel.swift:192 | Every filter resolves every ref by linear scan. Folder ancestry also runs forever on a pre-existing cycle. Index by ID and bound traversal. | Preserve ref order and skip missing IDs. Medium, verify invalidation on record edits and removal. |
+| M2 Done | SavedConnections/ConnectionStore.swift:71–112, SavedConnections/QuickConnectPanel.swift:192 | Every filter resolves every ref by linear scan. Folder ancestry also runs forever on a pre-existing cycle. Index by ID and bound traversal. | Preserve ref order and skip missing IDs. Medium, verify invalidation on record edits and removal. |
 | M3 Planned | Search/SearchBar.swift:95–115, TerminalWindowController.swift:351,521 | Dismiss leaves keyboard focus in limbo, switching tabs leaves Find attached to a detached surface, reactivation steals field focus. End search on detach and respect field editors. | Predictable typing after Escape and app switching. Medium, verify responder changes. |
 | M4 Planned | TabBar/TabBarView.swift:151,380,494–548, TabBar/TabItemView.swift:125 | Common-mode 60 Hz timer survives lost mouse-up. Animation completion can reinsert a closed tab and share constraints with the next drag. Scope cleanup to each drag. | No orphan timer or stale tabs. Medium, exercise cancellation and overlapping drags. |
 | M5 Deferred | SavedConnections/CredentialStore.swift:60–98, SavedConnections/CredentialsWindowController.swift:115–135,185 | Table rendering requests password data synchronously. Writes and deletes discard Keychain status. Use asynchronous metadata-only checks, surface failures and commit UI changes after success. | Avoid stalled scrolling and false saves. Medium, test locked/denied access with a disposable signed keychain before changing credential semantics. SSH work is separate. |
@@ -47,3 +47,16 @@ No persistent strong cycle was established in the inspected session, split paren
 view delegate or monitor links. The main recurring timer found belongs to tab
 dragging. Programmatic-only coder traps and the short-circuited focus candidate
 unwrap in Session.swift:189 have no demonstrated failure path.
+
+## Measurements
+
+* On arm64, Xcode 26.6, Swift 6.3.3, `scripts/benchmark-connections.sh dbd136c`
+  and `scripts/benchmark-connections.sh` compile with -O and time 21 warm filters
+  per synthetic workspace in reverse reference order. Median milliseconds before
+  → after were 0.189 → 0.112 at 100 records, 15.473 → 0.845 at 1,000 and
+  380.629 → 3.058 at 5,000. The benchmark excludes decoding, first index
+  construction and table rendering. The index adds O(n) storage.
+* In an isolated Debug AppKit harness, compare the first leaf's superview
+  identity before and after each of 100 calls to activateTab(at: 0) on
+  a two-pane active tab. Q7 reduced replacements from 100 to 0.
+  This counts view rebuilds, not frame time.
