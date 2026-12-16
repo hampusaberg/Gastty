@@ -40,14 +40,13 @@ final class SearchBar: NSView, NSTextFieldDelegate {
 
         // Previous → down chevron, next → up chevron (per user's spatial
         // preference; left/right felt wrong for a list of matches).
-        configure(button: prevButton, symbol: "chevron.down", action: #selector(findPrevious(_:)))
-        configure(button: nextButton, symbol: "chevron.up", action: #selector(findNext(_:)))
-        configure(button: closeButton, symbol: "xmark", action: #selector(close(_:)))
+        configure(button: prevButton, symbol: "chevron.down", label: "Previous match", action: #selector(findPrevious(_:)))
+        configure(button: nextButton, symbol: "chevron.up", label: "Next match", action: #selector(findNext(_:)))
+        configure(button: closeButton, symbol: "xmark", label: "Close Find", action: #selector(close(_:)))
 
         NSLayoutConstraint.activate([
             searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             searchField.centerYAnchor.constraint(equalTo: centerYAnchor),
-            searchField.widthAnchor.constraint(equalToConstant: 200),
 
             countLabel.leadingAnchor.constraint(equalTo: searchField.trailingAnchor, constant: 6),
             countLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -73,10 +72,11 @@ final class SearchBar: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func configure(button: NSButton, symbol: String, action: Selector) {
+    private func configure(button: NSButton, symbol: String, label: String, action: Selector) {
         button.bezelStyle = .regularSquare
         button.isBordered = false
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        button.toolTip = label
         button.imagePosition = .imageOnly
         button.target = self
         button.action = action
@@ -93,6 +93,7 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     }
 
     func present(over surface: SurfaceHostView, initialQuery: String? = nil) {
+        if self.surface !== surface, !isHidden { dismiss(restoreFocus: false) }
         self.surface = surface
         searchField.stringValue = initialQuery ?? ""
         total = 0
@@ -103,7 +104,8 @@ final class SearchBar: NSView, NSTextFieldDelegate {
         sendSearchAction(needle: searchField.stringValue)
     }
 
-    func dismiss() {
+    func dismiss(restoreFocus: Bool = true) {
+        let host = surface
         if let surface = surface?.surface {
             invokeBindingAction("end_search", on: surface)
         }
@@ -112,6 +114,9 @@ final class SearchBar: NSView, NSTextFieldDelegate {
         searchField.stringValue = ""
         total = 0
         selected = 0
+        if restoreFocus, let host, let window, host.window === window {
+            window.makeFirstResponder(host)
+        }
     }
 
     // MARK: - Driving libghostty

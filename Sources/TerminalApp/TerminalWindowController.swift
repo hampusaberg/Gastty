@@ -345,6 +345,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - Surface plumbing
 
     private func installSurfaceView(for session: Session) {
+        if !searchBar.isHidden { searchBar.dismiss(restoreFocus: false) }
         NSLayoutConstraint.deactivate(activeSurfaceConstraints)
         surfaceContainer.subviews.forEach { $0.removeFromSuperview() }
         let view = session.renderTreeView()
@@ -370,6 +371,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - Search
 
     func showSearchBar(for host: SurfaceHostView) {
+        guard host.window === window, host.session === tabBar.activeSession else { return }
         searchBar.present(over: host)
     }
 
@@ -515,6 +517,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// so the libghostty focus state is always synced with what the
     /// user sees.
     func refreshSurfaceFocus() {
+        // AppKit uses a shared field editor for Find and inline tab renaming.
+        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor { return }
         guard let active = tabBar.activeSession else { return }
         if let surface = active.activeSurface.surface {
             ghostty_surface_set_focus(surface, true)
