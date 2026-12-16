@@ -121,6 +121,8 @@ for host in "${stale_hosts[@]}"; do
     printf '  ControlMaster %s\n' "${host#stale-}" >> "$TEST_HOME/.ssh/config"
 done
 start password debian bash password
+start password-separate debian bash password
+start local-command alpine ash
 cat >> "$TEST_HOME/.ssh/config" <<CONFIG
 Host master
   ControlMaster yes
@@ -131,9 +133,12 @@ Host shared
 Host stale-*
   ControlPath $TEST_HOME/%n.socket
   ControlPersist 30s
-Host separate
+Host separate password-separate
   ControlPath none
-Host password
+Host local-command
+  PermitLocalCommand yes
+  LocalCommand echo ran >> $TEST_HOME/local-command
+Host password password-separate
   PubkeyAuthentication no
   PreferredAuthentications password
 Host via-jump
@@ -244,10 +249,15 @@ login shared auto xterm-ghostty 1
 login shared install xterm-ghostty 1
 login shared auto xterm-ghostty 0
 /usr/bin/ssh -F "$TEST_HOME/.ssh/config" -o ControlMaster=no -O exit shared
-docker exec "$(cat "$TEST_HOME/password.id")" cat /etc/ssh/ssh_host_ed25519_key.pub |
-    ssh-keygen -lf - | awk '{print $2}' > "$TEST_HOME/expected-fingerprint"
-GASTTY_PROMPT_PORT=fixture GASTTY_PROMPT_KEY=fixture SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$TEST_HOME/askpass" \
-    login password provider xterm-ghostty 1
+native_login() {
+    docker exec "$(cat "$TEST_HOME/$1.id")" cat /etc/ssh/ssh_host_ed25519_key.pub |
+        ssh-keygen -lf - | awk '{print $2}' > "$TEST_HOME/expected-fingerprint"
+    : > "$TEST_HOME/prompts"
+    : > "$TEST_HOME/completions"
+    GASTTY_PROMPT_PORT=fixture GASTTY_PROMPT_KEY=fixture SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$TEST_HOME/askpass" \
+        login "$1" provider "$2" "$3"
+}
+native_login password xterm-ghostty 1
 [[ $(wc -l < "$TEST_HOME/host-confirmations") -eq 1 ]]
 echo "PASS first contact asked for the full expected fingerprint"
 [[ -s $TEST_HOME/completions ]]
@@ -255,9 +265,15 @@ echo "PASS saved session signalled successful authentication"
 [[ $(wc -l < "$TEST_HOME/prompts") -eq 1 ]]
 [[ $(wc -l < "$TEST_HOME/providers") -ge 4 ]]
 echo "PASS fake -I provider reached probe and session, SSH_ASKPASS prompted once"
-for host in master separate final shared "${stale_hosts[@]}" password; do
+native_login password-separate xterm-ghostty 1
+[[ $(wc -l < "$TEST_HOME/prompts") -eq 2 && ! -s $TEST_HOME/completions ]]
+echo "PASS ControlPath none kept native askpass available for both authentications"
+native_login local-command xterm-256color 0
+[[ $(cat "$TEST_HOME/local-command") == ran && ! -s $TEST_HOME/completions ]]
+echo "PASS user LocalCommand ran once"
+for host in master separate final shared "${stale_hosts[@]}" password password-separate local-command; do
     expected=1
-    if [[ $host == separate || $host == final ]]; then expected=2; fi
+    if [[ $host == separate || $host == password-separate || $host == final ]]; then expected=2; fi
     count=$(docker logs "$(cat "$TEST_HOME/$host.id")" 2>&1 | grep -c 'Accepted ')
     [[ $count == "$expected" ]] || { echo "FAIL $host had $count authentications" >&2; exit 1; }
     echo "PASS $host authentications=$count"

@@ -347,8 +347,7 @@ final class SecurityKeysWindow: NSWindowController {
         if verifying, server.route.isEmpty, let selector = primary?.selector {
             environment["KEYCHAIN_CERTIFICATES"] = selector
         }
-        let finish = ["-o", "PermitLocalCommand=yes", "-o", #"LocalCommand=exec "$SSH_ASKPASS" --gastty authenticated"#]
-        let result = try await KeyCommandRunner().run(args[0], finish + args.dropFirst(), input: input,
+        let result = try await KeyCommandRunner().run(args[0], Array(args.dropFirst()), input: input,
                                                        timeout: 115, environment: environment) { session.targetPID = $0 }
         if session.cancelled { throw CancellationError() }
         return result

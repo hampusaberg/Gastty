@@ -12,8 +12,7 @@ fi
 
 export TERM=xterm-256color
 options=()
-# Only the destination signals success. A ProxyJump child must keep the
-# prompt channel available for the next hop.
+native_askpass=
 if [[ -n ${GASTTY_PROMPT_PORT-} && -n ${GASTTY_PROMPT_KEY-} && -n ${SSH_ASKPASS-} ]]; then
     # Keep stricter host policies. Even if the config normally accepts new
     # hosts automatically, require confirmation before offering a saved password.
@@ -22,7 +21,7 @@ if [[ -n ${GASTTY_PROMPT_PORT-} && -n ${GASTTY_PROMPT_KEY-} && -n ${SSH_ASKPASS-
         yes|true) options+=(-o StrictHostKeyChecking=yes) ;;
         *) options+=(-o StrictHostKeyChecking=ask) ;;
     esac
-    options+=(-o PermitLocalCommand=yes -o 'LocalCommand=exec "$SSH_ASKPASS" --gastty authenticated')
+    native_askpass=$SSH_ASKPASS
 fi
 if [[ $mode != shell || $features == *,ssh-env,* ]]; then
     export COLORTERM=truecolor
@@ -206,5 +205,10 @@ if [[ $key && $status -lt 128 ]]; then
 fi
 if [[ $dir ]] || { [[ $master == true || $master == ask ]] && live_socket "$socket"; }; then
     options+=(-o ControlMaster=no)
+fi
+# Only expire prompts early when the login can reuse our private master.
+# With ControlPath none the login must authenticate again after setup.
+if [[ $native_askpass && $dir ]] && live_socket "$socket"; then
+    "$native_askpass" --gastty authenticated
 fi
 command "$ssh_bin" "${options[@]}" "$@"
