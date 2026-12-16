@@ -1,0 +1,185 @@
+{
+  "date": "2026-12-17T00:46:53+0100",
+  "machine": {
+    "chip": "Apple M5",
+    "memory_bytes": 17179869184,
+    "macOS": "27.2",
+    "build": "26B123",
+    "power": "Now drawing from 'AC Power'"
+  },
+  "metrics": [
+    "launch",
+    "idle",
+    "ten",
+    "throughput",
+    "scrollback",
+    "latency"
+  ],
+  "runs": 1,
+  "layout": "windows",
+  "can_post": false,
+  "settle_s": 2,
+  "idle_s": 10,
+  "apps": [
+    {
+      "name": "Gastty",
+      "id": "com.hampusaberg.Gastty",
+      "executable": "$REPO/build/Build/Products/Release/Gastty.app/Contents/MacOS/Gastty",
+      "version": "0.7.10",
+      "build": "20",
+      "trials": [
+        {
+          "values": {
+            "window_ms": 210.64487499999984,
+            "prompt_ms": 216.5943749999999,
+            "one_rss_MiB": 86.65625,
+            "one_physical_MiB": 172.1260528564453,
+            "one_threads": 13.0,
+            "one_cpu_pct": 0.977403980880341,
+            "one_idle_wakeups_s": 27.875325110653616,
+            "seq_s": 1.1954760551452637,
+            "after_1M_MiB": 100.109375,
+            "growth_MiB": 13.453125,
+            "cat_s": 1.0575048923492432,
+            "fifo_pixel_ms": 31.66716700000194,
+            "windows10_rss_MiB": 1023.859375,
+            "windows10_physical_MiB": 1692.4326553344727,
+            "windows10_threads": 127.0,
+            "windows10_cpu_pct": 7.86055253106137,
+            "windows10_idle_wakeups_s": 453.28687774606084
+          },
+          "errors": [],
+          "pids": [
+            56650,
+            58082,
+            58088,
+            58094,
+            58100,
+            58106,
+            58114,
+            58121,
+            58127,
+            58133,
+            58140
+          ],
+          "grid_at_prompt": "111 31"
+        }
+      ],
+      "summary": {
+        "window_ms": {
+          "n": 1,
+          "median": 210.64487499999984,
+          "p90": 210.64487499999984,
+          "stddev": 0.0
+        },
+        "prompt_ms": {
+          "n": 1,
+          "median": 216.5943749999999,
+          "p90": 216.5943749999999,
+          "stddev": 0.0
+        },
+        "one_rss_MiB": {
+          "n": 1,
+          "median": 86.65625,
+          "p90": 86.65625,
+          "stddev": 0.0
+        },
+        "one_physical_MiB": {
+          "n": 1,
+          "median": 172.1260528564453,
+          "p90": 172.1260528564453,
+          "stddev": 0.0
+        },
+        "one_threads": {
+          "n": 1,
+          "median": 13.0,
+          "p90": 13.0,
+          "stddev": 0.0
+        },
+        "one_cpu_pct": {
+          "n": 1,
+          "median": 0.977403980880341,
+          "p90": 0.977403980880341,
+          "stddev": 0.0
+        },
+        "one_idle_wakeups_s": {
+          "n": 1,
+          "median": 27.875325110653616,
+          "p90": 27.875325110653616,
+          "stddev": 0.0
+        },
+        "seq_s": {
+          "n": 1,
+          "median": 1.1954760551452637,
+          "p90": 1.1954760551452637,
+          "stddev": 0.0
+        },
+        "after_1M_MiB": {
+          "n": 1,
+          "median": 100.109375,
+          "p90": 100.109375,
+          "stddev": 0.0
+        },
+        "growth_MiB": {
+          "n": 1,
+          "median": 13.453125,
+          "p90": 13.453125,
+          "stddev": 0.0
+        },
+        "cat_s": {
+          "n": 1,
+          "median": 1.0575048923492432,
+          "p90": 1.0575048923492432,
+          "stddev": 0.0
+        },
+        "fifo_pixel_ms": {
+          "n": 1,
+          "median": 31.66716700000194,
+          "p90": 31.66716700000194,
+          "stddev": 0.0
+        },
+        "windows10_rss_MiB": {
+          "n": 1,
+          "median": 1023.859375,
+          "p90": 1023.859375,
+          "stddev": 0.0
+        },
+        "windows10_physical_MiB": {
+          "n": 1,
+          "median": 1692.4326553344727,
+          "p90": 1692.4326553344727,
+          "stddev": 0.0
+        },
+        "windows10_threads": {
+          "n": 1,
+          "median": 127.0,
+          "p90": 127.0,
+          "stddev": 0.0
+        },
+        "windows10_cpu_pct": {
+          "n": 1,
+          "median": 7.86055253106137,
+          "p90": 7.86055253106137,
+          "stddev": 0.0
+        },
+        "windows10_idle_wakeups_s": {
+          "n": 1,
+          "median": 453.28687774606084,
+          "p90": 453.28687774606084,
+          "stddev": 0.0
+        }
+      },
+      "warmup": {
+        "values": {
+          "window_ms": 327.18375,
+          "prompt_ms": 356.7394169999999
+        },
+        "errors": [],
+        "pids": [
+          56643
+        ],
+        "grid_at_prompt": "111 31"
+      }
+    }
+  ]
+}
