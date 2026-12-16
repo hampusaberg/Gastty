@@ -84,6 +84,7 @@ targets:
     sources:
       - Tests
       - Sources/TerminalApp/Splits/SplitGeometry.swift
+      - Sources/TerminalApp/Splits/HalfSplitView.swift
       - Sources/TerminalApp/KeyEventText.swift
       - Sources/TerminalApp/Settings/AppSettings.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift

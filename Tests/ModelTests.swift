@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 final class ModelTests: XCTestCase {
@@ -74,5 +75,43 @@ extension ModelTests {
         XCTAssertEqual(SplitGeometry.clampedRatio(0.5, total: 401), 0.5)
         XCTAssertEqual(SplitGeometry.clampedRatio(-0.2, total: 159), 0)
         XCTAssertEqual(SplitGeometry.clampedRatio(1.2, total: 159), 1)
+    }
+
+    @MainActor
+    func testDividerDragStartsAtVisibleMinimumAfterResize() {
+        let split = HalfSplitView(frame: NSRect(x: 0, y: 0, width: 800, height: 800))
+        let first = NSView()
+        split.setChildren(first: first, second: NSView())
+        var updates: [Double] = []
+        split.onRatioChanged = { updates.append($0) }
+        split.targetRatio = 0.1
+        split.layoutSubtreeIfNeeded()
+        XCTAssertEqual(first.frame.width, 80)
+
+        split.setFrameSize(NSSize(width: 400, height: 400))
+        split.layoutSubtreeIfNeeded()
+        XCTAssertEqual(first.frame.width, 80)
+        split.beginDividerDrag(at: NSPoint(x: 80, y: 50))
+        split.updateDividerDrag(at: NSPoint(x: 100, y: 50))
+        split.layoutSubtreeIfNeeded()
+        XCTAssertEqual(first.frame.width, 100)
+        XCTAssertEqual(updates, [0.25])
+
+        split.isVertical = false
+        split.targetRatio = 0.9
+        split.layoutSubtreeIfNeeded()
+        XCTAssertEqual(first.frame.height, 320)
+        split.beginDividerDrag(at: NSPoint(x: 50, y: 80))
+        split.updateDividerDrag(at: NSPoint(x: 50, y: 100))
+        split.layoutSubtreeIfNeeded()
+        XCTAssertEqual(first.frame.height, 300)
+        XCTAssertEqual(updates, [0.25, 0.75])
+
+        split.setFrameSize(NSSize(width: 400, height: 160))
+        split.beginDividerDrag(at: NSPoint(x: 50, y: 80))
+        split.updateDividerDrag(at: NSPoint(x: 50, y: 30))
+        split.layoutSubtreeIfNeeded()
+        XCTAssertEqual(first.frame.height, 80)
+        XCTAssertEqual(updates.last, 0.5)
     }
 }
