@@ -83,6 +83,7 @@ if [ -d "$SRC_RES/terminfo/78" ]; then
 fi
 if [ -d "$SRC_RES/ghostty/shell-integration" ]; then
   cp -R "$SRC_RES/ghostty/shell-integration" "$RES_OUT/ghostty/"
+  python3 "$ROOT/scripts/adapt-ssh.py" "$RES_OUT/ghostty/shell-integration"
 fi
 if [ -d "$SRC_RES/ghostty/themes" ]; then
   cp -R "$SRC_RES/ghostty/themes" "$RES_OUT/ghostty/"

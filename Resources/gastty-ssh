@@ -1,0 +1,95 @@
+#!/bin/bash
+# Runs locally under macOS Bash 3.2, from both saved sessions and Ghostty's
+# interactive shell functions. Only the fixed sh command below runs remotely.
+mode=$1
+shift
+features=,${GHOSTTY_SHELL_FEATURES-},
+if [[ $mode == shell && $features != *,ssh-env,* && $features != *,ssh-terminfo,* ]]; then
+    exec ssh "$@"
+fi
+
+export TERM=xterm-256color
+options=()
+if [[ $mode != shell || $features == *,ssh-env,* ]]; then
+    export COLORTERM=truecolor
+    options+=(-o 'SendEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION')
+fi
+if [[ $mode == xterm || ( $mode == shell && $features != *,ssh-terminfo,* ) || ! -t 0 ]]; then
+    exec ssh "${options[@]}" "$@"
+fi
+
+# Only probe ordinary logins. In particular never append a command to another
+# command, run it twice, consume piped input, or probe a tunnel or subsystem.
+# Omit -t from the probe even when the real login (e.g. ProxyJump) needs it.
+probe=()
+while getopts ':46AaCqvXxYytF:i:J:l:o:p:' flag; do
+    case $flag in
+        t) ;;
+        F|i|J|l|o|p) probe+=("-$flag" "$OPTARG") ;;
+        '?'|:) exec ssh "${options[@]}" "$@" ;;
+        *) probe+=("-$flag") ;;
+    esac
+done
+if [[ $OPTIND != $# || ${!OPTIND} == -* ]]; then
+    exec ssh "${options[@]}" "$@"
+fi
+probe+=(-- "${!OPTIND}")
+
+# Resolve aliases locally. Include port and route so forwarded ports and hosts
+# behind different jump servers never share an installation result.
+target=$(ssh -G "$@" 2>/dev/null | /usr/bin/awk '
+    /^(user|hostname|port|proxyjump|proxycommand) / {print}
+    /^(localcommand|remotecommand) / || /^sessiontype (none|subsystem)/ || /^requesttty (no|false)/ ||
+    /^stdinnull yes/ || /^forkafterauthentication yes/ {exit 1}
+')
+if [[ $? != 0 || ! $target ]]; then
+    exec ssh "${options[@]}" "$@"
+fi
+
+cache="$HOME/Library/Caches/com.hampusaberg.Gastty/ssh"
+key=$(/usr/bin/openssl dgst -sha256 <<< "$target")
+entry="$cache/$key"
+now=$(/bin/date +%s)
+if [[ $mode != install && -f $entry ]] && read -r term expires < "$entry" &&
+    [[ $expires =~ ^[0-9]+$ && $expires -gt $now ]]; then
+    [[ $term == xterm-ghostty ]] && export TERM=xterm-ghostty
+    exec ssh "${options[@]}" "$@"
+fi
+
+# Like Ghostty, use one authenticated connection for setup and login. Keep
+# stderr attached for host-key and password prompts. Reuse it even on fallback.
+if ! info=$(/usr/bin/infocmp -x xterm-ghostty 2>/dev/null) ||
+    ! dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX); then
+    exec ssh "${options[@]}" "$@"
+fi
+trap '/bin/rm -f "$dir/socket"; /bin/rmdir "$dir"' EXIT
+options+=(-o "ControlPath=$dir/socket")
+# Pass a single quoted argument to sh, including on fish and csh. A marker
+# avoids treating a forced command's zero exit status as a successful install.
+# Keep this on one line for csh. Some older tic versions return success
+# despite a write error, so confirm the result when infocmp is available.
+setup='exec 2>/dev/null; infocmp xterm-ghostty >/dev/null || '
+setup+='{ command -v tic >/dev/null && mkdir -p "$HOME/.terminfo" && '
+setup+='tic -x -o "$HOME/.terminfo" - >/dev/null && '
+setup+='if command -v infocmp >/dev/null; then infocmp xterm-ghostty >/dev/null; fi; }'
+# Drop infocmp's comment containing the local path before uploading.
+result=$(ssh "${options[@]}" -T -o ControlMaster=yes -o ControlPersist=5s \
+    -o ClearAllForwardings=yes "${probe[@]}" "sh -c '$setup && echo gastty-terminfo-ok'" \
+    <<< "${info#*$'\n'}")
+status=$?
+if [[ $status == 255 && ! -S $dir/socket ]]; then
+    # Connection or authentication failed. Don't prompt all over again.
+    exit 255
+fi
+
+ttl=86400
+if [[ $status == 0 && $result == *gastty-terminfo-ok ]]; then
+    export TERM=xterm-ghostty
+    ttl=$((30 * 86400))
+fi
+# Per-target files, atomically replaced. Cache errors must never block login.
+if [[ $key && $status != 255 ]] && /bin/mkdir -p "$cache" 2>/dev/null; then
+    (umask 077; printf '%s %s\n' "$TERM" "$((now + ttl))" > "$entry.$$" &&
+        /bin/mv -f "$entry.$$" "$entry") 2>/dev/null
+fi
+ssh "${options[@]}" "$@"

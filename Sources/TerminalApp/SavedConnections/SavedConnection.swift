@@ -35,13 +35,27 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     /// `identityFile` at launch time.
     var credentialID: UUID?
 
+    enum Compatibility: String, Codable, CaseIterable {
+        case auto, xterm, install
+
+        var title: String {
+            switch self {
+            case .auto: return "Automatic"
+            case .xterm: return "Always use xterm-256color"
+            case .install: return "Check on every login"
+            }
+        }
+    }
+
+    /// Missing in older records, which default to automatic negotiation.
+    var compatibility: Compatibility?
+
     /// What we show in the Quick Connect palette and tab title.
     var displayName: String {
         name.isEmpty ? "\(user)@\(host)" : name
     }
 
-    /// Argv-style command to spawn this session. Built so libghostty's PTY
-    /// runs `ssh` directly without going through a login shell.
+    /// Run the same local SSH launcher as the interactive shell hooks.
     ///
     /// The leading `env` is load-bearing: libghostty wraps our command as
     /// `/bin/bash -c "exec -l <cmd>"`, and bash's `exec -l` prepends a `-`
@@ -51,7 +65,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     /// `-s -s -h`, blowing up with "unknown exec flag -s" and killing the
     /// jumphost tunnel. Prefixing with `env` puts argv[0] back to `ssh`.
     var sshCommand: String {
-        var parts: [String] = ["env", "ssh"]
+        var parts: [String] = []
         // Keep idle connections alive — without these, a NAT/firewall on
         // the path (home router, corporate gateway, mobile carrier) will
         // silently drop the TCP flow after a few minutes of inactivity
@@ -86,8 +100,19 @@ struct SavedConnection: Identifiable, Codable, Hashable {
             // paste (and can cause other terminal-mode oddities).
             parts += ["-t", "-J", spec]
         }
-        parts.append("\(user)@\(host)")
-        return parts.joined(separator: " ")
+        parts += ["--", "\(user)@\(host)"]
+        // libghostty passes a command string to bash. Keep paths with spaces,
+        // quoted names and other user-entered values as single arguments.
+        let arguments = parts.map(Self.shellQuote).joined(separator: " ")
+        guard let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) else {
+            return "env TERM=xterm-256color ssh \(arguments)"
+        }
+        let mode = (compatibility ?? .auto).rawValue
+        return "env /bin/bash \(Self.shellQuote(helper)) \(mode) \(arguments)"
+    }
+
+    private static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// Build the SSH command, applying a credential's user and identity file

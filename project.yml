@@ -28,6 +28,8 @@ targets:
     platform: macOS
     sources:
       - path: Sources/TerminalApp
+      - path: Resources/gastty-ssh
+        buildPhase: resources
       - path: Resources/default.conf
         buildPhase: resources
       - path: Resources/AppIcon.icns

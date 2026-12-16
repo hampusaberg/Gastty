@@ -569,6 +569,7 @@ final class ConnectionEditor: NSObject {
                                               target: nil, action: nil)
     private let jumphostPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private var jumphostPickerRow: NSStackView?
+    private let compatibilityPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let credentialPicker = NSPopUpButton(frame: .zero, pullsDown: false)
 
     private let existing: SavedConnection?
@@ -611,6 +612,12 @@ final class ConnectionEditor: NSObject {
         Self.row(stack, label: "Identity file", field: identityField, value: existing?.identityFile ?? "")
         configureCredentialPicker(currentID: existing?.credentialID)
         Self.popupRow(stack, label: "Credential", popup: credentialPicker)
+        for mode in SavedConnection.Compatibility.allCases {
+            compatibilityPicker.addItem(withTitle: mode.title)
+            compatibilityPicker.lastItem?.representedObject = mode
+        }
+        compatibilityPicker.selectItem(withTitle: (existing?.compatibility ?? .auto).title)
+        Self.popupRow(stack, label: "Compatibility", popup: compatibilityPicker)
         configureFolderPopup(currentID: existing?.folderID)
         Self.popupRow(stack, label: "Folder", popup: folderPopup)
 
@@ -680,7 +687,7 @@ final class ConnectionEditor: NSObject {
         // resize the alert window — empty space below when off is fine.
         // Bumped to fit the workspaces picker too.
         let perWorkspaceRow: CGFloat = 22
-        let baseHeight: CGFloat = 450
+        let baseHeight: CGFloat = 480
         let extra = CGFloat(max(0, WorkspaceStore.shared.workspaces.count - 1)) * perWorkspaceRow
         stack.frame = NSRect(x: 0, y: 0, width: 380, height: baseHeight + extra)
         alert.accessoryView = stack
@@ -697,6 +704,7 @@ final class ConnectionEditor: NSObject {
             connection.port = port
             let identity = identityField.stringValue.trimmingCharacters(in: .whitespaces)
             connection.identityFile = identity.isEmpty ? nil : identity
+            connection.compatibility = compatibilityPicker.selectedItem?.representedObject as? SavedConnection.Compatibility
             connection.credentialID = credentialPicker.selectedItem?.representedObject as? UUID
             connection.folderID = folderPopup.selectedItem?.representedObject as? UUID
             connection.isJumphost = isJumphostCheckbox.state == .on

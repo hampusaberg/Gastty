@@ -23,6 +23,13 @@ final class GhosttyRuntime: ObservableObject {
     func unregister(surface host: SurfaceHostView) { liveSurfaces.remove(host) }
 
     private init() {
+        // Release libghostty prefers an inherited resources directory over
+        // bundle discovery. Always use our own shell hooks and terminfo,
+        // even when launched from another Ghostty terminal.
+        if let resources = Bundle.main.url(forResource: "ghostty", withExtension: nil) {
+            setenv("GHOSTTY_RESOURCES_DIR", resources.path, 1)
+        }
+
         // Initialize the global ghostty state. Must run once per process.
         let argc: UInt = 1
         var argv: [UnsafeMutablePointer<CChar>?] = [strdup("Gastty")]
