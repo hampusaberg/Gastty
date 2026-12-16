@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OSLog
 
 /// Process-wide store of saved connections + per-workspace folders.
 ///
@@ -163,9 +164,8 @@ final class ConnectionStore {
             var refs = refsByWorkspace[wsID] ?? []
             refs.append(WorkspaceConnectionRef(connectionID: record.id, folderID: nil))
             refsByWorkspace[wsID] = refs
-            saveWorkspace(wsID)
         }
-        saveGlobal()
+        persist(targets, globalChanged: true)
         notify()
     }
 
@@ -176,7 +176,7 @@ final class ConnectionStore {
         var record = connection
         record.folderID = nil
         allConnections[idx] = record
-        saveGlobal()
+        persist(globalChanged: true)
         notify()
     }
 
@@ -189,12 +189,12 @@ final class ConnectionStore {
         var refs = refsByWorkspace[activeID] ?? []
         refs.removeAll { $0.connectionID == connection.id }
         refsByWorkspace[activeID] = refs
-        saveWorkspace(activeID)
 
-        if workspaces(for: connection.id).isEmpty {
+        let deleteRecord = workspaces(for: connection.id).isEmpty
+        if deleteRecord {
             allConnections.removeAll { $0.id == connection.id }
-            saveGlobal()
         }
+        persist([activeID], globalChanged: deleteRecord)
         notify()
     }
 
@@ -202,15 +202,12 @@ final class ConnectionStore {
     /// from the global list. Used by the Connections settings when the
     /// user explicitly deletes a connection.
     func removeFromAllWorkspaces(_ connection: SavedConnection) {
-        for wsID in refsByWorkspace.keys {
-            if var refs = refsByWorkspace[wsID], refs.contains(where: { $0.connectionID == connection.id }) {
-                refs.removeAll { $0.connectionID == connection.id }
-                refsByWorkspace[wsID] = refs
-                saveWorkspace(wsID)
-            }
+        let targets = workspaces(for: connection.id)
+        for wsID in targets {
+            refsByWorkspace[wsID]?.removeAll { $0.connectionID == connection.id }
         }
         allConnections.removeAll { $0.id == connection.id }
-        saveGlobal()
+        persist(targets, globalChanged: true)
         notify()
     }
 
@@ -236,7 +233,7 @@ final class ConnectionStore {
         }
         refs.insert(moved, at: insertion)
         refsByWorkspace[wsID] = refs
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
     }
 
@@ -253,14 +250,13 @@ final class ConnectionStore {
             var refs = refsByWorkspace[wsID] ?? []
             refs.append(WorkspaceConnectionRef(connectionID: connectionID, folderID: nil))
             refsByWorkspace[wsID] = refs
-            saveWorkspace(wsID)
         }
         for wsID in toRemove {
             var refs = refsByWorkspace[wsID] ?? []
             refs.removeAll { $0.connectionID == connectionID }
             refsByWorkspace[wsID] = refs
-            saveWorkspace(wsID)
         }
+        persist(toAdd.union(toRemove))
         notify()
     }
 
@@ -273,7 +269,7 @@ final class ConnectionStore {
         var folders = foldersByWorkspace[wsID] ?? []
         folders.append(folder)
         foldersByWorkspace[wsID] = folders
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
         return folder
     }
@@ -284,7 +280,7 @@ final class ConnectionStore {
               let idx = folders.firstIndex(where: { $0.id == folderID }) else { return }
         folders[idx].name = name
         foldersByWorkspace[wsID] = folders
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
     }
 
@@ -306,7 +302,7 @@ final class ConnectionStore {
             }
             refsByWorkspace[wsID] = refs
         }
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
     }
 
@@ -327,7 +323,7 @@ final class ConnectionStore {
         }
         folders.insert(folder, at: insertion)
         foldersByWorkspace[wsID] = folders
-        saveWorkspace(wsID)
+        persist([wsID])
         notify()
     }
 
@@ -336,6 +332,10 @@ final class ConnectionStore {
     private let directory: URL?
     private let activeWorkspaceID: () -> UUID
     private var protectedFiles: Set<URL> = []
+
+    // Includes unmigrated legacy workspaces and any edits awaiting a retry.
+    private var pendingWorkspaces: Set<UUID> = []
+    private var globalNeedsSave = false
 
     init(directory: URL?, workspaceIDs: [UUID], activeWorkspaceID: @escaping () -> UUID) {
         self.directory = directory
@@ -379,6 +379,7 @@ final class ConnectionStore {
             foldersByWorkspace[wsID] = []
         }
         for wsID in refsByWorkspace.keys where !known.contains(wsID) {
+            pendingWorkspaces.remove(wsID)
             refsByWorkspace[wsID] = nil
             foldersByWorkspace[wsID] = nil
         }
@@ -411,7 +412,6 @@ final class ConnectionStore {
             }
         }
 
-        var legacyIDs: [UUID] = []
         var known = Set(allConnections.map(\.id))
         for id in workspaceIDs {
             foldersByWorkspace[id] = []
@@ -442,36 +442,44 @@ final class ConnectionStore {
                 }
             }
             refsByWorkspace[id] = refs
-            legacyIDs.append(id)
+            pendingWorkspaces.insert(id)
         }
 
-        // After a crash the next launch can resume from any remaining legacy
-        // files. Never replace their records with refs before the global write.
-        guard !legacyIDs.isEmpty else { return }
-        guard !protectedFiles.contains(global), saveGlobal() else {
-            for id in legacyIDs {
-                if let url = workspaceURL(id) { protectedFiles.insert(url) }
-            }
-            return
+        if !pendingWorkspaces.isEmpty {
+            globalNeedsSave = true
+            persist()
         }
-        for id in legacyIDs { saveWorkspace(id) }
     }
 
-    @discardableResult
-    private func saveGlobal() -> Bool {
-        guard let url = globalURL() else { return false }
+    /// Keep records and refs pending together if the global write fails.
+    /// Only an explicit global edit may replace a protected global file.
+    private func persist(_ workspaces: Set<UUID> = [], globalChanged: Bool = false) {
+        pendingWorkspaces.formUnion(workspaces)
+        if globalChanged { globalNeedsSave = true }
+        if globalNeedsSave {
+            guard let url = globalURL(),
+                  globalChanged || !protectedFiles.contains(url),
+                  saveGlobal(to: url) else { return }
+            globalNeedsSave = false
+        }
+        for id in pendingWorkspaces where saveWorkspace(id) {
+            pendingWorkspaces.remove(id)
+        }
+    }
+
+    private func saveGlobal(to url: URL) -> Bool {
         let payload = GlobalConnectionsFile(version: 1, connections: allConnections)
         return write(payload, to: url)
     }
 
-    private func saveWorkspace(_ id: UUID) {
-        guard let url = workspaceURL(id) else { return }
+    private func saveWorkspace(_ id: UUID) -> Bool {
+        guard let url = workspaceURL(id) else { return false }
         let payload = WorkspaceConnectionsFileV3(
             version: 3,
             folders: foldersByWorkspace[id] ?? [],
             refs: refsByWorkspace[id] ?? []
         )
-        write(payload, to: url)
+        return write(payload, to: url)
     }
 
     private func notify() {
@@ -523,7 +531,6 @@ final class ConnectionStore {
         return dir.appendingPathComponent("connections.json")
     }
 
-    @discardableResult
     private func write<T: Encodable>(_ value: T, to url: URL) -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -533,9 +540,10 @@ final class ConnectionStore {
                 guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return false }
                 let backup = url.appendingPathExtension("backup-\(UUID().uuidString)")
                 try FileManager.default.copyItem(at: url, to: backup)
-                protectedFiles.remove(url)
+                os_log("Backed up connections to %{public}@", type: .default, backup.path)
             }
             try data.write(to: url, options: .atomic)
+            protectedFiles.remove(url)
             return true
         } catch {
             NSLog("Could not save connections at %@: %@", url.path, error.localizedDescription)
