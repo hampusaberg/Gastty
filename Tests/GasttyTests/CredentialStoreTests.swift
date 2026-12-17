@@ -1,4 +1,5 @@
 import CryptoKit
+import Security
 import XCTest
 
 final class CredentialStoreTests: XCTestCase {
@@ -170,5 +171,18 @@ extension CredentialStoreTests {
         defer { session.close() }
         XCTAssertEqual(session.timeoutInterval, 115)
         XCTAssertEqual(session.environment["GASTTY_PROMPT_TIMEOUT"].flatMap(TimeInterval.init), session.timeoutInterval)
+    }
+}
+
+extension CredentialStoreTests {
+    func testPasswordWriteAccessibilityAndPresenceQuery() {
+        let attributes = CredentialStore.passwordAttributes("fixture")
+        XCTAssertEqual(attributes[kSecAttrAccessible] as? String, kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+        let id = UUID()
+        let query = CredentialStore.presenceQuery(for: id)
+        XCTAssertEqual(query[kSecAttrAccount] as? String, "credential:\(id.uuidString)")
+        XCTAssertEqual(query[kSecReturnAttributes] as? Bool, true)
+        XCTAssertNil(query[kSecReturnData])
+        XCTAssertNil(query[kSecValueData])
     }
 }

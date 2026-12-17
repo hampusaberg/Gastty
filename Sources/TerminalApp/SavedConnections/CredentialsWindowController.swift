@@ -13,6 +13,8 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
     private let removeButton = NSButton()
 
     private var credentials: [SavedCredential] = []
+    private var passwordIDs = Set<UUID>()
+    private var refreshID = UUID()
 
     init() {
         let window = NSWindow(
@@ -106,17 +108,28 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
     // MARK: - Actions
 
     @objc private func refresh() {
-        credentials = CredentialStore.shared.credentials
+        let store = CredentialStore.shared
+        credentials = store.credentials
         table.reloadData()
+        let ids = credentials.map(\.id)
+        let request = UUID()
+        refreshID = request
+        DispatchQueue.global(qos: .userInitiated).async {
+            let present = Set(ids.filter { store.hasPassword(for: $0) })
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.refreshID == request else { return }
+                self.passwordIDs = present
+                self.table.reloadData()
+            }
+        }
     }
+
+    func windowDidBecomeKey(_ notification: Notification) { refresh() }
 
     @objc private func add(_ sender: Any?) {
         guard let w = window else { return }
         CredentialEditor.present(over: w, editing: nil) { credential, password in
-            CredentialStore.shared.add(credential)
-            if let password, !password.isEmpty {
-                CredentialStore.shared.setPassword(password, for: credential.id)
-            }
+            CredentialStore.shared.add(credential, password: password)
         }
     }
 
@@ -126,14 +139,7 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         let existing = credentials[row]
         guard let w = window else { return }
         CredentialEditor.present(over: w, editing: existing) { credential, password in
-            CredentialStore.shared.update(credential)
-            if let password {
-                if password.isEmpty {
-                    CredentialStore.shared.deletePassword(for: credential.id)
-                } else {
-                    CredentialStore.shared.setPassword(password, for: credential.id)
-                }
-            }
+            CredentialStore.shared.update(credential, password: password)
         }
     }
 
@@ -182,7 +188,7 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         case "user":     cell.textField?.stringValue = cred.user
         case "identity": cell.textField?.stringValue = cred.identityFile ?? ""
         case "password": cell.textField?.stringValue =
-            CredentialStore.shared.hasPassword(for: cred.id) ? "●●●●" : ""
+            passwordIDs.contains(cred.id) ? "●●●●" : ""
         default:         cell.textField?.stringValue = ""
         }
         return cell

@@ -30,14 +30,16 @@ final class CredentialStore {
 
     // MARK: - CRUD
 
-    func add(_ credential: SavedCredential) {
+    func add(_ credential: SavedCredential, password: String? = nil) {
+        if let password, !password.isEmpty { setPassword(password, for: credential.id) }
         credentials.append(credential)
         save()
         notify()
     }
 
-    func update(_ credential: SavedCredential) {
+    func update(_ credential: SavedCredential, password: String? = nil) {
         guard let idx = credentials.firstIndex(where: { $0.id == credential.id }) else { return }
+        if let password { setPassword(password, for: credential.id) }
         credentials[idx] = credential
         save()
         notify()
@@ -58,45 +60,53 @@ final class CredentialStore {
 
     private static func account(for id: UUID) -> String { "credential:\(id.uuidString)" }
 
-    func setPassword(_ password: String, for id: UUID) {
+    private static func passwordItem(_ id: UUID) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword,
+         kSecAttrService: keychainService,
+         kSecAttrAccount: account(for: id)]
+    }
+
+    static func passwordAttributes(_ password: String) -> [CFString: Any] {
+        [kSecValueData: Data(password.utf8),
+         kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+    }
+
+    private func setPassword(_ password: String, for id: UUID) {
         guard !password.isEmpty else { deletePassword(for: id); return }
-        let data = Data(password.utf8)
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: Self.keychainService,
-            kSecAttrAccount: Self.account(for: id),
-        ]
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
+        let query = Self.passwordItem(id)
+        // Apply the same accessibility to older items when replacing the password.
+        let attributes = Self.passwordAttributes(password)
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
-            var add = query
-            add[kSecValueData] = data
-            SecItemAdd(add as CFDictionary, nil)
+            let item = query.merging(attributes) { _, value in value }
+            SecItemAdd(item as CFDictionary, nil)
         }
     }
 
     func password(for id: UUID) -> String? {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: Self.keychainService,
-            kSecAttrAccount: Self.account(for: id),
-            kSecReturnData: true,
-            kSecMatchLimit: kSecMatchLimitOne,
-        ]
+        var query = Self.passwordItem(id)
+        query[kSecReturnData] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    func hasPassword(for id: UUID) -> Bool { password(for: id) != nil }
+    static func presenceQuery(for id: UUID) -> [CFString: Any] {
+        var query = passwordItem(id)
+        query[kSecReturnAttributes] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        return query
+    }
 
-    func deletePassword(for id: UUID) {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: Self.keychainService,
-            kSecAttrAccount: Self.account(for: id),
-        ]
-        SecItemDelete(query as CFDictionary)
+    func hasPassword(for id: UUID) -> Bool {
+        var attributes: AnyObject?
+        return SecItemCopyMatching(Self.presenceQuery(for: id) as CFDictionary, &attributes) == errSecSuccess
+    }
+
+    private func deletePassword(for id: UUID) {
+        SecItemDelete(Self.passwordItem(id) as CFDictionary)
     }
 
     // MARK: - Persistence
