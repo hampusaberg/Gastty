@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import GhosttyKit
 @testable import Gastty
 
@@ -21,8 +22,13 @@ struct Smoke {
         let frame = NSRect(x: screen.midX - 400, y: screen.midY - 300, width: 900, height: 600)
         let covered = PersistedWindowState(frame: PersistedFrame(frame.insetBy(dx: 60, dy: 60)),
                                            sessions: [tab], activeSessionIndex: 0)
+        var interleaved = Array(repeating: tab, count: 4)
+        for i in interleaved.indices {
+            interleaved[i].title = String(i)
+            interleaved[i].pinned = i % 2 == 1
+        }
         let exposed = PersistedWindowState(frame: PersistedFrame(frame.offsetBy(dx: -100, dy: 0)),
-                                           sessions: [tab, tab], activeSessionIndex: 0)
+                                           sessions: interleaved, activeSessionIndex: 2)
         let front = PersistedWindowState(frame: PersistedFrame(frame),
                                          sessions: Array(repeating: tab, count: 8), activeSessionIndex: 0)
         AppPersistence.save(PersistedAppState(windows: [covered, exposed, front]))
@@ -33,6 +39,9 @@ struct Smoke {
         delegate.openInitialWindows()
         let restored = app.windows.compactMap { $0.windowController as? TerminalWindowController }
         precondition(restored.count == 3)
+        let restoredTabs = restored.first { $0.sessionCount == 4 }!.tabBar
+        precondition(restoredTabs.sessions.map(\.title) == ["1", "3", "0", "2"])
+        precondition(restoredTabs.activeSession?.title == "2")
         let wc = restored.first { $0.sessionCount == 8 }!
         let bar = wc.tabBar
         precondition(bar.sessions.count == 8 && bar.sessions.allSatisfy { $0.owner === wc })
@@ -75,7 +84,7 @@ struct Smoke {
         precondition(host.presentationCalls == (1, 0), "Restored key window sent \(host.presentationCalls)")
         for controller in restored where controller !== wc {
             let pane = controller.tabBar.activeSession!.activeSurface
-            let visible = controller.sessionCount == 2
+            let visible = controller.sessionCount == 4
             waitForWindow(controller) { pane.presentation?.isVisible == visible }
             precondition(!controller.window!.isKeyWindow && pane.presentation?.isFocused == false)
             precondition(pane.presentationCalls == (1, visible ? 0 : 1), "Restored background sent \(pane.presentationCalls)")
@@ -163,6 +172,7 @@ struct Smoke {
         waitForWindow { app.keyWindow === window && host.presentation?.isFocused == true }
         precondition(host.presentation?.isVisible == true)
         print("Minimize and restore forwarded to surface")
+
         // Type the test script's filename through the isolated surface.
         let surface = host.surface!
         func viewport(_ surface: ghostty_surface_t = surface) -> String {
@@ -250,6 +260,7 @@ struct Smoke {
         }
         print("Kitty clear and multi-format write confirmation passed")
         for operation in [GhosttyRuntime.ClipboardOperation.paste, .read, .write, .clear] {
+            if !app.isActive { app.activate(ignoringOtherApps: true) }
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(host)
             // AppKit may restore key status on a later turn after sheet dismissal.
@@ -283,6 +294,156 @@ struct Smoke {
         }
         precondition(menu.first { $0.title == "New Tab" }?.target === delegate)
         print("Responder-chain zoom passed")
+
+        // Exercise the real PTY, read-only binding and shell integration in a
+        // separate window. Everything runs in the smoke script's private home.
+        do {
+            let demo = TerminalWindowController(runtime: .shared)
+            let demoWindow = demo.window!
+            if !app.isActive { app.activate(ignoringOtherApps: true) }
+            demo.present(nil)
+            let tabs = demo.tabBar
+            let first = tabs.sessions[0]
+            first.titleLocked = true
+            first.title = "Local"
+            tabs.refreshTitle(for: first)
+            let pane = first.activeSurface
+            waitForWindow(demo) { pane.presentation?.isFocused == true && pane.workingDirectory != nil }
+            func enter(_ command: String, on host: SurfaceHostView) {
+                ghostty_surface_text(host.surface!, command, UInt(command.utf8.count))
+                host.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: demoWindow.windowNumber, context: nil,
+                    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+            }
+            enter("true", on: pane)
+            waitForWindow(demo) { pane.commandStatus == .success }
+            let keyboard = SecureKeyboard.shared
+            enter("stty icanon -echo; /bin/sleep 1; stty echo", on: pane)
+            waitForWindow(demo) { pane.requestsSecureInput && keyboard.protects(pane) }
+            waitForWindow(demo) { !pane.requestsSecureInput && !keyboard.enabled }
+            let prod = demo.addNewSession(title: "Production", tabColor: .red)
+            prod.titleLocked = true
+            tabs.togglePin(prod)
+            precondition(tabs.sessions.first === prod && tabs.activeSession === prod)
+            let locked = prod.activeSurface
+            waitForWindow(demo) { locked.workingDirectory != nil }
+            enter("false", on: locked)
+            waitForWindow(demo) { locked.commandStatus == .failure(1) }
+            locked.toggleReadOnly(nil)
+            waitForWindow(demo) { locked.isReadOnly }
+            precondition(!locked.validateMenuItem(menu.first { $0.title == "Paste" }!))
+            precondition(!delegate.validateMenuItem(menu.first { $0.title == "Reset Terminal" }!))
+            enter("true", on: locked)
+            let agent = demo.addNewSession(title: "Build • release verification with a long title", tabColor: .blue)
+            agent.titleLocked = true
+            let tool = agent.activeSurface
+            waitForWindow(demo) { tool.workingDirectory != nil }
+            let stub = NSHomeDirectory() + "/codex"
+            let nextStub = NSHomeDirectory() + "/claude"
+            try! "/bin/sleep 1\nexit 0\n".write(toFile: nextStub, atomically: true, encoding: .utf8)
+            let script = "/bin/sleep 3\nexec /bin/sh -u " + KeyTools.quote(nextStub) + "\n"
+            try! script.write(toFile: stub, atomically: true, encoding: .utf8)
+            enter("/bin/sh -u " + KeyTools.quote(stub), on: tool)
+            waitForWindow(demo) { tool.agent?.name == "Codex" }
+            let initialPID = ghostty_surface_foreground_pid(tool.surface!)
+            tabs.setActive(session: prod)
+            waitForWindow(demo) { locked.presentation?.isFocused == true }
+            precondition(locked.commandStatus == .failure(1))
+            keyboard.toggle()
+            precondition(keyboard.protects(locked))
+            locked.requestsSecureInput = true
+            keyboard.toggle()
+            precondition(keyboard.protects(locked))
+            let output = env["GASTTY_SMOKE_CAPTURE"]
+            func screenshot(_ target: NSWindow, name: String) {
+                guard let output else { return }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+                let capture = Process()
+                capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                capture.arguments = ["-x", "-o", "-l", String(target.windowNumber), output + "/" + name + ".png"]
+                try! capture.run()
+                capture.waitUntilExit()
+                precondition(capture.terminationStatus == 0)
+            }
+            if output != nil {
+                ConnectionStore.shared.add(SavedConnection(name: "Production", host: "prod.invalid", user: "demo", tabColor: .red))
+                ConnectionStore.shared.add(SavedConnection(name: "Build", host: "build.invalid", user: "demo", tabColor: .blue))
+                demo.toggleConnectionsSidebar()
+            }
+            SettingsStore.shared.update { $0.matchesSystemAppearance = true }
+            GhosttyRuntime.shared.reloadConfig()
+            for mode in [NSAppearance.Name.aqua, .darkAqua] {
+                GhosttyRuntime.shared.applyAppearance(NSAppearance(named: mode)!)
+                demo.applySettings(SettingsStore.shared.settings)
+                precondition(demoWindow.appearance?.name == mode)
+                let name = mode == .aqua ? "light" : "dark"
+                if output != nil {
+                    // Named high-contrast appearances can alias ordinary Aqua.
+                    // Exercise the same path as an accessibility preference change.
+                    tabs.applyContrast(false)
+                    screenshot(demoWindow, name: name)
+                    tabs.applyContrast(true)
+                    screenshot(demoWindow, name: name + "-contrast")
+                    tabs.applyContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+                }
+            }
+            locked.requestsSecureInput = false
+            keyboard.update()
+            precondition(!keyboard.enabled)
+            locked.toggleReadOnly(nil)
+            waitForWindow(demo) { tool.agent?.name == "Claude Code" }
+            precondition(ghostty_surface_foreground_pid(tool.surface!) == initialPID)
+            waitForWindow(demo) { !locked.isReadOnly && tool.agent == nil && tool.commandStatus == .success }
+            enter("true", on: locked)
+            waitForWindow(demo) { locked.commandStatus == .success }
+            tabs.togglePin(prod)
+            precondition(!prod.pinned && prod.toPersisted().tabColor == .red)
+            if output != nil {
+                let preferences = SettingsWindowController()
+                preferences.showWindow(nil)
+                screenshot(preferences.window!, name: "settings")
+                preferences.close()
+            }
+            // Only write to this smoke app's private XDG home.
+            let configDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("config/ghostty")
+            precondition(env["XDG_CONFIG_HOME"] == NSHomeDirectory() + "/config")
+            try! FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+            let config = configDir.appendingPathComponent("config")
+            try! "theme = TokyoNight Day\n".write(to: config, atomically: true, encoding: .utf8)
+            // Let AppKit translate Shift-comma for the active keyboard layout.
+            // This event stays inside our own menu and is never posted.
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: 43, keyDown: true)!
+            key.flags = [.maskCommand, .maskShift]
+            let reload = NSEvent(cgEvent: key)!
+            if reload.characters(byApplyingModifiers: []) == "," {
+                precondition(ShortcutBinding.key(for: reload) == ",")
+                precondition(app.mainMenu!.performKeyEquivalent(with: reload), "Shift-Command-comma did not reload")
+            } else {
+                GhosttyRuntime.shared.reloadConfig()
+            }
+            let registry = ShortcutRegistry.shared
+            precondition(registry.conflict(for: registry.binding(for: "reloadConfig"), excluding: "readOnly")?.id == "reloadConfig")
+            demo.applySettings(SettingsStore.shared.settings)
+            precondition(demoWindow.appearance?.name == .aqua)
+            try! FileManager.default.removeItem(at: config)
+            SettingsStore.shared.update { $0.matchesSystemAppearance = false }
+            GhosttyRuntime.shared.reloadConfig()
+            if !app.isActive { app.activate(ignoringOtherApps: true) }
+            demoWindow.makeKeyAndOrderFront(nil)
+            demoWindow.makeFirstResponder(locked)
+            waitForWindow(demo) { locked.presentation?.isFocused == true && !keyboard.enabled }
+            let alreadySecure = IsSecureEventInputEnabled()
+            enter("stty icanon -echo; read -s response; stty echo", on: locked)
+            waitForWindow(demo) { keyboard.protects(locked) && locked.requestsSecureInput }
+            precondition(!keyboard.manual && IsSecureEventInputEnabled())
+            demoWindow.close()
+            precondition(!keyboard.enabled && IsSecureEventInputEnabled() == alreadySecure)
+            print("Closed focused password prompt, Carbon secure input before and after: \(alreadySecure)")
+            window.makeKeyAndOrderFront(nil)
+            waitForWindow { window.isKeyWindow }
+            print("Theme pair, pinned color, exit codes, agent launch/exit, secure entry and read-only PTY passed")
+            if output != nil { return }
+        }
 
         func descendants(_ view: NSView) -> [NSView] {
             [view] + view.subviews.flatMap(descendants)
@@ -353,12 +514,16 @@ struct Smoke {
 
         let store = ConnectionStore.shared
         var fixture = SavedConnection(name: "Fixture", host: "lost.invalid", user: "fixture")
+        fixture.tabColor = .purple
         store.add(fixture)
         wc.openConnection(fixture)
         let lost = bar.activeSession!
         let retained = lost.activeSurface
         waitForWindow { retained.disconnected || bar.activeSession !== lost }
         precondition(retained.disconnected && retained.surface != nil)
+        let lostTab = descendants(bar).compactMap { $0 as? TabItemView }.first { $0.session === lost }!
+        precondition(lost.tabColor == .purple && lostTab.indicators.toolTip?.contains("SSH disconnected") == true)
+        precondition(!retained.validateMenuItem(menu.first { $0.title == "Paste" }!))
         let messages = descendants(retained).compactMap { ($0 as? NSTextField)?.stringValue }
         precondition(messages.contains("Disconnected (exit 255)"), "Unexpected status: \(messages)")
         retained.flagsChanged(with: flags)
@@ -367,6 +532,7 @@ struct Smoke {
         store.update(fixture)
         retained.reconnectSSH(nil)
         precondition(lost.activeSurface !== retained && lost.activeSurface.launch?.connection.host == "clean.invalid")
+        precondition(lost.tabColor == .purple && lostTab.indicators.toolTip?.contains("SSH disconnected") != true)
         waitForWindow { bar.activeSession !== lost }
         store.removeFromAllWorkspaces(fixture)
         print("SSH retained exit 255, resolved a fresh UUID target and closed on exit 0")
@@ -390,7 +556,7 @@ struct Smoke {
                                               jumpUser: "sam", securityKeyID: "fixture.pub")
                 store.add(fixture, activeFolderID: firstFolder.id)
                 ConnectionEditor.present(over: window, editing: fixture) { connection, memberships, folderID in
-                    precondition(folderID == secondFolder.id)
+                    precondition(folderID == secondFolder.id && connection.tabColor == .red)
                     precondition(connection.forwards == [PortForward(kind: .dynamic, port: 1080)])
                     store.update(connection, workspaces: memberships, activeFolderID: folderID)
                     precondition(store.folderID(for: connection.id) == secondFolder.id)
@@ -433,6 +599,8 @@ struct Smoke {
                 let picker = views.compactMap { $0 as? NSPopUpButton }.first { $0.selectedItem?.representedObject as? String == "fixture.pub" }!
                 let folder = views.compactMap { $0 as? NSPopUpButton }.first { $0.titleOfSelectedItem == "First" }!
                 folder.selectItem(withTitle: "Second")
+                let colors = views.compactMap { $0 as? NSPopUpButton }.first { $0.item(withTitle: "Red")?.representedObject as? TabColor == .red }!
+                colors.selectItem(withTitle: "Red")
                 let jump = fields.first { $0.stringValue == "gate,second" }!
                 for view in [picker, jump, error] as [NSView] {
                     precondition(!view.isHiddenOrHasHiddenAncestor && view.visibleRect.height >= view.bounds.height - 1)
@@ -491,18 +659,38 @@ struct Smoke {
         precondition(window.firstResponder === second)
         precondition(host.presentation?.isVisible == true && host.presentation?.isFocused == false)
         precondition(second.presentation?.isFocused == true)
+        waitForWindow { !viewport(second.surface!).isEmpty && session.canBroadcast }
         second.toggleBroadcast(nil)
         precondition(second.broadcastPeers == [host] && host.broadcastBadge != nil)
-        waitForWindow { !viewport(second.surface!).isEmpty }
+        host.toggleReadOnly(nil)
+        waitForWindow { host.isReadOnly }
+        precondition(!host.acceptsInput && !session.broadcasting && !session.canBroadcast)
+        precondition(second.broadcastPeers.isEmpty && host.broadcastBadge == nil && second.broadcastBadge == nil)
+        host.toggleReadOnly(nil)
+        waitForWindow { !host.isReadOnly && session.canBroadcast }
+        second.toggleBroadcast(nil)
+        precondition(session.broadcasting)
         // Exercise libghostty's actual PTY password detection and action callback.
         try! second.insert(Snippet(name: "No echo", command: "stty icanon -echo; sleep 1; stty echo; echo ECHO-$((7*7))", run: true))
-        waitForWindow { second.secureInput }
+        waitForWindow { second.requestsSecureInput }
         precondition(!session.broadcasting && host.broadcastBadge == nil && second.broadcastBadge == nil)
         second.toggleBroadcast(nil)
         precondition(!session.broadcasting && second.broadcastPeers.isEmpty)
-        waitForWindow { !second.secureInput && viewport(second.surface!).contains("ECHO-49") }
+        waitForWindow { !second.requestsSecureInput && viewport(second.surface!).contains("ECHO-49") }
         precondition(!session.broadcasting)
         print("PTY secure input stopped broadcast and blocked re-enabling until echo returned")
+        // Change the peer's TTY after blur, when Ghostty can suspend password polling.
+        let delayed = "sleep 0.5; stty icanon -echo; sleep 1; stty echo; echo PEER-$((7*8))"
+        try! second.insert(Snippet(name: "Delayed password", command: delayed, run: true))
+        window.makeFirstResponder(host)
+        waitForWindow { host.presentation?.isFocused == true && !second.safeToMirror }
+        let broadcastItem = menu.first { $0.title == "Broadcast Input to Tab" }!
+        precondition(!host.validateMenuItem(broadcastItem) && !session.canBroadcast)
+        host.toggleBroadcast(nil)
+        precondition(!session.broadcasting)
+        window.makeFirstResponder(second)
+        waitForWindow { viewport(second.surface!).contains("PEER-56") && session.canBroadcast }
+        print("Read-only and unfocused password panes blocked broadcasting")
         for (index, text) in ["blockedLF\n", "blockedESC\u{1b}"].enumerated() {
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(second)
@@ -519,10 +707,10 @@ struct Smoke {
                 window.endSheet(prompt, returnCode: .alertFirstButtonReturn)
                 second.toggleBroadcast(nil)
             } else {
-                host.secureInputChanged(on: true)
+                host.requestsSecureInput = true
                 precondition(!session.broadcasting && !session.canBroadcast)
                 window.endSheet(prompt, returnCode: .alertSecondButtonReturn)
-                host.secureInputChanged(on: false)
+                host.requestsSecureInput = false
             }
             waitForWindow { window.attachedSheet == nil }
         }
@@ -648,7 +836,10 @@ struct Smoke {
         owned.orderOut(nil)
         waitForWindow(secondController) { secondPane.presentation?.isVisible == false && firstPane.presentation?.isVisible == true }
         print("Key focus and visibility transferred between terminal windows")
+        SecureKeyboard.shared.toggle()
+        precondition(SecureKeyboard.shared.enabled)
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        precondition(!SecureKeyboard.shared.enabled)
         precondition(AppPersistence.load()?.windows.count == 2)
         delegate.openNewWindow(nil)
         // Quick Connect adds a command tab immediately, before AppKit reports visibility.

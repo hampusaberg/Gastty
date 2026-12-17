@@ -1,5 +1,9 @@
 import Foundation
 
+enum TabColor: String, Codable, CaseIterable {
+    case red, orange, green, blue, purple, pink
+}
+
 /// A user-saved connection (an SSH target plus a friendly name).
 struct SavedConnection: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
@@ -52,6 +56,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     /// Missing in older records, which default to automatic negotiation.
     var compatibility: Compatibility?
     var forwards: [PortForward] = []
+    var tabColor: TabColor?
 
     static func resolve(_ id: UUID, in connections: [SavedConnection]) -> SavedConnection? {
         connections.first { $0.id == id }

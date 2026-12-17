@@ -37,6 +37,8 @@ extension SurfaceHostView {
     func showDisconnected(status: UInt32?) {
         guard !disconnected else { return }
         disconnected = true
+        requestsSecureInput = false
+        refreshIndicators()
         let message = status.map { "Disconnected (exit \($0))" } ?? "Disconnected"
         let label = NSTextField(labelWithString: message)
         label.lineBreakMode = .byTruncatingTail
@@ -74,12 +76,7 @@ extension SurfaceHostView {
         owner.openConnection(target, replacing: self)
     }
 
-    func secureInputChanged(on: Bool) {
-        secureInput = on
-        if on { stopForSecureInput() }
-    }
-
-    private func stopForSecureInput() {
+    func stopForSecureInput() {
         guard let session, session.broadcasting else { return }
         session.broadcasting = false
         let pane = session.activeSurface
@@ -99,7 +96,7 @@ extension SurfaceHostView {
     // Recheck its password heuristic at delivery, including unfocused peers.
     // Never hold the slave open across events (it would delay PTY hangup).
     var safeToMirror: Bool {
-        guard !secureInput, let surface else { return false }
+        guard !requestsSecureInput, let surface else { return false }
         let name = ghostty_surface_tty_name(surface)
         defer { ghostty_string_free(name) }
         guard name.sentinel, let path = name.ptr else { return false }

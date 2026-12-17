@@ -34,7 +34,7 @@ final class ModelTests: XCTestCase {
         let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
         XCTAssertEqual(settings.cursorStyle, .bar)
         XCTAssertTrue(settings.renderConfigFile().contains("font-size = 18\n"))
-        XCTAssertFalse(settings.renderConfigFile().contains("theme ="))
+        XCTAssertTrue(settings.renderTheme().isEmpty)
     }
 
     func testInvalidSettingsAreIsolatedAndBounded() throws {
@@ -168,6 +168,7 @@ extension ModelTests {
         var settings = AppSettings()
         settings.fontFamily = "One\nTwo"
         settings.theme = "Three\rFour"
+        XCTAssertTrue(settings.renderTheme().isEmpty)
         XCTAssertEqual(settings.renderConfigFile().split(separator: "\n").count, 5)
     }
 
@@ -248,6 +249,7 @@ extension ModelTests {
 
     func testPastePreviewEscapesAndBoundsDisplayedContent() {
         XCTAssertEqual(TerminalContent.pastePreview("ls\n\r\t\u{1b}\u{202e}"), #"ls\n\r\t\u{1b}\u{202e}"#)
+        XCTAssertEqual(TerminalContent.pastePreview("file\u{2067}txt\u{2069}.pdf"), #"file\u{2067}txt\u{2069}.pdf"#)
         let preview = TerminalContent.pastePreview(String(repeating: "\u{1b}", count: 100))
         XCTAssertTrue(preview.hasSuffix("…"))
         XCTAssertLessThanOrEqual(preview.count, 161)

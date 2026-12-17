@@ -430,9 +430,13 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             cell.textField?.font = .systemFont(ofSize: 12, weight: .medium)
         case .connection(let connection):
             let running = tunnels.isRunning(connection.id)
-            cell.imageView?.image = NSImage(systemSymbolName: running ? "network" : "terminal",
-                                            accessibilityDescription: running ? "Tunnel process running" : nil)
-            cell.imageView?.contentTintColor = running ? .systemGreen : .secondaryLabelColor
+            if running {
+                cell.imageView?.image = NSImage(systemSymbolName: "network", accessibilityDescription: "Tunnel process running")
+                cell.imageView?.contentTintColor = .systemGreen
+            } else {
+                cell.imageView?.image = connection.tabColor?.swatch ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+                cell.imageView?.contentTintColor = connection.tabColor == nil ? .secondaryLabelColor : nil
+            }
             cell.textField?.stringValue = (running ? "Tunnel · " : "") + connection.displayName
             cell.textField?.font = .systemFont(ofSize: 12)
         }

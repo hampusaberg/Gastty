@@ -49,8 +49,10 @@ final class SSHPowerTests: XCTestCase {
         XCTAssertTrue(try PortForward.arguments([]).isEmpty)
         var record = SavedConnection(name: "", host: "server", user: "alex")
         record.forwards = rules
+        record.tabColor = .purple
         let restored = try JSONDecoder().decode(SavedConnection.self, from: JSONEncoder().encode(record))
         XCTAssertEqual(restored.forwards, rules)
+        XCTAssertEqual(restored.tabColor, .purple)
         XCTAssertTrue(restored.command(jump: nil, identities: []).contains("'-D' '127.0.0.1:1080' '--' 'alex@server'"))
     }
 

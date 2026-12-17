@@ -208,7 +208,10 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         let parent = Self.parentWindow(owner: window, key: NSApp.keyWindow, main: NSApp.mainWindow, ordered: NSApp.orderedWindows)
         let alert = NSAlert()
         alert.messageText = "SSH · " + target
-        alert.informativeText = request.text
+        // OpenSSH passphrase prompts can include a local key filename.
+        let prompt = request.text.components(separatedBy: "\n")
+            .map { TerminalContent.pastePreview($0, limit: .max) }.joined(separator: "\n")
+        alert.informativeText = prompt
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 410, height: 26))
         if kind == .confirm {
             alert.messageText = "Confirm SSH request for " + target
@@ -221,7 +224,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
                 let remaining = attempts.map { $0 == 1 ? "1 attempt left" : "\($0) attempts left" } ?? "attempts unknown"
                 let hop = pins.hopCount == 1 || targetProcess == nil ? "" : (destination ? " for destination" : " for jump host")
                 alert.messageText = "YubiKey PIN" + hop + " — " + remaining
-                alert.informativeText = target + "\n" + request.text
+                alert.informativeText = target + "\n" + prompt
                 if attempts == 1 { alert.alertStyle = .critical; alert.informativeText += "\nLast attempt. A wrong PIN will block it." }
             }
             alert.accessoryView = field

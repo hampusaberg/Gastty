@@ -7,12 +7,63 @@ import QuartzCore
 /// libghostty drives the Metal renderer directly into this view's layer.
 /// The view forwards input events (keyboard, mouse, IME) to the surface
 /// via the libghostty C API.
-final class SurfaceHostView: NSView {
+final class SurfaceHostView: NSView, SecureInputHost {
 
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
     private(set) var presentation: SurfacePresentation?
     var defersPresentation = false
+    var requestsSecureInput = false {
+        didSet {
+            if requestsSecureInput { stopForSecureInput() }
+            SecureKeyboard.shared.update()
+        }
+    }
+    private var closing = false
+
+    func prepareForClose() {
+        guard !closing else { return }
+        closing = true
+        upload?.cancel()
+        detection.clear(on: self)
+        defersPresentation = false
+        syncPresentation()
+        SecureKeyboard.shared.focus(self, active: false)
+    }
+
+    var isReadOnly = false {
+        didSet {
+            guard isReadOnly != oldValue else { return }
+            // Never silently change the recipients of an active broadcast.
+            session?.broadcasting = false
+            refreshIndicators()
+        }
+    }
+    private(set) var commandStatus: CommandStatus?
+    var agent: CodingAgent? {
+        didSet { if agent != oldValue { refreshIndicators() } }
+    }
+    private let detection = AgentDetection()
+
+    func detectAgent() {
+        if !closing { detection.request(on: self) }
+    }
+
+    func sampleForegroundAfterTitle() {
+        if !closing { detection.titleChanged(on: self) }
+    }
+
+    func commandFinished(exitCode: Int16) {
+        commandStatus = CommandStatus(exitCode: exitCode)
+        detection.clear(on: self)
+        refreshIndicators()
+    }
+
+    func refreshIndicators() {
+        guard let session, session.activeSurface === self else { return }
+        session.owner?.tabBar.refreshIndicators(for: session)
+    }
+
     #if DEBUG
     // Count calls at the API boundary so smoke tests can detect transient changes.
     private(set) var presentationCalls = (focus: 0, visibility: 0)
@@ -34,9 +85,8 @@ final class SurfaceHostView: NSView {
     let launch: SSHLaunch?
     var disconnected = false
     var upload: UploadIndicator?
-    var secureInput = false
     var broadcastBadge: NSView?
-    var acceptsInput: Bool { surface != nil && !disconnected }
+    var acceptsInput: Bool { surface != nil && !disconnected && !isReadOnly && !closing }
 
     /// Optional working directory the new shell should start in. Set when
     /// restoring a session so a fresh shell lands in the same folder as
@@ -72,6 +122,8 @@ final class SurfaceHostView: NSView {
 
     deinit {
         if let upload { DispatchQueue.main.async { upload.cancel() } }
+        // Reconcile after weak references to this view have been cleared.
+        DispatchQueue.main.async { SecureKeyboard.shared.update() }
         if let prompts { DispatchQueue.main.async { prompts.close() } }
         runtime.unregister(surface: self)
         if let surface { ghostty_surface_free(surface) }
@@ -139,7 +191,7 @@ final class SurfaceHostView: NSView {
         guard !defersPresentation, let surface else { return }
         let next = SurfacePresentation(occlusion: window?.occlusionState,
                                        isMiniaturized: window?.isMiniaturized == true,
-                                       isKeyWindow: window?.isKeyWindow == true,
+                                       isKeyWindow: !closing && window?.isKeyWindow == true,
                                        isFirstResponder: isFirstResponder ?? (window?.firstResponder === self))
         // The renderer starts visible (renderer/Thread.zig).
         if (presentation?.isVisible ?? true) != next.isVisible {
@@ -153,6 +205,8 @@ final class SurfaceHostView: NSView {
         // for working-directory inheritance without sending a renderer event.
         if presentation?.isFocused != next.isFocused {
             ghostty_surface_set_focus(surface, next.isFocused)
+            SecureKeyboard.shared.focus(self, active: next.isFocused)
+            if next.isFocused { detectAgent() }
             #if DEBUG
             presentationCalls.focus += 1
             #endif
@@ -193,6 +247,7 @@ final class SurfaceHostView: NSView {
         // When the user clicks on a different pane, update the session's
         // active surface so subsequent ⌘D / ⌘W / ⌘[ target this pane.
         session?.activeSurface = self
+        refreshIndicators()
         return super.becomeFirstResponder()
     }
 
@@ -226,6 +281,8 @@ final class SurfaceHostView: NSView {
         guard let surface else { return }
         _ = ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8)))
     }
+
+    @objc func toggleReadOnly(_ sender: Any?) { perform(action: "toggle_readonly") }
 
     @objc func copy(_ sender: Any?) { perform(action: "copy_to_clipboard") }
     @objc func paste(_ sender: Any?) {
@@ -266,6 +323,9 @@ extension SurfaceHostView: NSMenuItemValidation {
         case #selector(toggleBroadcast(_:)):
             item.state = session?.broadcasting == true ? .on : .off
             return session?.broadcasting == true || session?.canBroadcast == true
+        case #selector(toggleReadOnly(_:)):
+            item.state = isReadOnly ? .on : .off
+            return surface != nil && !disconnected
         case #selector(copy(_:)),
              #selector(selectAll(_:)),
              #selector(zoomIn(_:)),

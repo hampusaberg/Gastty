@@ -4,7 +4,7 @@ Open a saved connection with **File → Quick Connect** (⌘K), double-click it 
 
 ## Disconnect and restore
 
-A clean exit closes the pane. Other exits leave the transcript available for scrolling and copying. **File → Reconnect** (⌘R) replaces the disconnected pane with a fresh session using the current saved connection, jump host and credentials. Copy any output you need before reconnecting. Gastty never sends previous terminal input to the new session. If the connection was deleted, the banner stays available and you can close the pane.
+A clean exit closes the pane. Other exits leave the transcript available for scrolling and copying. An orange dot in the tab marks a disconnected selected pane. **File → Reconnect** (⌘R) replaces the disconnected pane with a fresh session using the current saved connection, jump host and credentials. Copy any output you need before reconnecting. Gastty never sends previous terminal input to the new session. If the connection was deleted, the banner stays available and you can close the pane.
 
 Layout restore remembers the saved UUID and opens a disconnected placeholder. It does not authenticate, restore a transcript or start a local shell in a remote directory. Manually started SSH sessions have the lifecycle of the local shell.
 
@@ -13,7 +13,7 @@ Layout restore remembers the saved UUID and opens a disconnected placeholder. It
 - Drop files onto a terminal to insert shell-quoted paths at the cursor. Quoting targets POSIX shells. Ghostty may ask before pasting paths that include line breaks.
 - Hold ⌥ while dropping regular files onto a saved SSH pane to upload. Verify the destination host and remote folder in the sheet. Use an absolute path, `~` or `~/folder`. The sheet can suggest an absolute path from OSC 7. The terminal cannot authenticate that path, so check it before sending.
 - Uploads use the launched destination, identity, port and jump route through OpenSSH, with native askpass and reuse of configured control sockets. The server must offer SFTP v3. Each file is written with private permissions under a temporary name in the destination directory. Gastty asks before replacement and uses the OpenSSH POSIX rename extension for that step. A server without that extension can still receive new files.
-- Cancel stops the transfer. Already completed files remain. A connection loss or a forced stop can leave a hidden `.gastty-<UUID>` partial file. Directories and symbolic links are unsupported.
+- Cancel stops the transfer. If a hidden tab or another sheet prevents a replacement prompt, Gastty reports the interruption. Return to the tab and retry the remaining files. Already completed files remain. A connection loss or a forced stop can leave a hidden `.gastty-<UUID>` partial file. Directories and symbolic links are unsupported.
 
 ## Port forwards
 
@@ -29,7 +29,7 @@ The default bind address is `127.0.0.1`. Other computers may reach a service bou
 
 Opening a connection applies its forwards. A failed listener setup fails the login. To tie listener lifetime to the pane, Gastty requests a dedicated foreground SSH connection for saved forwards. These logins bypass shared control sockets, so the first terminfo setup can require separate authentication. The setup probe never opens the saved listeners.
 
-For a tunnel without a shell, use **Start Tunnel Only** in the sidebar contextual menu. A green network icon and **Tunnel** label indicate that the SSH process is running, including while it connects. Every window shows the same running tunnels. Closing the last window leaves Gastty running while a tunnel is active. Choose **Stop Tunnel** in any sidebar to stop it. Editing or removing the connection or switching workspaces also stops the tunnel. Gastty asks before quitting with active tunnels. Stop it before opening a login that would need the same ports.
+For a tunnel without a shell, use **Start Tunnel Only** in the sidebar contextual menu. A green network icon and **Tunnel** label indicate that the SSH process is running, including while it connects. Every window shows the same running tunnels. Closing the last window leaves Gastty running while a tunnel is active. Click the Dock icon to open a terminal. If the last tunnel exits unexpectedly with no terminal windows open, Gastty alerts you and quits after you dismiss the alert. Choose **Stop Tunnel** in any sidebar to stop it. Editing or removing the connection or switching workspaces also stops the tunnel. Gastty asks before quitting with active tunnels. Stop it before opening a login that would need the same ports.
 
 ## Snippets
 
@@ -41,6 +41,6 @@ Never put secrets in snippets. They are stored as plain text in `snippets.json` 
 
 ## Broadcast
 
-With at least two live panes, choose **Edit → Broadcast Input to Tab** (⇧⌘B). Every receiving pane has a red border and a **Stop Broadcasting** button. Keystrokes and pasted text reach all live panes in this tab, including local shells. Check each prompt first and turn broadcasting off before entering sensitive information. Snippet insertion and file drops target one pane.
+With at least two writable panes, choose **Edit → Broadcast Input to Tab** (⇧⌘B). Every receiving pane has a red border and a **Stop Broadcasting** button. Keystrokes and pasted text reach all writable panes in this tab, including local shells. Check each prompt first and turn broadcasting off before entering sensitive information. Snippet insertion and file drops target one pane.
 
-Broadcast starts off and turns off on tab changes, split changes, SSH disconnection or reconnect. When Gastty detects secure input in any pane, it stops broadcasting and shows a notice. You must turn broadcasting back on yourself. Some remote programs and full-screen prompts do not expose password entry to the local terminal. Other windows never receive mirrored input. Change these shortcuts in **Settings → Keyboard**.
+Broadcast starts off and turns off on tab changes, split changes, read-only changes, SSH disconnection or reconnect. When Gastty detects secure input in any pane, it stops broadcasting and shows a notice. You must turn broadcasting back on yourself. Some remote programs and full-screen prompts do not expose password entry to the local terminal. Other windows never receive mirrored input. Change these shortcuts in **Settings → Keyboard**.

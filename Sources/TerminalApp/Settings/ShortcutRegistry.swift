@@ -76,6 +76,13 @@ struct ShortcutBinding: Codable, Hashable {
 
     static let unbound = ShortcutBinding(key: "", mods: [])
 
+    /// Shift-comma can produce "<" or ";" depending on the input source.
+    /// Use the same key as the Reload Config menu item for conflict checks.
+    static func key(for event: NSEvent) -> String? {
+        if event.modifierFlags.contains(.shift), event.characters(byApplyingModifiers: []) == "," { return "," }
+        return event.charactersIgnoringModifiers?.lowercased()
+    }
+
     var isBound: Bool { !key.isEmpty }
 
     /// Human-readable form, e.g. "⌘K", "⇧⌘D", or "—" when unbound.
@@ -120,6 +127,11 @@ final class ShortcutRegistry {
     /// Adding a new menu item? Add it here too and pull its binding
     /// via `binding(for:)` when building the menu.
     let entries: [ShortcutEntry] = [
+        .init(id: "openConfig", menuTitle: "Open Ghostty Config…", default: .unbound, category: "Gastty"),
+        .init(id: "reloadConfig", menuTitle: "Reload Config",
+              default: .init(key: ",", mods: [.command, .shift]), category: "Gastty"),
+        .init(id: "secureKeyboard", menuTitle: "Secure Keyboard Entry", default: .unbound, category: "Gastty"),
+        .init(id: "readOnly", menuTitle: "Read-Only Pane", default: .unbound, category: "View", usesResponderChain: true),
         .init(id: "newWindow",        menuTitle: "New Window",
               default: .init(key: "n", mods: [.command]),
               category: "Tabs & Windows"),
@@ -173,6 +185,10 @@ final class ShortcutRegistry {
         loadOverrides()
     }
 
+    init(overrides: [String: ShortcutBinding]) {
+        self.overrides = overrides
+    }
+
     // MARK: Lookup
 
     func entry(for id: String) -> ShortcutEntry? {
@@ -184,6 +200,11 @@ final class ShortcutRegistry {
     func binding(for id: String) -> ShortcutBinding {
         if let override = overrides[id] { return override }
         return entry(for: id)?.default ?? .unbound
+    }
+
+    func conflict(for candidate: ShortcutBinding, excluding id: String) -> ShortcutEntry? {
+        guard candidate.isBound else { return nil }
+        return entries.first { $0.id != id && binding(for: $0.id) == candidate }
     }
 
     /// True when the binding for `id` differs from its default.

@@ -1,0 +1,616 @@
+{
+  "baseline": "0234db1d1c18c7cda0c26be245cebb95aef2a988",
+  "candidate": "Track C before final shortcut normalization and Reduce Motion changes",
+  "measurement": "Release arm64. scripts/bench Session and idle, 5 s settle, 10 s sample. Both private builds open 9 extra tabs on request. Launch order rotates. Foreground checked at both sample boundaries. Hidden pairs sampled concurrently.",
+  "foreground_discarded_for_focus": 7,
+  "focused": {
+    "apps": [
+      {
+        "name": "ParentTabs",
+        "id": "com.hampusaberg.Gastty",
+        "version": "0.7.10",
+        "build": "20",
+        "trials": [
+          {
+            "values": {
+              "tabs10_rss_MiB": 102.875,
+              "tabs10_physical_MiB": 131.62667083740234,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.2464483367854263,
+              "tabs10_interrupt_wakeups_s": 14.891591090800802,
+              "tabs10_pkg_idle_wakeups_s": 3.6979118816082526
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "one_rss_MiB": 102.65625,
+              "one_physical_MiB": 104.14167785644531,
+              "one_threads": 12.0,
+              "one_cpu_pct": 0.31222685316433163,
+              "one_interrupt_wakeups_s": 15.0922146192106,
+              "one_pkg_idle_wakeups_s": 5.097370500528084
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 107.375,
+              "tabs10_physical_MiB": 134.20477294921875,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.13858508828947713,
+              "tabs10_interrupt_wakeups_s": 14.392609574890939,
+              "tabs10_pkg_idle_wakeups_s": 0.09994867760340931
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "one_rss_MiB": 109.8125,
+              "one_physical_MiB": 104.21977996826172,
+              "one_threads": 11.0,
+              "one_cpu_pct": 0.39282375974781697,
+              "one_interrupt_wakeups_s": 14.992542084378226,
+              "one_pkg_idle_wakeups_s": 7.696171603314156
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 104.921875,
+              "tabs10_physical_MiB": 131.31414794921875,
+              "tabs10_threads": 58.0,
+              "tabs10_cpu_pct": 0.406107222349844,
+              "tabs10_interrupt_wakeups_s": 16.991219574894455,
+              "tabs10_pkg_idle_wakeups_s": 8.69550648832834
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "one_rss_MiB": 94.3125,
+              "one_physical_MiB": 104.68855285644531,
+              "one_threads": 11.0,
+              "one_cpu_pct": 0.15772697447781328,
+              "one_interrupt_wakeups_s": 24.78708334676229,
+              "one_pkg_idle_wakeups_s": 3.0983854183452864
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          }
+        ],
+        "summary": {
+          "tabs10_rss_MiB": {
+            "n": 3,
+            "median": 104.921875,
+            "p90": 107.375,
+            "stddev": 2.2530542060075547
+          },
+          "tabs10_physical_MiB": {
+            "n": 3,
+            "median": 131.62667083740234,
+            "p90": 134.20477294921875,
+            "stddev": 1.58640021984869
+          },
+          "tabs10_threads": {
+            "n": 3,
+            "median": 57.0,
+            "p90": 58.0,
+            "stddev": 0.5773502691896257
+          },
+          "tabs10_cpu_pct": {
+            "n": 3,
+            "median": 0.2464483367854263,
+            "p90": 0.406107222349844,
+            "stddev": 0.13459416302845603
+          },
+          "tabs10_interrupt_wakeups_s": {
+            "n": 3,
+            "median": 14.891591090800802,
+            "p90": 16.991219574894455,
+            "stddev": 1.379021165933491
+          },
+          "tabs10_pkg_idle_wakeups_s": {
+            "n": 3,
+            "median": 3.6979118816082526,
+            "p90": 8.69550648832834,
+            "stddev": 4.31672918515869
+          },
+          "one_rss_MiB": {
+            "n": 3,
+            "median": 102.65625,
+            "p90": 109.8125,
+            "stddev": 7.7575777805210135
+          },
+          "one_physical_MiB": {
+            "n": 3,
+            "median": 104.21977996826172,
+            "p90": 104.68855285644531,
+            "stddev": 0.2957815145765453
+          },
+          "one_threads": {
+            "n": 3,
+            "median": 11.0,
+            "p90": 12.0,
+            "stddev": 0.5773502691896257
+          },
+          "one_cpu_pct": {
+            "n": 3,
+            "median": 0.31222685316433163,
+            "p90": 0.39282375974781697,
+            "stddev": 0.11946866556358768
+          },
+          "one_interrupt_wakeups_s": {
+            "n": 3,
+            "median": 15.0922146192106,
+            "p90": 24.78708334676229,
+            "stddev": 5.6263287734129035
+          },
+          "one_pkg_idle_wakeups_s": {
+            "n": 3,
+            "median": 5.097370500528084,
+            "p90": 7.696171603314156,
+            "stddev": 2.3054047487488343
+          }
+        }
+      },
+      {
+        "name": "TrackTabs",
+        "id": "com.hampusaberg.Gastty",
+        "version": "0.7.10",
+        "build": "20",
+        "trials": [
+          {
+            "values": {
+              "tabs10_rss_MiB": 97.484375,
+              "tabs10_physical_MiB": 136.15789794921875,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.3045457686057618,
+              "tabs10_interrupt_wakeups_s": 17.693436030712984,
+              "tabs10_pkg_idle_wakeups_s": 8.396884895931585
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "one_rss_MiB": 95.078125,
+              "one_physical_MiB": 105.34477996826172,
+              "one_threads": 12.0,
+              "one_cpu_pct": 0.28319873626447445,
+              "one_interrupt_wakeups_s": 15.792029762578842,
+              "one_pkg_idle_wakeups_s": 5.197376883886707
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 104.78125,
+              "tabs10_physical_MiB": 131.87664794921875,
+              "tabs10_threads": 56.0,
+              "tabs10_cpu_pct": 0.35471340249409244,
+              "tabs10_interrupt_wakeups_s": 19.89539993484256,
+              "tabs10_pkg_idle_wakeups_s": 7.298312538912095
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "one_rss_MiB": 97.03125,
+              "one_physical_MiB": 105.12605285644531,
+              "one_threads": 11.0,
+              "one_cpu_pct": 0.25852877188583595,
+              "one_interrupt_wakeups_s": 16.595267305246008,
+              "one_pkg_idle_wakeups_s": 4.798631509950653
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 128.53125,
+              "tabs10_physical_MiB": 133.76729583740234,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.4096809958198509,
+              "tabs10_interrupt_wakeups_s": 14.794273136868712,
+              "tabs10_pkg_idle_wakeups_s": 6.5974461286036155
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          },
+          {
+            "values": {
+              "one_rss_MiB": 101.234375,
+              "one_physical_MiB": 104.82910919189453,
+              "one_threads": 12.0,
+              "one_cpu_pct": 0.16205493634104565,
+              "one_interrupt_wakeups_s": 14.79250155818236,
+              "one_pkg_idle_wakeups_s": 2.6986320410197546
+            },
+            "errors": [],
+            "bounds_pt": {
+              "x": 1054.0,
+              "y": 280.0,
+              "width": 900.0,
+              "height": 600.0
+            },
+            "grid": {
+              "columns": 111,
+              "lines": 31
+            }
+          }
+        ],
+        "summary": {
+          "tabs10_rss_MiB": {
+            "n": 3,
+            "median": 104.78125,
+            "p90": 128.53125,
+            "stddev": 16.233788487961615
+          },
+          "tabs10_physical_MiB": {
+            "n": 3,
+            "median": 133.76729583740234,
+            "p90": 136.15789794921875,
+            "stddev": 2.1454847725946906
+          },
+          "tabs10_threads": {
+            "n": 3,
+            "median": 57.0,
+            "p90": 57.0,
+            "stddev": 0.5773502691896257
+          },
+          "tabs10_cpu_pct": {
+            "n": 3,
+            "median": 0.35471340249409244,
+            "p90": 0.4096809958198509,
+            "stddev": 0.052585872322227514
+          },
+          "tabs10_interrupt_wakeups_s": {
+            "n": 3,
+            "median": 17.693436030712984,
+            "p90": 19.89539993484256,
+            "stddev": 2.558491910258201
+          },
+          "tabs10_pkg_idle_wakeups_s": {
+            "n": 3,
+            "median": 7.298312538912095,
+            "p90": 8.396884895931585,
+            "stddev": 0.9070147762549456
+          },
+          "one_rss_MiB": {
+            "n": 3,
+            "median": 97.03125,
+            "p90": 101.234375,
+            "stddev": 3.145906628561153
+          },
+          "one_physical_MiB": {
+            "n": 3,
+            "median": 105.12605285644531,
+            "p90": 105.34477996826172,
+            "stddev": 0.2588221522460071
+          },
+          "one_threads": {
+            "n": 3,
+            "median": 12.0,
+            "p90": 12.0,
+            "stddev": 0.5773502691896257
+          },
+          "one_cpu_pct": {
+            "n": 3,
+            "median": 0.25852877188583595,
+            "p90": 0.28319873626447445,
+            "stddev": 0.06402034617611067
+          },
+          "one_interrupt_wakeups_s": {
+            "n": 3,
+            "median": 15.792029762578842,
+            "p90": 16.595267305246008,
+            "stddev": 0.9031621781385659
+          },
+          "one_pkg_idle_wakeups_s": {
+            "n": 3,
+            "median": 4.798631509950653,
+            "p90": 5.197376883886707,
+            "stddev": 1.3424307202794272
+          }
+        }
+      }
+    ],
+    "layout": "tabs",
+    "settle_s": 5,
+    "idle_s": 10,
+    "order": [
+      "ParentTabs",
+      "TrackTabs",
+      "ParentTabs",
+      "TrackTabs",
+      "TrackTabs",
+      "ParentTabs",
+      "TrackTabs",
+      "ParentTabs",
+      "ParentTabs",
+      "TrackTabs",
+      "ParentTabs",
+      "TrackTabs"
+    ]
+  },
+  "hidden": {
+    "apps": [
+      {
+        "name": "ParentTabs",
+        "id": "com.hampusaberg.Gastty",
+        "version": "0.7.10",
+        "build": "20",
+        "trials": [
+          {
+            "values": {
+              "tabs10_rss_MiB": 79.46875,
+              "tabs10_physical_MiB": 61.314170837402344,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.05993624477895505,
+              "tabs10_interrupt_wakeups_s": 18.290716166562767,
+              "tabs10_pkg_idle_wakeups_s": 5.5971590455055455
+            },
+            "errors": []
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 102.671875,
+              "tabs10_physical_MiB": 62.00160217285156,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.024538285372031236,
+              "tabs10_interrupt_wakeups_s": 0.7998490384920977,
+              "tabs10_pkg_idle_wakeups_s": 0.0999811298115122
+            },
+            "errors": []
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 98.84375,
+              "tabs10_physical_MiB": 62.97032928466797,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.04408032939640897,
+              "tabs10_interrupt_wakeups_s": 0.5999421030672973,
+              "tabs10_pkg_idle_wakeups_s": 0.29997105153364867
+            },
+            "errors": []
+          }
+        ],
+        "summary": {
+          "tabs10_rss_MiB": {
+            "n": 3,
+            "median": 98.84375,
+            "p90": 102.671875,
+            "stddev": 12.4393875504467
+          },
+          "tabs10_physical_MiB": {
+            "n": 3,
+            "median": 62.00160217285156,
+            "p90": 62.97032928466797,
+            "stddev": 0.832051166352861
+          },
+          "tabs10_threads": {
+            "n": 3,
+            "median": 57.0,
+            "p90": 57.0,
+            "stddev": 0.0
+          },
+          "tabs10_cpu_pct": {
+            "n": 3,
+            "median": 0.04408032939640897,
+            "p90": 0.05993624477895505,
+            "stddev": 0.01773093843842548
+          },
+          "tabs10_interrupt_wakeups_s": {
+            "n": 3,
+            "median": 0.7998490384920977,
+            "p90": 18.290716166562767,
+            "stddev": 10.156556852925913
+          },
+          "tabs10_pkg_idle_wakeups_s": {
+            "n": 3,
+            "median": 0.29997105153364867,
+            "p90": 5.5971590455055455,
+            "stddev": 3.1176690451111235
+          }
+        }
+      },
+      {
+        "name": "TrackTabs",
+        "id": "com.hampusaberg.Gastty",
+        "version": "0.7.10",
+        "build": "20",
+        "trials": [
+          {
+            "values": {
+              "tabs10_rss_MiB": 81.0,
+              "tabs10_physical_MiB": 61.736045837402344,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.05249600884743319,
+              "tabs10_interrupt_wakeups_s": 0.699669138149044,
+              "tabs10_pkg_idle_wakeups_s": 0.0
+            },
+            "errors": []
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 100.890625,
+              "tabs10_physical_MiB": 63.04852294921875,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.013436930475645294,
+              "tabs10_interrupt_wakeups_s": 0.4998393183537824,
+              "tabs10_pkg_idle_wakeups_s": 0.09996786367075648
+            },
+            "errors": []
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 103.03125,
+              "tabs10_physical_MiB": 64.11102294921875,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.061240382759535174,
+              "tabs10_interrupt_wakeups_s": 0.6997425239304568,
+              "tabs10_pkg_idle_wakeups_s": 0.29988965311305293
+            },
+            "errors": []
+          }
+        ],
+        "summary": {
+          "tabs10_rss_MiB": {
+            "n": 3,
+            "median": 100.890625,
+            "p90": 103.03125,
+            "stddev": 12.14904121624247
+          },
+          "tabs10_physical_MiB": {
+            "n": 3,
+            "median": 63.04852294921875,
+            "p90": 64.11102294921875,
+            "stddev": 1.1896791374633844
+          },
+          "tabs10_threads": {
+            "n": 3,
+            "median": 57.0,
+            "p90": 57.0,
+            "stddev": 0.0
+          },
+          "tabs10_cpu_pct": {
+            "n": 3,
+            "median": 0.05249600884743319,
+            "p90": 0.061240382759535174,
+            "stddev": 0.025453374788117506
+          },
+          "tabs10_interrupt_wakeups_s": {
+            "n": 3,
+            "median": 0.699669138149044,
+            "p90": 0.6997425239304568,
+            "stddev": 0.11539299073507436
+          },
+          "tabs10_pkg_idle_wakeups_s": {
+            "n": 3,
+            "median": 0.09996786367075648,
+            "p90": 0.29988965311305293,
+            "stddev": 0.15269583038673765
+          }
+        }
+      }
+    ],
+    "layout": "hidden tabs",
+    "settle_s": 5,
+    "idle_s": 10,
+    "order": [
+      "ParentTabs",
+      "TrackTabs",
+      "TrackTabs",
+      "ParentTabs",
+      "ParentTabs",
+      "TrackTabs"
+    ]
+  }
+}

@@ -165,10 +165,10 @@ final class ShortcutConflictDetector {
         // We only care about Cmd-modified events — anything without
         // Cmd is normal terminal input.
         guard event.modifierFlags.contains(.command) else { return }
-        guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return }
+        guard let chars = ShortcutBinding.key(for: event), !chars.isEmpty else { return }
 
         let pressed = ShortcutBinding(
-            key: chars.lowercased(),
+            key: chars,
             mods: ShortcutModifiers(eventFlags: event.modifierFlags
                 .intersection([.command, .shift, .option, .control]))
         )

@@ -1,0 +1,45 @@
+import AppKit
+import XCTest
+
+final class ShortcutRegistryTests: XCTestCase {
+    func testSSHAndInputCommandsHaveDistinctDefaults() {
+        let registry = ShortcutRegistry(overrides: [:])
+        let ids = Set(registry.entries.map(\.id))
+        XCTAssertEqual(ids.count, registry.entries.count)
+        for id in ["secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast"] {
+            XCTAssertTrue(ids.contains(id), id)
+        }
+        for entry in registry.entries {
+            XCTAssertNil(registry.conflict(for: entry.default, excluding: entry.id), entry.id)
+        }
+    }
+
+    func testConflictFollowsOverridesAndResetDestination() throws {
+        let reload = ShortcutBinding(key: ",", mods: [.command, .shift])
+        let registry = ShortcutRegistry(overrides: ["reloadConfig": .unbound, "openConfig": reload])
+        let original = try XCTUnwrap(registry.entry(for: "reloadConfig"))
+        XCTAssertEqual(registry.conflict(for: original.default, excluding: original.id)?.id, "openConfig")
+        XCTAssertNil(registry.conflict(for: reload, excluding: "openConfig"))
+        XCTAssertNil(registry.conflict(for: .unbound, excluding: "openConfig"))
+        XCTAssertNil(registry.conflict(for: .init(key: ",", mods: .command), excluding: "openConfig"))
+        XCTAssertEqual(registry.conflict(for: .init(key: "t", mods: .command), excluding: "readOnly")?.id, "newTab")
+    }
+
+    @MainActor func testKeyNormalizesCaseAndLayoutDependentShiftComma() throws {
+        func event(_ code: CGKeyCode, flags: CGEventFlags) throws -> NSEvent {
+            let key = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+            key.flags = flags
+            return try XCTUnwrap(NSEvent(cgEvent: key))
+        }
+        let shifted = try event(43, flags: [.maskCommand, .maskShift])
+        let expected = shifted.characters(byApplyingModifiers: []) == "," ? "," : shifted.charactersIgnoringModifiers?.lowercased()
+        XCTAssertEqual(ShortcutBinding.key(for: shifted), expected)
+        let plain = try event(43, flags: [.maskCommand])
+        XCTAssertEqual(ShortcutBinding.key(for: plain), plain.charactersIgnoringModifiers?.lowercased())
+        let letter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .capsLock],
+            timestamp: 0, windowNumber: 0, context: nil, characters: "A", charactersIgnoringModifiers: "A",
+            isARepeat: false, keyCode: 0))
+        XCTAssertEqual(ShortcutBinding.key(for: letter), "a")
+        XCTAssertEqual(ShortcutModifiers(eventFlags: letter.modifierFlags), .command)
+    }
+}

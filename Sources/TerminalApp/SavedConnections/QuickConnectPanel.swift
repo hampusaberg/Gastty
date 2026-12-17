@@ -128,6 +128,10 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
 
     // MARK: - Public
 
+    func refreshAppearance() {
+        panel.appearance = anchorWindow?.appearance
+    }
+
     func present() {
         refresh()
         // Anchor the panel over the currently keyed terminal window so it
@@ -135,6 +139,7 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
         // to the screen if no terminal window is up.
         anchorWindow = NSApp.windows.first(where: { $0.isVisible && $0.windowController is TerminalWindowController })
                        ?? NSApp.keyWindow
+        refreshAppearance()
         let size = panel.frame.size
         let target: NSRect = anchorWindow?.frame
                              ?? NSScreen.main?.visibleFrame

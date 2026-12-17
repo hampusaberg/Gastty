@@ -8,6 +8,22 @@ protocol TabBarDelegate: AnyObject {
     func tabBarRequestsNewTab(_ bar: TabBarView)
 }
 
+/// Draw in the existing gap so the divider never participates in layout or dragging.
+private final class TabStack: NSStackView {
+    var pinnedCount = 0 {
+        didSet { if oldValue != pinnedCount { needsDisplay = true } }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard pinnedCount > 0, pinnedCount < arrangedSubviews.count else { return }
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        let x = arrangedSubviews[pinnedCount].frame.minX - spacing / 2
+        NSColor.separatorColor.setFill()
+        NSRect(x: x, y: bounds.midY - 8, width: pixel, height: 16).fill()
+    }
+}
+
 /// Horizontal tab strip across the top of the surface area. Tabs live
 /// inside a horizontal `NSScrollView` so excess tabs scroll inside a
 /// fixed viewport instead of forcing the window to grow. When the
@@ -37,11 +53,13 @@ final class TabBarView: NSView {
     /// Width/height constraints we install per item, tracked so drag can
     /// deactivate them cleanly when lifting the item out of the stack.
     private var itemSizeConstraints: [UUID: [NSLayoutConstraint]] = [:]
-    private let stack = NSStackView()
+    private let stack = TabStack()
     private let scrollView = NSScrollView()
     private let scrollLeftButton = NSButton()
     private let scrollRightButton = NSButton()
     private let newTabButton = NSButton()
+    private let shield = NSImageView()
+    private lazy var shieldWidth = shield.widthAnchor.constraint(equalToConstant: 0)
     let workspaceSwitcher = WorkspaceSwitcherView()
 
     override var intrinsicContentSize: NSSize {
@@ -107,6 +125,18 @@ final class TabBarView: NSView {
         addSubview(scrollRightButton)
         addSubview(newTabButton)
 
+        shield.translatesAutoresizingMaskIntoConstraints = false
+        shield.image = NSImage(systemSymbolName: "checkmark.shield.fill", accessibilityDescription: "Secure Keyboard Entry")
+        shield.contentTintColor = .secondaryLabelColor
+        addSubview(shield)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateShield),
+                                               name: SecureKeyboard.changed, object: nil)
+        updateShield()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(accessibilityChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
+        )
+
         workspaceSwitcher.translatesAutoresizingMaskIntoConstraints = false
         addSubview(workspaceSwitcher)
 
@@ -122,7 +152,11 @@ final class TabBarView: NSView {
             scrollLeftButton.heightAnchor.constraint(equalToConstant: 22),
 
             scrollRightButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            scrollRightButton.trailingAnchor.constraint(equalTo: newTabButton.leadingAnchor, constant: -6),
+            scrollRightButton.trailingAnchor.constraint(equalTo: shield.leadingAnchor, constant: -6),
+            shield.centerYAnchor.constraint(equalTo: centerYAnchor),
+            shield.trailingAnchor.constraint(equalTo: newTabButton.leadingAnchor, constant: -4),
+            shield.heightAnchor.constraint(equalToConstant: 16),
+            shieldWidth,
             scrollRightButton.widthAnchor.constraint(equalToConstant: 22),
             scrollRightButton.heightAnchor.constraint(equalToConstant: 22),
 
@@ -151,6 +185,7 @@ final class TabBarView: NSView {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     override var mouseDownCanMoveWindow: Bool { false }
@@ -174,6 +209,23 @@ final class TabBarView: NSView {
         button.target = self
         button.action = action
         button.translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @objc private func accessibilityChanged() {
+        applyContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+    }
+
+    func applyContrast(_ increased: Bool) {
+        for item in items.values { item.indicators.increaseContrast = increased }
+    }
+
+    @objc private func updateShield() {
+        let keyboard = SecureKeyboard.shared
+        shield.isHidden = !keyboard.enabled
+        shieldWidth.constant = keyboard.enabled ? 22 : 0
+        let reason = keyboard.manual ? "enabled manually" : "password prompt"
+        shield.toolTip = "Secure Keyboard Entry (" + reason + ")"
+        shield.setAccessibilityLabel(shield.toolTip)
     }
 
     @objc private func newTab(_ sender: Any?) {
@@ -278,17 +330,37 @@ final class TabBarView: NSView {
     // MARK: - Sessions
 
     func add(session: Session, activate: Bool = true) {
-        sessions.append(session)
+        let index = session.pinned ? pinnedCount : sessions.count
+        sessions.insert(session, at: index)
         let item = TabItemView(session: session, tabBar: self)
         items[session.id] = item
-        stack.addArrangedSubview(item)
+        stack.insertArrangedSubview(item, at: index)
         applySizeConstraints(to: item)
         updateVisibility()
         if activate { setActive(session: session) }
     }
 
+    private var pinnedCount: Int { sessions.prefix(while: { $0.pinned }).count }
+
+    func togglePin(_ session: Session) {
+        if let drag = dragSession { finishDrag(drag) }
+        guard let item = items[session.id], let old = sessions.firstIndex(where: { $0 === session }) else { return }
+        let index = TabOrder.toggleDestination(pinnedCount: pinnedCount, wasPinned: session.pinned)
+        session.pinned.toggle()
+        sessions.remove(at: old)
+        sessions.insert(session, at: index)
+        stack.removeArrangedSubview(item)
+        stack.insertArrangedSubview(item, at: index)
+        item.refreshTitle()
+        updateDivider()
+        scrollActiveTabIntoView()
+    }
+
+    func refreshIndicators(for session: Session) { items[session.id]?.refreshIndicators() }
+
     func remove(session: Session) {
         guard let item = items[session.id] else { return }
+        session.rootNode.allLeaves().forEach { $0.prepareForClose() }
         if let constraints = itemSizeConstraints.removeValue(forKey: session.id) {
             NSLayoutConstraint.deactivate(constraints)
         }
@@ -445,11 +517,11 @@ final class TabBarView: NSView {
         newFrame.origin.x = max(leftBound, min(rightBound, newFrame.origin.x))
         drag.item.frame = newFrame
 
-        let targetIndex = dropIndex(forLocal: inBar)
+        let targetIndex = TabOrder.drop(dropIndex(forLocal: inBar), pinnedCount: pinnedCount, pinned: drag.item.session.pinned)
         if let currentIndex = stack.arrangedSubviews.firstIndex(of: drag.placeholder),
            currentIndex != targetIndex {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.18
+                ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
                 ctx.allowsImplicitAnimation = true
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 stack.removeArrangedSubview(drag.placeholder)
@@ -521,7 +593,7 @@ final class TabBarView: NSView {
         let targetFrame = drag.placeholder.convert(drag.placeholder.bounds, to: self)
 
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.22
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
             ctx.allowsImplicitAnimation = true
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             drag.item.animator().frame = targetFrame
@@ -562,7 +634,12 @@ final class TabBarView: NSView {
 
     /// Keep the bar visible whenever there's at least one tab so the user
     /// can rename or close it.
+    private func updateDivider() {
+        stack.pinnedCount = pinnedCount < sessions.count ? pinnedCount : 0
+    }
+
     private func updateVisibility() {
+        updateDivider()
         isHidden = sessions.isEmpty
         invalidateIntrinsicContentSize()
     }

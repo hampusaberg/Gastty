@@ -1,0 +1,131 @@
+import AppKit
+
+extension TabColor {
+    var color: NSColor {
+        switch self {
+        case .red: return .systemRed
+        case .orange: return .systemOrange
+        case .green: return .systemGreen
+        case .blue: return .systemBlue
+        case .purple: return .systemPurple
+        case .pink: return .systemPink
+        }
+    }
+
+    var swatch: NSImage {
+        let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            Self.fill(NSBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 2), xRadius: 3, yRadius: 3), with: color)
+            return true
+        }
+        image.accessibilityDescription = rawValue.capitalized + " tag"
+        return image
+    }
+
+    static func fill(_ path: NSBezierPath, with color: NSColor,
+                     contrast: Bool = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast) {
+        color.setFill()
+        path.fill()
+        NSColor.labelColor.withAlphaComponent(contrast ? 1 : 0.55).setStroke()
+        path.lineWidth = contrast ? 1.5 : 0.75
+        path.stroke()
+    }
+}
+
+/// One overlay clipped by the tab pill. Only the icon, lock and dot
+/// reserve space beside the title. The bottom accent uses the full width.
+final class TabIndicators: NSView {
+    private struct State: Equatable {
+        var tag: TabColor?
+        var agent: CodingAgent?
+        var locked = false
+        var disconnected = false
+        var status: CommandStatus?
+    }
+
+    private var state: State?
+    private var icon: NSImage?
+    private var dot: TabStatusDot?
+    private static let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Read-only pane")?
+        .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
+    var onLayoutChange: ((_ leading: CGFloat, _ trailing: CGFloat) -> Void)?
+    var increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+        didSet { if increaseContrast != oldValue { needsDisplay = true } }
+    }
+    var attention = false {
+        didSet { if attention != oldValue { refresh() } }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(_ session: Session) {
+        let pane = session.activeSurface
+        let next = State(tag: session.tabColor, agent: pane.agent, locked: pane.isReadOnly,
+                         disconnected: pane.disconnected, status: pane.commandStatus)
+        guard next != state else { return }
+        state = next
+        refresh()
+    }
+
+    private func refresh() {
+        guard let state else { return }
+        icon = state.agent?.icon
+        dot = TabStatusDot(attention: attention || state.disconnected, status: state.status)
+        var labels: [String] = []
+        if let tag = state.tag { labels.append(tag.rawValue.capitalized + " tag") }
+        if let agent = state.agent { labels.append(agent.name) }
+        if state.locked { labels.append("Read-only pane") }
+        switch dot {
+        case .attention: labels.append(state.disconnected ? "SSH disconnected" : "Needs attention")
+        case .success: labels.append("Last command succeeded")
+        case .failure(let code): labels.append("Last command failed with exit code \(code)")
+        case nil: break
+        }
+        let description = labels.joined(separator: ", ")
+        isHidden = labels.isEmpty
+        setAccessibilityElement(!isHidden)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(description)
+        toolTip = isHidden ? nil : description
+        onLayoutChange?(icon == nil ? 8 : 28, (state.locked ? 16 : 0) + (dot == nil ? 0 : 12))
+        if !isHidden { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let state else { return }
+        if let tag = state.tag {
+            let rect = NSRect(x: 0, y: 0, width: bounds.width, height: 2)
+            tag.color.setFill()
+            rect.fill()
+            if increaseContrast {
+                NSColor.labelColor.setStroke()
+                let edge = NSBezierPath(rect: rect.insetBy(dx: 0.25, dy: 0.25))
+                edge.lineWidth = 0.5
+                edge.stroke()
+            }
+        }
+        if let icon {
+            draw(icon.isTemplate ? icon.withSymbolConfiguration(.init(paletteColors: [.labelColor])) : icon, at: 8, size: 14)
+        }
+        var x = bounds.maxX - 26
+        if let dot {
+            let color: NSColor
+            switch dot {
+            case .attention: color = .systemOrange
+            case .failure: color = .systemRed
+            case .success: color = .systemGreen
+            }
+            let rect = NSRect(x: x - 8, y: bounds.midY - 3.5, width: 7, height: 7)
+            TabColor.fill(NSBezierPath(ovalIn: rect), with: color, contrast: increaseContrast)
+            x -= 12
+        }
+        if state.locked { draw(Self.lock, at: x - 12, size: 12) }
+    }
+
+    private func draw(_ image: NSImage?, at x: CGFloat, size: CGFloat) {
+        guard let image, image.size.width > 0, image.size.height > 0 else { return }
+        let scale = size / max(image.size.width, image.size.height)
+        let width = image.size.width * scale
+        let height = image.size.height * scale
+        image.draw(in: NSRect(x: x + (size - width) / 2, y: bounds.midY - height / 2, width: width, height: height))
+    }
+}
