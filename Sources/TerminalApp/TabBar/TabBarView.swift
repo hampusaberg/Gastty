@@ -278,14 +278,32 @@ final class TabBarView: NSView {
     // MARK: - Sessions
 
     func add(session: Session, activate: Bool = true) {
-        sessions.append(session)
+        let index = session.pinned ? pinnedCount : sessions.count
+        sessions.insert(session, at: index)
         let item = TabItemView(session: session, tabBar: self)
         items[session.id] = item
-        stack.addArrangedSubview(item)
+        stack.insertArrangedSubview(item, at: index)
         applySizeConstraints(to: item)
         updateVisibility()
         if activate { setActive(session: session) }
     }
+
+    private var pinnedCount: Int { sessions.prefix(while: { $0.pinned }).count }
+
+    func togglePin(_ session: Session) {
+        if let drag = dragSession { finishDrag(drag) }
+        guard let item = items[session.id], let old = sessions.firstIndex(where: { $0 === session }) else { return }
+        let index = TabOrder.toggleDestination(pinnedCount: pinnedCount, wasPinned: session.pinned)
+        session.pinned.toggle()
+        sessions.remove(at: old)
+        sessions.insert(session, at: index)
+        stack.removeArrangedSubview(item)
+        stack.insertArrangedSubview(item, at: index)
+        item.refreshIndicators()
+        scrollActiveTabIntoView()
+    }
+
+    func refreshIndicators(for session: Session) { items[session.id]?.refreshIndicators() }
 
     func remove(session: Session) {
         guard let item = items[session.id] else { return }
@@ -445,11 +463,11 @@ final class TabBarView: NSView {
         newFrame.origin.x = max(leftBound, min(rightBound, newFrame.origin.x))
         drag.item.frame = newFrame
 
-        let targetIndex = dropIndex(forLocal: inBar)
+        let targetIndex = TabOrder.drop(dropIndex(forLocal: inBar), pinnedCount: pinnedCount, pinned: drag.item.session.pinned)
         if let currentIndex = stack.arrangedSubviews.firstIndex(of: drag.placeholder),
            currentIndex != targetIndex {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.18
+                ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
                 ctx.allowsImplicitAnimation = true
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 stack.removeArrangedSubview(drag.placeholder)
@@ -521,7 +539,7 @@ final class TabBarView: NSView {
         let targetFrame = drag.placeholder.convert(drag.placeholder.bounds, to: self)
 
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.22
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
             ctx.allowsImplicitAnimation = true
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             drag.item.animator().frame = targetFrame

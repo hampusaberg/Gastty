@@ -1,5 +1,9 @@
 import Foundation
 
+enum TabColor: String, Codable, CaseIterable {
+    case red, orange, green, blue, purple, pink
+}
+
 /// A user-saved connection (an SSH target plus a friendly name).
 struct SavedConnection: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
@@ -51,6 +55,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
 
     /// Missing in older records, which default to automatic negotiation.
     var compatibility: Compatibility?
+    var tabColor: TabColor?
 
     /// What we show in the Quick Connect palette and tab title.
     var displayName: String {

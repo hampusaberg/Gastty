@@ -2,7 +2,7 @@ import AppKit
 
 /// One tab in the custom tab bar.
 ///
-/// Layout: [title NSTextField | × NSButton]
+/// Layout: [indicators | title NSTextField | × NSButton]
 /// - Click anywhere to activate.
 /// - Double-click the title to rename (NSTextField becomes editable).
 /// - Click × to close.
@@ -20,6 +20,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     weak var tabBar: TabBarView?
     let session: Session
 
+    private let indicators = TabIndicators()
     private let titleField = NSTextField(labelWithString: "")
     private let closeButton = NSButton()
     private let backgroundLayer = CALayer()
@@ -37,6 +38,13 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         backgroundLayer.cornerRadius = 6
         backgroundLayer.masksToBounds = true
 
+        indicators.translatesAutoresizingMaskIntoConstraints = false
+        indicators.setContentHuggingPriority(.required, for: .horizontal)
+        indicators.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(indicators)
+        refreshIndicators()
+
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleField.isBezeled = false
         titleField.drawsBackground = false
         titleField.isEditable = false
@@ -61,7 +69,9 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
         NSLayoutConstraint.activate([
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            indicators.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            indicators.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleField.leadingAnchor.constraint(equalTo: indicators.trailingAnchor),
             titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -4),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
@@ -92,7 +102,19 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         }
     }
 
+    func refreshIndicators() { indicators.update(session) }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        indicators.needsDisplay = true
+        updateAppearance()
+    }
+
     private func updateAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { updateColors() }
+    }
+
+    private func updateColors() {
         backgroundLayer.backgroundColor = isActive
             ? NSColor.controlAccentColor.withAlphaComponent(0.25).cgColor
             : NSColor.controlBackgroundColor.withAlphaComponent(0.05).cgColor
@@ -200,8 +222,28 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
     // MARK: - Right-click context menu
 
+    @objc private func togglePin(_ sender: Any?) { tabBar?.togglePin(session) }
+
+    @objc private func chooseColor(_ sender: NSMenuItem) {
+        session.tabColor = sender.representedObject as? TabColor
+        refreshIndicators()
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
+        menu.addItem(withTitle: session.pinned ? "Unpin Tab" : "Pin Tab",
+                     action: #selector(togglePin(_:)), keyEquivalent: "").target = self
+        let colors = NSMenu()
+        for color in [nil] + TabColor.allCases.map(Optional.some) {
+            let item = colors.addItem(withTitle: color?.rawValue.capitalized ?? "None",
+                                      action: #selector(chooseColor(_:)), keyEquivalent: "")
+            item.image = color?.swatch
+            item.target = self
+            item.representedObject = color
+            item.state = session.tabColor == color ? .on : .off
+        }
+        menu.addItem(withTitle: "Tab Color", action: nil, keyEquivalent: "").submenu = colors
+        menu.addItem(.separator())
         let rename = menu.addItem(withTitle: "Rename Tab", action: #selector(beginEdit(_:)), keyEquivalent: "")
         rename.target = self
         let dup = menu.addItem(withTitle: "Duplicate Tab", action: #selector(duplicate(_:)), keyEquivalent: "")

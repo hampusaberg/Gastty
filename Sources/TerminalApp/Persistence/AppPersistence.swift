@@ -34,6 +34,8 @@ struct PersistedSessionState: Codable {
     var title: String
     var titleLocked: Bool
     var root: PersistedSplitNode
+    var tabColor: TabColor?
+    var pinned: Bool?
 }
 
 indirect enum PersistedSplitNode: Codable {

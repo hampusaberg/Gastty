@@ -34,7 +34,7 @@ final class ModelTests: XCTestCase {
         let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
         XCTAssertEqual(settings.cursorStyle, .bar)
         XCTAssertTrue(settings.renderConfigFile().contains("font-size = 18\n"))
-        XCTAssertFalse(settings.renderConfigFile().contains("theme ="))
+        XCTAssertTrue(settings.renderTheme().isEmpty)
     }
 
     func testInvalidSettingsAreIsolatedAndBounded() throws {
@@ -168,6 +168,7 @@ extension ModelTests {
         var settings = AppSettings()
         settings.fontFamily = "One\nTwo"
         settings.theme = "Three\rFour"
+        XCTAssertTrue(settings.renderTheme().isEmpty)
         XCTAssertEqual(settings.renderConfigFile().split(separator: "\n").count, 5)
     }
 

@@ -114,7 +114,16 @@ final class KeyboardShortcutsView: NSView {
 
         let recorder = ShortcutRecorderButton(binding: registry.binding(for: entry.id))
         recorder.onCapture = { [weak self] newBinding in
-            self?.registry.setBinding(newBinding, for: entry.id)
+            guard let self else { return }
+            if let conflict = self.registry.conflict(for: newBinding, excluding: entry.id) {
+                self.registryChanged()
+                let alert = NSAlert()
+                alert.messageText = "\(newBinding.displayString) is already assigned to \(conflict.menuTitle)."
+                alert.informativeText = "Clear that shortcut first or choose another combination."
+                if let window = self.window { alert.beginSheetModal(for: window) }
+                return
+            }
+            self.registry.setBinding(newBinding, for: entry.id)
         }
         recorder.setContentHuggingPriority(.required, for: .horizontal)
         rowButtons[entry.id] = recorder
@@ -307,7 +316,7 @@ final class ShortcutRecorderButton: NSButton {
             return
         }
 
-        guard let chars = event.charactersIgnoringModifiers?.lowercased(),
+        guard let chars = ShortcutBinding.key(for: event),
               !chars.isEmpty else {
             return
         }

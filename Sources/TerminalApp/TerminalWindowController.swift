@@ -29,6 +29,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// auto-opened first session is skipped.
     init(runtime: GhosttyRuntime, restoring state: PersistedWindowState? = nil) {
         self.runtime = runtime
+        runtime.applyAppearance(NSApp.effectiveAppearance)
         self.restoreState = state
 
         // `.fullSizeContentView` makes the contentView extend behind the
@@ -178,15 +179,15 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             if let frame = restoreState.frame?.rect {
                 window.setFrame(frame, display: false)
             }
-            for sessionState in restoreState.sessions {
+            var selected: Session?
+            for (index, sessionState) in restoreState.sessions.enumerated() {
                 let session = Session(runtime: runtime, restoring: sessionState)
+                if index == restoreState.activeSessionIndex { selected = session }
                 session.owner = self
                 tabBar.add(session: session, activate: false)
             }
-            if !restoreState.sessions.isEmpty {
-                let idx = max(0, min(restoreState.activeSessionIndex,
-                                     restoreState.sessions.count - 1))
-                tabBar.activate(index: idx)
+            if let restored = selected ?? tabBar.sessions.first {
+                tabBar.setActive(session: restored)
             } else {
                 addNewSession()  // safety: never end up with an empty window
             }
@@ -212,13 +213,16 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         guard connection.canLaunch(with: credential, in: window) else { return }
         let prompts = CredentialStore.promptSession(for: connection, window: window)
-        addNewSession(title: connection.displayName, command: connection.sshCommand(with: credential), prompts: prompts)
+        addNewSession(title: connection.displayName, command: connection.sshCommand(with: credential),
+                      prompts: prompts, tabColor: connection.tabColor)
     }
 
     @discardableResult
-    func addNewSession(title: String = "Gastty", command: String? = nil, prompts: AskpassSession? = nil) -> Session {
+    func addNewSession(title: String = "Gastty", command: String? = nil, prompts: AskpassSession? = nil,
+                       tabColor: TabColor? = nil) -> Session {
         let session = Session(runtime: runtime, title: title, command: command, prompts: prompts)
         session.owner = self
+        session.tabColor = tabColor
         tabBar.add(session: session, activate: true)
         // setActive (inside tabBar.add) routes through TabBarDelegate, which
         // installs the surface view for us — no manual install needed here.
@@ -318,7 +322,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             sidebarSeparator.isHidden = false
         }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.18
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             sidebarWidthConstraint.animator().constant =
                 isSidebarVisible ? sidebarOpenWidth : 0
@@ -354,7 +358,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func tabBar(_ bar: TabBarView, didRequestDuplicateOf session: Session) {
-        addNewSession(title: session.title)
+        addNewSession(title: session.title, tabColor: session.tabColor)
     }
 
     func tabBarRequestsNewTab(_ bar: TabBarView) {
@@ -470,7 +474,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
         // Tab bar tracks the same chrome color. The chromeSeparator and
         // title bar both blend with it for the uniform top-of-window look.
-        tabBar.layer?.backgroundColor = chromeColor.cgColor
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            tabBar.layer?.backgroundColor = chromeColor.cgColor
+            let separator = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
+            chromeSeparator.layer?.backgroundColor = separator
+            sidebarSeparator.layer?.backgroundColor = separator
+            searchBar.layer?.borderColor = separator
+            searchBar.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.85).cgColor
+        }
 
         // Connections sidebar shares the chrome tint so it reads as part of
         // the same surrounding shell — and so the behind-window blur shows
@@ -506,15 +517,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// Read the active theme's background color from libghostty's config.
     /// Falls back to a neutral system color if libghostty can't tell us.
     private func currentThemeBackground() -> NSColor {
-        guard let config = GhosttyRuntime.shared.config else {
-            return NSColor.controlBackgroundColor
-        }
-        var bg = ghostty_config_color_s()
-        let key = "background"
-        let success = key.withCString { keyPtr -> Bool in
-            ghostty_config_get(config, &bg, keyPtr, UInt(key.utf8.count))
-        }
-        guard success else { return NSColor.controlBackgroundColor }
+        guard let bg = runtime.background else { return NSColor.controlBackgroundColor }
         return NSColor(
             srgbRed: CGFloat(bg.r) / 255.0,
             green: CGFloat(bg.g) / 255.0,

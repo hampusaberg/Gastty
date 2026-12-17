@@ -16,6 +16,9 @@ final class GhosttyRuntime: ObservableObject {
 
     let app: ghostty_app_t?
     private(set) var config: ghostty_config_t?
+    private var showsAgentIcons = SettingsStore.shared.settings.agentIcons
+    private var scheme: ghostty_color_scheme_e?
+    private(set) var background: ghostty_config_color_s?
 
     /// All live surface hosts. Held weakly so we can broadcast config
     /// changes without retaining views past their window's lifetime.
@@ -40,9 +43,9 @@ final class GhosttyRuntime: ObservableObject {
         }
 
         // Build a config. Order matters — later loads override earlier ones:
-        //   1. bundled default.conf (our shipping defaults)
-        //   2. user's ~/.config/ghostty/config (theirs trumps ours)
-        //   3. our runtime.conf (Settings UI mutations always win)
+        //   1. bundled defaults and Settings theme
+        //   2. user's Ghostty config, including any theme
+        //   3. remaining Settings overrides
         guard let cfg = Self.buildConfig() else {
             self.config = nil
             self.app = nil
@@ -62,6 +65,25 @@ final class GhosttyRuntime: ObservableObject {
             }
         }
         runtime.action_cb = { _, target, action in
+            if target.tag == GHOSTTY_TARGET_APP, action.tag == GHOSTTY_ACTION_CONFIG_CHANGE,
+               let applied = action.action.config_change.config {
+                // App.updateConfig calls synchronously on main. Copy the resolved
+                // color before the temporary conditional config goes away.
+                var color = ghostty_config_color_s()
+                if ghostty_config_get(applied, &color, "background", 10) {
+                    GhosttyRuntime.shared.background = color
+                }
+                return true
+            }
+            if action.tag == GHOSTTY_ACTION_RELOAD_CONFIG {
+                // Soft requests from set_color_scheme are batched by applyAppearance.
+                if !action.action.reload_config.soft {
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: SettingsStore.changedNotification, object: nil)
+                    }
+                }
+                return true
+            }
             // Most actions still no-op. We handle splits and goto-split so
             // the user's ⌘D / ⌘⇧D / ⌘[ / ⌘] (Ghostty's defaults) actually
             // create panes in our UI.
@@ -70,6 +92,23 @@ final class GhosttyRuntime: ObservableObject {
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
 
             switch action.tag {
+            case GHOSTTY_ACTION_SECURE_INPUT:
+                let mode = action.action.secure_input
+                DispatchQueue.main.async {
+                    if mode == GHOSTTY_SECURE_INPUT_TOGGLE {
+                        SecureKeyboard.shared.toggle()
+                    } else {
+                        host.requestsSecureInput = mode == GHOSTTY_SECURE_INPUT_ON
+                        SecureKeyboard.shared.update()
+                    }
+                }
+                return true
+
+            case GHOSTTY_ACTION_READONLY:
+                let locked = action.action.readonly == GHOSTTY_READONLY_ON
+                DispatchQueue.main.async { host.isReadOnly = locked }
+                return true
+
             case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
                 DispatchQueue.main.async { host.prompts?.close() }
                 return true
@@ -137,8 +176,10 @@ final class GhosttyRuntime: ObservableObject {
                 // duration of each foreground command via OSC. When the
                 // user isn't looking at this surface and the command ran
                 // long enough to matter, surface a system notification.
+                let exitCode = action.action.command_finished.exit_code
                 let nanos = action.action.command_finished.duration
                 DispatchQueue.main.async {
+                    host.commandFinished(exitCode: exitCode)
                     GhosttyRuntime.shared.notifyCommandFinished(host: host,
                                                                  durationNanos: nanos)
                 }
@@ -305,6 +346,9 @@ final class GhosttyRuntime: ObservableObject {
         if let defaults = Bundle.main.path(forResource: "default", ofType: "conf") {
             ghostty_config_load_file(cfg, defaults)
         }
+        if let theme = SettingsStore.themeURL(), FileManager.default.fileExists(atPath: theme.path) {
+            ghostty_config_load_file(cfg, theme.path)
+        }
         ghostty_config_load_default_files(cfg)
         ghostty_config_load_recursive_files(cfg)
         if let runtimePath = SettingsStore.runtimeConfPath(),
@@ -425,9 +469,6 @@ extension GhosttyRuntime {
     func updateTitle(from host: SurfaceHostView, to title: String) {
         guard let session = host.session,
               let controller = session.owner else { return }
-        // Respect a user rename — once the user double-clicks-renames a tab,
-        // OSC titles from the shell shouldn't clobber the new name.
-        if session.titleLocked { return }
         let trimmed = TerminalContent.title(title)
         guard !trimmed.isEmpty else { return }
         // Debounce: shells (zsh themes, oh-my-zsh) often fire multiple OSC 0/2
@@ -435,7 +476,7 @@ extension GhosttyRuntime {
         // one for cwd. Without debouncing the user sees the tab title
         // flicker through the intermediate values. We coalesce updates that
         // arrive within 80ms and only apply the latest.
-        session.scheduleTitleUpdate(to: trimmed, controller: controller)
+        session.scheduleTitleUpdate(to: trimmed, controller: controller, source: host)
     }
 
     // MARK: - Command-finished notifications
@@ -500,16 +541,41 @@ extension GhosttyRuntime {
         return "\(minutes)m \(secs)s"
     }
 
+    /// Both setters issue soft reload requests. Apply the cached config once
+    /// after all surfaces have their new schemes. New surfaces inherit the app's.
+    func applyAppearance(_ appearance: NSAppearance) {
+        let next = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT
+        guard next != scheme, let app, let config else { return }
+        scheme = next
+        ghostty_app_set_color_scheme(app, next)
+        for host in liveSurfaces.allObjects {
+            if let surface = host.surface { ghostty_surface_set_color_scheme(surface, next) }
+        }
+        ghostty_app_update_config(app, config)
+        applyInputSettings(config)
+    }
+
+    private func applyInputSettings(_ config: ghostty_config_t) {
+        var automatic = true
+        let key = "macos-auto-secure-input"
+        if ghostty_config_get(config, &automatic, key, UInt(key.utf8.count)) {
+            SecureKeyboard.shared.automatic = automatic
+        }
+    }
+
     /// Re-read all config sources and push the result to every live surface.
     /// Called by Settings UI whenever the user changes a setting.
     func reloadConfig() {
         guard let app else { return }
         guard let newConfig = Self.buildConfig() else { return }
+        // Ghostty 1.4 updates every live surface inside App.updateConfig.
         ghostty_app_update_config(app, newConfig)
-        for host in liveSurfaces.allObjects {
-            if let surface = host.surface {
-                ghostty_surface_update_config(surface, newConfig)
-            }
+        applyInputSettings(newConfig)
+        let icons = SettingsStore.shared.settings.agentIcons
+        if icons != showsAgentIcons {
+            showsAgentIcons = icons
+            for host in liveSurfaces.allObjects { host.detectAgent() }
         }
         if let oldConfig = self.config { ghostty_config_free(oldConfig) }
         self.config = newConfig

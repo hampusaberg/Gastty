@@ -16,6 +16,8 @@ final class Session {
 
     /// Display title shown in the tab.
     var title: String
+    var tabColor: TabColor?
+    var pinned = false
 
     /// Set to true after the user double-clicks-renames a tab. Future
     /// OSC-title escapes from the shell will be ignored when this is true.
@@ -29,14 +31,17 @@ final class Session {
     /// rapid succession (typical from zsh themes that set both `user@host`
     /// and cwd on every prompt) collapse into the final one.
     func scheduleTitleUpdate(to newTitle: String,
-                             controller: TerminalWindowController) {
+                             controller: TerminalWindowController, source: SurfaceHostView? = nil) {
         pendingTitleUpdate?.cancel()
         pendingTitleUpdate = nil
-        guard title != newTitle else { return }
-        let item = DispatchWorkItem { [weak self, weak controller] in
+        guard title != newTitle || source != nil else { return }
+        let item = DispatchWorkItem { [weak self, weak controller, weak source] in
             guard let self, let controller else { return }
             self.pendingTitleUpdate = nil
-            if self.titleLocked { return }
+            // The preexec title can arrive before tcsetpgrp. Share the
+            // existing debounce so the foreground process has time to exec.
+            source?.detectAgent()
+            if self.titleLocked || self.title == newTitle { return }
             self.title = newTitle
             controller.refreshSessionTitle(self)
         }
@@ -62,6 +67,8 @@ final class Session {
         self.activeSurface = firstLeaf
         self.title = state.title
         self.titleLocked = state.titleLocked
+        self.tabColor = state.tabColor
+        self.pinned = state.pinned ?? false
         for leaf in root.allLeaves() {
             leaf.session = self
         }
@@ -92,7 +99,9 @@ final class Session {
         PersistedSessionState(
             title: title,
             titleLocked: titleLocked,
-            root: Session.persistedTree(rootNode)
+            root: Session.persistedTree(rootNode),
+            tabColor: tabColor,
+            pinned: pinned
         )
     }
 

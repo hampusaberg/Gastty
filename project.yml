@@ -124,6 +124,7 @@ targets:
       - Sources/TerminalApp/KeyEventText.swift
       - Sources/TerminalApp/SurfacePresentation.swift
       - Sources/TerminalApp/TerminalContent.swift
+      - Sources/TerminalApp/TabBar/TabState.swift
       - Sources/TerminalApp/Settings/AppSettings.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
       - Sources/TerminalApp/Persistence
