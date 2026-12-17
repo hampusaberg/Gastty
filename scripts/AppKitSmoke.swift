@@ -283,6 +283,9 @@ struct Smoke {
         }
         print("Clipboard sheet cancellation passed")
 
+        let beforeActivation = app.mainMenu
+        delegate.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+        precondition(app.mainMenu === beforeActivation)
         let menu = app.mainMenu!.items.compactMap(\.submenu).flatMap(\.items)
         for title in ["Zoom In", "Zoom Out", "Actual Size"] {
             let item = menu.first { $0.title == title }!

@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindowController?
     private var onboardingWindow: OnboardingWindowController?
 
+    private var pendingWakeRecovery = false
     private let conflictDetector = ShortcutConflictDetector()
     private var pendingConflictDiagnostics: [ShortcutConflict] = []
     private var didShowConflictDiagnostic = false
@@ -114,14 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
-            selector: #selector(performPostSleepRecovery(_:)),
+            selector: #selector(didWake(_:)),
             name: NSWorkspace.didWakeNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(performPostSleepRecovery(_:)),
-            name: NSApplication.didBecomeActiveNotification,
             object: nil
         )
     }
@@ -129,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         (NSApp.keyWindow?.windowController as? TerminalWindowController)?.tabBar.activeSession?.setAttention(false)
         syncAppFocus()
+        refreshAfterActivation()
     }
 
     func applicationDidResignActive(_ notification: Notification) {
@@ -266,10 +262,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = makeMainMenu()
     }
 
-    @objc private func performPostSleepRecovery(_ note: Notification) {
-        NSApp.mainMenu = makeMainMenu()
-        conflictDetector.restartBehaviouralMonitoring()
-        conflictDetector.suppressBehaviouralDetection(for: 8)
+    @objc private func didWake(_ note: Notification) {
+        pendingWakeRecovery = true
+        if NSApp.isActive { refreshAfterActivation() }
+    }
+
+    private func refreshAfterActivation() {
+        if pendingWakeRecovery {
+            pendingWakeRecovery = false
+            NSApp.mainMenu = makeMainMenu()
+            conflictDetector.restartBehaviouralMonitoring()
+            conflictDetector.suppressBehaviouralDetection(for: 8)
+        }
         quickTerminal?.refreshSurfaceFocus()
         for controller in controllers {
             controller.refreshSurfaceFocus()
