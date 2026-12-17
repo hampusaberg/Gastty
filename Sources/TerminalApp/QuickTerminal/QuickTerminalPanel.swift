@@ -101,6 +101,16 @@ final class QuickTerminalPanel: NSPanel {
         }
     }
 
+    override func performClose(_ sender: Any?) {
+        // AppKit's performClose expects a title-bar button. The controller has
+        // already confirmed or observed the exit of every pane in this case.
+        if (windowController as? TerminalWindowController)?.sessionCount == 0 {
+            close()
+        } else {
+            super.performClose(sender)
+        }
+    }
+
     override func close() {
         visibility.begin(showing: false)
         previousApp = nil

@@ -45,7 +45,9 @@ enum PaletteSources {
     }
 
     private static func reveal(_ window: NSWindow?) {
-        if let panel = window as? QuickTerminalPanel { panel.reveal() } else { window?.makeKeyAndOrderFront(nil) }
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if let panel = window as? QuickTerminalPanel { panel.reveal() } else { window.makeKeyAndOrderFront(nil) }
     }
 
     private static func snippets(for host: SurfaceHostView) -> [PaletteItem] {
