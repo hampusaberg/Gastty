@@ -106,6 +106,25 @@ final class CredentialStoreTests: XCTestCase {
 }
 
 extension CredentialStoreTests {
+    @MainActor func testSecondPromptCompletesWhileFirstWaitsForTargetPID() async throws {
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let helper = products.appendingPathComponent("Gastty.app/Contents/MacOS/GasttyAskpass").path
+        let process = SSHTargetProcess()
+        let first = try XCTUnwrap(AskpassSession(target: "first", accounts: [:], hopCount: 2, targetProcess: process, helper: helper))
+        defer { first.close() }
+        let second = try XCTUnwrap(AskpassSession(target: "second", accounts: [:], helper: helper))
+        defer { second.close() }
+        let firstEnvironment = first.environment
+        async let pending = KeyCommandRunner().run(helper, ["--gastty", "authenticated"], environment: firstEnvironment)
+        try await Task.sleep(for: .milliseconds(100))
+        let reply = try await KeyCommandRunner().run(helper, ["--gastty", "authenticated"], environment: second.environment)
+        XCTAssertEqual(reply.status, 0)
+        XCTAssertTrue(second.environment.isEmpty)
+        process.started(getpid())
+        _ = try await pending
+        XCTAssertTrue(first.environment.isEmpty)
+    }
+
     @MainActor func testBundledHelperRoundTripAndRejection() async throws {
         let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
         let helper = products.appendingPathComponent("Gastty.app/Contents/MacOS/GasttyAskpass").path
