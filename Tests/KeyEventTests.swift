@@ -15,3 +15,27 @@ final class KeyEventTests: XCTestCase {
         XCTAssertEqual(try event(.keyUp, "A", 0).ghosttyText, "A")
     }
 }
+
+extension KeyEventTests {
+    func testPhysicalAndSyntheticModifierTransitions() {
+        let keys: [(NSEvent.ModifierFlags, UInt16, UInt16, Int32, Int32)] = [
+            (.shift, 0x38, 0x3C, NX_DEVICELSHIFTKEYMASK, NX_DEVICERSHIFTKEYMASK),
+            (.control, 0x3B, 0x3E, NX_DEVICELCTLKEYMASK, NX_DEVICERCTLKEYMASK),
+            (.option, 0x3A, 0x3D, NX_DEVICELALTKEYMASK, NX_DEVICERALTKEYMASK),
+            (.command, 0x37, 0x36, NX_DEVICELCMDKEYMASK, NX_DEVICERCMDKEYMASK)
+        ]
+        for (flag, left, right, leftMask, rightMask) in keys {
+            let leftOnly = flag.union(.init(rawValue: UInt(leftMask)))
+            let rightOnly = flag.union(.init(rawValue: UInt(rightMask)))
+            XCTAssertEqual(leftOnly.pressedModifier(keyCode: right), false)
+            XCTAssertEqual(rightOnly.pressedModifier(keyCode: left), false)
+            for key in [left, right] {
+                XCTAssertEqual(leftOnly.union(rightOnly).pressedModifier(keyCode: key), true)
+                XCTAssertEqual(flag.pressedModifier(keyCode: key), true)
+                XCTAssertEqual(NSEvent.ModifierFlags().pressedModifier(keyCode: key), false)
+            }
+        }
+        XCTAssertEqual(NSEvent.ModifierFlags.capsLock.pressedModifier(keyCode: 0x39), true)
+        XCTAssertNil(NSEvent.ModifierFlags.shift.pressedModifier(keyCode: 0))
+    }
+}

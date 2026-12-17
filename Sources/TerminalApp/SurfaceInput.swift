@@ -17,17 +17,7 @@ extension SurfaceHostView {
     }
 
     override func flagsChanged(with event: NSEvent) {
-        let flag: NSEvent.ModifierFlags
-        let rightMask: Int32
-        switch event.keyCode {
-        case 0x39: (flag, rightMask) = (.capsLock, 0)
-        case 0x38, 0x3C: (flag, rightMask) = (.shift, event.keyCode == 0x3C ? NX_DEVICERSHIFTKEYMASK : 0)
-        case 0x3B, 0x3E: (flag, rightMask) = (.control, event.keyCode == 0x3E ? NX_DEVICERCTLKEYMASK : 0)
-        case 0x3A, 0x3D: (flag, rightMask) = (.option, event.keyCode == 0x3D ? NX_DEVICERALTKEYMASK : 0)
-        case 0x37, 0x36: (flag, rightMask) = (.command, event.keyCode == 0x36 ? NX_DEVICERCMDKEYMASK : 0)
-        default: return
-        }
-        let pressed = event.modifierFlags.contains(flag) && (rightMask == 0 || event.modifierFlags.rawValue & UInt(rightMask) != 0)
+        guard let pressed = event.modifierFlags.pressedModifier(keyCode: event.keyCode) else { return }
         forwardKey(event: event, action: pressed ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE)
     }
 
@@ -196,10 +186,22 @@ private extension NSEvent {
 /// the `NSEvent` extension above can call into it without re-declaring.
 private func ghosttyModsFrom(_ flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
     var raw: UInt32 = 0
-    if flags.contains(.shift) { raw |= GHOSTTY_MODS_SHIFT.rawValue }
-    if flags.contains(.control) { raw |= GHOSTTY_MODS_CTRL.rawValue }
-    if flags.contains(.option) { raw |= GHOSTTY_MODS_ALT.rawValue }
-    if flags.contains(.command) { raw |= GHOSTTY_MODS_SUPER.rawValue }
+    if flags.contains(.shift) {
+        raw |= GHOSTTY_MODS_SHIFT.rawValue
+        if flags.rawValue & UInt(NX_DEVICERSHIFTKEYMASK) != 0 { raw |= GHOSTTY_MODS_SHIFT_RIGHT.rawValue }
+    }
+    if flags.contains(.control) {
+        raw |= GHOSTTY_MODS_CTRL.rawValue
+        if flags.rawValue & UInt(NX_DEVICERCTLKEYMASK) != 0 { raw |= GHOSTTY_MODS_CTRL_RIGHT.rawValue }
+    }
+    if flags.contains(.option) {
+        raw |= GHOSTTY_MODS_ALT.rawValue
+        if flags.rawValue & UInt(NX_DEVICERALTKEYMASK) != 0 { raw |= GHOSTTY_MODS_ALT_RIGHT.rawValue }
+    }
+    if flags.contains(.command) {
+        raw |= GHOSTTY_MODS_SUPER.rawValue
+        if flags.rawValue & UInt(NX_DEVICERCMDKEYMASK) != 0 { raw |= GHOSTTY_MODS_SUPER_RIGHT.rawValue }
+    }
     if flags.contains(.capsLock) { raw |= GHOSTTY_MODS_CAPS.rawValue }
     return ghostty_input_mods_e(rawValue: raw)
 }
