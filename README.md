@@ -78,7 +78,7 @@ Hold ⌘ over a link to preview its destination. ⌘-click opens HTTP, HTTPS, ma
 
 ### SSH & connections
 
-The [YubiKey SSH prototype](docs/yubikey-demo/README.md) is available under **File → Security Keys…**. Start with a spare key and a test server.
+**File → Security Keys…** sets up [YubiKey SSH](docs/SSH.md#yubikey-and-piv) in PIV slot 9A with selectable PIN and touch policies. Review existing keys and saved references before replacing a key. Start with a spare key and a test server.
 
 | Feature | Status |
 |---|---|

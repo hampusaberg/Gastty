@@ -25,6 +25,7 @@ ln -s "$RESOURCES/terminfo" "$TEST_HOME/terminfo"
 ssh-keygen -q -t ed25519 -N '' -f "$TEST_HOME/test user's key"
 cp "$RESOURCES/gastty-ssh" "$TEST_HOME/"
 swiftc ../../Sources/TerminalApp/SSHModels/{DropPaths,PortForward,SFTPUpload,SSHService}.swift ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift \
+    ../../Sources/TerminalApp/Persistence/PrivateStorage.swift \
     ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$TEST_HOME/saved"
 # Isolate the user's SSH config and log setup attempts separately from logins.
 cat > "$TEST_HOME/ssh" <<'SH'

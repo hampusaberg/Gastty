@@ -8,15 +8,13 @@ struct KeyPrompt: Identifiable {
     let id = UUID()
     let device: KeyDevice
     let kind: Kind
-    let type: Enrollment
-    let slot: String
+    let request: PIVRequest
     let resident: Resident?
 
-    init(_ device: KeyDevice, _ kind: Kind, type: Enrollment = .rsa, slot: String = "", resident: Resident? = nil) {
+    init(_ device: KeyDevice, _ kind: Kind, request: PIVRequest = PIVRequest(), resident: Resident? = nil) {
         self.device = device
         self.kind = kind
-        self.type = type
-        self.slot = slot
+        self.request = request
         self.resident = resident
     }
 
@@ -26,7 +24,7 @@ struct KeyPrompt: Identifiable {
         case .puk: return .puk
         case .management: return .management
         case .fidoPIN: return .fidoPIN
-        case .generate: return .generate(type, slot)
+        case .generate: return .generate(request)
         case .list: return .list
         case .delete: return .delete(resident!)
         }
@@ -42,6 +40,7 @@ struct KeyPromptSheet: View {
     @State private var repeatValue = ""
     @State private var management = ""
     @State private var recoveryConfirmed = false
+    @State private var silentConfirmed = false
 
     var managementBytes: Int? {
         if prompt.kind == .generate, case .custom(let count) = prompt.device.managementKeyState { return count }
@@ -55,8 +54,10 @@ struct KeyPromptSheet: View {
             action == .puk ? device.pukAttemptsRemaining : device.pinAttemptsRemaining
         let label = action.fido ? "FIDO2 PIN" : action == .puk ? "PUK" : "PIV PIN"
         let needsNew = [.pin, .puk, .fidoPIN].contains(action)
+        let replacing = prompt.kind == .generate && prompt.request.operation == .replace
+        let heading = replacing ? "Replace PIV Key in " + prompt.request.id.uppercased() : prompt.kind.rawValue
         VStack(alignment: .leading, spacing: 12) {
-            Text(prompt.kind.rawValue).font(.title2.bold())
+            Text(heading).font(.title2.bold())
             Text("\(device.model)  ·  \(device.serial)").foregroundStyle(.secondary)
             if let attempts {
                 Text(attempts == 1 ? "Last \(label) attempt. A wrong code will block it." : "\(label) attempts left  \(attempts)")
@@ -70,7 +71,18 @@ struct KeyPromptSheet: View {
                 SecureField("Confirm new code", text: $repeatValue)
             }
             if prompt.kind == .generate {
-                Text("\(prompt.type.rawValue) in \(prompt.slot.uppercased()) with a 10-year self-signed certificate. Touch to sign.")
+                let request = prompt.request
+                Text("\(request.type.rawValue) in \(request.id.uppercased())  ·  \(request.policy.summary)")
+                Text("Setup needs your current PIN even if the new key won’t require one. "
+                     + "Gastty signs a 10-year certificate on the device.")
+                if request.policy.requiresPerSignaturePIN {
+                    Text("Gastty will verify this PIN again immediately before signing.")
+                }
+                if request.policy.touch != .never { Text("Touch your key each time it blinks during setup.") }
+                if request.policy.requiresConfirmation {
+                    Toggle("I understand any app running as me can use this key silently while it’s plugged in.",
+                           isOn: $silentConfirmed)
+                }
                 if let count = managementBytes {
                     SecureField("Management key (\(count * 2) hex digits)", text: $management)
                 }
@@ -83,13 +95,14 @@ struct KeyPromptSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(prompt.kind.rawValue) {
+                Button(replacing ? "Replace key in 9A" : prompt.kind.rawValue, role: replacing ? .destructive : nil) {
                     model.change(action, device: device, current: current, new: new, management: management)
                     current = ""; new = ""; repeatValue = ""; management = ""
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled((action == .management && !recoveryConfirmed) || !action.valid(device, current: current, new: new) ||
+                .disabled((prompt.kind == .generate && prompt.request.policy.requiresConfirmation && !silentConfirmed) ||
+                          (action == .management && !recoveryConfirmed) || !action.valid(device, current: current, new: new) ||
                           (needsNew && new != repeatValue) ||
                           managementBytes.map { KeyDevice.hex(management, $0) == nil } == true)
             }

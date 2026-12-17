@@ -71,3 +71,22 @@ enum Enrollment: String, CaseIterable {
         return cert
     }
 }
+
+extension CardSlot {
+    /// Certificate labels are hints about origin, never authorization to replace a key.
+    var ownership: String {
+        guard let certificate, let cert = SecCertificateCreateWithData(nil, certificate.der as CFData) else {
+            return "Unknown owner  ·  \(algorithm)  ·  Certificate date unavailable"
+        }
+        var name: CFString?
+        let labeled = SecCertificateCopyCommonName(cert, &name) == errSecSuccess && name as String? == "Gastty SSH"
+        let matches = publicKey != nil && certificate.publicKey == publicKey
+        let owner = generated && matches && labeled ? "Gastty (certificate label)" : "Unknown owner"
+        let oid = kSecOIDX509V1ValidityNotBefore
+        let values = SecCertificateCopyValues(cert, [oid] as CFArray, nil) as? [CFString: [CFString: Any]]
+        let date = (values?[oid]?[kSecPropertyKeyValue] as? TimeInterval).map {
+            Date(timeIntervalSinceReferenceDate: $0).formatted(date: .abbreviated, time: .omitted)
+        }
+        return "\(owner)  ·  \(algorithm)  ·  Certificate valid from \(date ?? "unknown date")"
+    }
+}

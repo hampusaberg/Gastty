@@ -5,8 +5,6 @@ struct SecurityKeysView: View {
     @State private var section = "Device"
     @State private var reveal = false
     @State private var prompt: KeyPrompt?
-    @State private var type = Enrollment.rsa
-    @State private var advanced = false
     @State private var destination = "address"
     @State private var address = ""
 
@@ -96,32 +94,32 @@ struct SecurityKeysView: View {
             block("Smart card keys (PIV)") {
                 Text("PIN  \(attempts(device.pinAttemptsRemaining))    ·    PUK  \(attempts(device.pukAttemptsRemaining))")
                     .fontWeight(.medium)
-                ForEach(device.slots.filter { !$0.free }) { entry in
+                providerPicker
+                ForEach(device.slots.filter { !$0.empty }) { entry in
                     HStack {
                         Image(systemName: "key.fill")
-                        Text("Slot \(entry.id.uppercased())  ·  \(entry.algorithm)").fontWeight(.medium)
+                        Text("Slot \(entry.id.uppercased())").fontWeight(.medium)
                         Spacer()
-                        if !entry.empty {
-                            let saved = model.identities.contains { $0.key == entry.key }
-                            Button(saved ? "Saved" : "Add to Gastty") { model.remember(entry) }
-                                .disabled(!entry.available || saved)
+                        let saved = model.identities.contains {
+                            $0.key == entry.key && $0.usesYubicoProvider == (model.sshProvider == .yubico)
                         }
+                        Button(saved ? "Saved" : "Add to Gastty") { model.remember(entry) }
+                            .disabled(!entry.available || saved)
                     }
-                    if !entry.empty && !entry.available {
-                        Label(["P-256", "Ed25519"].contains(entry.algorithm) ?
-                              "Apple’s built-in SSH provider supports only RSA. P-256 and Ed25519 need a different provider. "
-                              + "Set Up can create a separate RSA key in a free slot without changing 9A." :
-                              "SSH can’t see a matching identity. Reinsert the key and refresh.",
+                    Text(entry.ownership).foregroundStyle(.secondary)
+                    if let policy = entry.policy { Text(policy.summary) }
+                    if !entry.available {
+                        let blocked = entry.publicKey != nil && !model.sshProvider.supports(entry)
+                        Label(blocked ? "Non-RSA keys, slot 9C and per-signature PIN checks require the Yubico provider." :
+                              "SSH can’t see a matching identity. Reinsert and refresh. Apple’s provider needs RSA.",
                               systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
                     }
-                    if !entry.empty {
-                        DisclosureGroup(entry.certificate == nil ? "No certificate" : "Certificate present · Show public key") {
-                            Text(entry.key?.line ?? "Public key unavailable").font(.caption.monospaced()).textSelection(.enabled)
-                        }
+                    DisclosureGroup(entry.certificate == nil ? "No certificate" : "Certificate present · Show public key") {
+                        Text(entry.key?.line ?? "Public key unavailable").font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }
-                let free = device.slots.filter(\.free).map { $0.id.uppercased() }
-                Text("Other slots confirmed free  " + (free.isEmpty ? "None" : free.joined(separator: ", ")))
+                let free = device.slots.filter(\.empty).map { $0.id.uppercased() }
+                Text("Slots confirmed free  " + (free.isEmpty ? "None" : free.joined(separator: ", ")))
                     .foregroundStyle(.secondary)
             }
         } else {
@@ -170,25 +168,19 @@ struct SecurityKeysView: View {
         }
         if device.pinAttemptsRemaining != nil {
             block("2. Create an SSH key on the device") {
-                if let slot = device.pending ?? device.slots.first(where: \.free) {
-                    let chosen = slot.publicKey?.enrollment ?? (advanced ? type : .rsa)
-                    Text("Slot \(slot.id.uppercased())  ·  \(chosen.rawValue)  ·  PIN once per session, touch for each signature")
-                    if slot.free {
-                        Toggle("Advanced algorithms", isOn: $advanced)
-                        if advanced {
-                            Picker("Key type", selection: $type) {
-                                ForEach(Enrollment.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                            }
-                            Text("Apple’s built-in SSH provider requires RSA. AWS rejects P-256. Ed25519 is limited to Linux on EC2.")
-                        }
-                    }
-                    Button(slot.free ? "Create Key…" : "Finish Certificate…") {
-                        prompt = KeyPrompt(device, .generate, type: chosen, slot: slot.id)
-                    }.disabled(!device.canGenerate(chosen, in: slot))
-                } else { Text("No confirmed free slot. Gastty never overwrites an existing key.") }
+                providerPicker
+                PIVOptionsView(model: model, device: device, prompt: $prompt)
+                    .id(device.id + model.sshProvider.rawValue)
             }
             Text("3. Add the public key in Device, then open Servers to install it.").font(.headline)
         } else { Text("PIV setup requires a smart card with readable slot metadata.") }
+    }
+
+    private var providerPicker: some View {
+        Picker("SSH provider", selection: Binding(get: { model.sshProvider }, set: model.selectProvider)) {
+            Text(PIVProvider.apple.rawValue).tag(PIVProvider.apple)
+            if model.hasYubico { Text(PIVProvider.yubico.rawValue).tag(PIVProvider.yubico) }
+        }
     }
 
     @ViewBuilder private var library: some View {
@@ -200,10 +192,17 @@ struct SecurityKeysView: View {
         } else {
             block("SSH identity") {
                 Picker("Primary", selection: $model.selected) {
-                    ForEach(model.identities) { Text($0.label).tag($0.id) }
+                    ForEach(model.identities) { item in
+                        Text(item.label + (item.missing(on: model.device) ? " — not on this key" : "")).tag(item.id)
+                    }
                 }
                 if let primary = model.primary {
-                    Button("Remove…") { model.remove(primary) }
+                    HStack {
+                        if primary.missing(on: model.device) {
+                            Label("Not on this key. Check your other devices before removing.", systemImage: "exclamationmark.triangle")
+                        }
+                        Button("Remove…") { model.remove(primary) }
+                    }
                     Text("SHA256:" + primary.key.fingerprint).textSelection(.enabled).font(.system(.callout, design: .monospaced))
                 }
             }
