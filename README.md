@@ -76,6 +76,8 @@ Saved connections and plain `ssh host` in a Ghostty-integrated shell use **Autom
 
 Gastty caches successes for 30 days and fallbacks for one day in `~/Library/Caches/com.hampusaberg.Gastty/ssh`. After rebuilding a host, choose **Check on every login** in the connection editor to refresh the cache. For appliances or accounts that disallow remote commands, choose **Always use xterm-256color** to skip setup entirely.
 
+Gastty leaves existing remote terminfo entries in place because it cannot tell whether you customized them. Checking again after an upgrade will still use a working older entry, which may lack newer capabilities such as Ghostty 1.4’s overline controls (`Smol` and `Rmol`).
+
 In Bash, zsh, and fish, an existing `ssh` function takes precedence over Gastty’s wrapper. To disable the wrapper for typed commands, set `shell-integration-features = no-ssh-env,no-ssh-terminfo` in your Ghostty config. To keep environment forwarding, set `shell-integration-features = ssh-env,no-ssh-terminfo` to skip installation. Use `command ssh` to bypass the shell function. Ghostty skips automatic integration for Apple’s `/bin/bash`. You can source `"$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"` manually in that shell.
 
 After a Debug build, run `./scripts/test-ssh-compat/run.sh` with Docker running. It creates temporary SSH targets on loopback ports, checks saved connections and interactive zsh logins, and removes the containers, network, keys, and test cache on exit.
