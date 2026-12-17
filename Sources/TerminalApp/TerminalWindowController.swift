@@ -15,6 +15,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private let chromeSeparator = NSView()
     private let searchBar = SearchBar()
     private var sidebar: ConnectionsSidebar?
+    private var collapsedFolders = Set<UUID>()
     private var terminalHeader: TerminalHeader?
     private var preference: LayoutPreference = .top
     private var rowDensity: SidebarRowDensity = .rich
@@ -276,7 +277,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     private func makeConnections(in root: NSView) -> ConnectionsSidebar {
-        let panel = ConnectionsSidebar()
+        let panel = ConnectionsSidebar(collapsedFolders: collapsedFolders)
         panel.hostWindow = window
         panel.onPick = { [weak self] connection in self?.openConnection(connection) }
         panel.onManageConnections = {
@@ -308,9 +309,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         if layout.connectionsHeight > 0 {
             let panel = sidebar ?? makeConnections(in: root)
             panel.frame = NSRect(x: 0, y: layout.expanded ? 32 : 0, width: rail, height: layout.connectionsHeight)
-        } else {
-            sidebar?.removeFromSuperview()
-            sidebar = nil
+        } else if let sidebar {
+            collapsedFolders = sidebar.collapsedFolderIDs
+            sidebar.removeFromSuperview()
+            self.sidebar = nil
         }
         tintNavigation()
         let terminal = layout.terminal
@@ -325,7 +327,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let background = window.backgroundColor ?? .windowBackgroundColor
         let tint = lastLayout?.overlay == true ? background.withAlphaComponent(1) : background
         tabBar.layer?.backgroundColor = tint.cgColor
-        sidebar?.applyChromeColor(tint)
+        if let layout = lastLayout, layout.preference == .top, layout.leadingInset == 0 {
+            sidebar?.applyChromeColor(background.withAlphaComponent(1))
+        } else {
+            sidebar?.applyChromeColor(tint)
+        }
     }
 
     func refreshTerminalHeader() {
@@ -351,6 +357,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private func resumeLayout() {
         guard window?.occlusionState.contains(.visible) == true else { return }
         tabBar.resumeUpdates()
+        sidebar?.resumeUpdates()
         refreshTerminalHeader()
         updateWindowLayout()
     }

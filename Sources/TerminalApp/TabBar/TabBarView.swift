@@ -105,7 +105,9 @@ final class TabBarView: NSView {
     /// transparent title bar. Empty space (including gaps) belongs to the window.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        if hit === shield || hit === stack || hit === scrollView.clip || hit === scrollView { return self }
+        if hit === shield || hit === stack || hit === scrollView.clip || hit === scrollView {
+            return isVertical && hit !== shield ? hit : self
+        }
         return hit
     }
 
@@ -135,7 +137,7 @@ final class TabBarView: NSView {
         let size: NSSize
         if let sidebar {
             railButton?.frame = NSRect(x: width - 34, y: 4, width: 24, height: 22)
-            workspaceSwitcher.imagePosition = .imageLeading
+            if workspaceSwitcher.imagePosition != .imageLeading { workspaceSwitcher.imagePosition = .imageLeading }
             workspaceSwitcher.frame = NSRect(x: 8, y: 31, width: width - 16, height: 26)
             newTabButton.frame = NSRect(x: width - 34, y: 60, width: 22, height: 22)
             sidebar.layout(in: bounds, showingConnections: connectionsHeight > 0)
@@ -146,7 +148,8 @@ final class TabBarView: NSView {
         } else {
             let inset = leadingInset
             let compact = width < 560
-            workspaceSwitcher.imagePosition = compact ? .imageOnly : .imageLeading
+            let position: NSControl.ImagePosition = compact ? .imageOnly : .imageLeading
+            if workspaceSwitcher.imagePosition != position { workspaceSwitcher.imagePosition = position }
             let pill: CGFloat = compact ? 30 : min(148, workspaceSwitcher.intrinsicContentSize.width)
             workspaceSwitcher.frame = NSRect(x: width - pill - 8, y: 4, width: pill, height: 22)
             newTabButton.frame = NSRect(x: workspaceSwitcher.frame.minX - 30, y: 4, width: 22, height: 22)
@@ -165,7 +168,8 @@ final class TabBarView: NSView {
         let oldSize = stack.frame.size
         stack.itemSize = size
         let last = stack.slot(count - 1)
-        stack.frame = NSRect(x: 0, y: 0, width: last.maxX, height: last.maxY)
+        let documentSize = NSSize(width: last.maxX, height: last.maxY)
+        if oldSize != documentSize { stack.setFrameSize(documentSize) }
         positionItems()
         if oldSize != stack.frame.size { stack.needsDisplay = true }
         if dragSession == nil, revealActive || oldSize != stack.frame.size,
@@ -199,6 +203,7 @@ final class TabBarView: NSView {
     }
 
     @objc private func updateShield() {
+        guard window?.occlusionState.contains(.visible) == true else { deferredRefresh = true; return }
         let keyboard = SecureKeyboard.shared
         shield.isHidden = !keyboard.enabled
         let reason = keyboard.manual ? "enabled manually" : "password prompt"
@@ -252,6 +257,7 @@ final class TabBarView: NSView {
     func resumeUpdates() {
         guard deferredRefresh else { return }
         deferredRefresh = false
+        updateShield()
         for item in items.values {
             item.refreshTitle()
             item.refreshIndicators()

@@ -780,6 +780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = menu.addItem(withTitle: entry.menuTitle,
                                 action: action,
                                 keyEquivalent: binding.key)
+        item.identifier = NSUserInterfaceItemIdentifier(id)
         item.keyEquivalentModifierMask = binding.mods.eventFlags
         item.target = entry.usesResponderChain ? nil : self
         return item
