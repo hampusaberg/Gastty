@@ -19,6 +19,14 @@ The sidebar button beside the window controls collapses the rail to a slim top s
 
 In both layouts, right-click for Rename, Duplicate, Pin Tab, Tab Color and Close. Click the close button or middle-click to close. Pins come first, with a divider before regular tabs. Drag within either group. ⌘1–⌘8 select in display order and ⌘9 selects the last tab.
 
+## Keyboard navigation
+
+Choose **View → Focus Tabs** to focus the selected tab without sending a Tab character to the shell. You can assign this command a shortcut in **Settings → Keyboard**. With Full Keyboard Access, Tab and Shift-Tab also reach the rows and their close buttons.
+
+Use Left and Right for top tabs or Up and Down for sidebar rows. The focus ring moves in displayed order, including tabs beyond the first eight. Return or Space activates the focused tab. Escape returns to the current terminal. Shift-F10 or the Menu key opens the focused tab’s context menu. **Show Tab Context Menu** can be rebound in Keyboard settings.
+
+An inline rename commits when you switch layouts or collapse the sidebar. Press Escape while editing to discard the change first.
+
 ## Terminal status
 
 The terminal has no header in normal use. A narrow strip appears for zoom, a read-only or disconnected selected pane, or broadcast input in the active tab. Select a disconnected split to see the exit code when available, **Reconnect** (⌘R) and **Close**. The transcript remains available for selection and copying. Broadcast has one **Stop Broadcasting** button above the terminal. The red border still identifies every receiving pane and the progress bar sits inside it. See [SSH panes](SSH.md).
