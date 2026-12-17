@@ -1,10 +1,6 @@
 import AppKit
 import XCTest
 
-// Stand-in for the leaf view in the unhosted test target. The real surface,
-// focus, occlusion and session persistence are exercised in AppKitSmoke.
-final class SurfaceHostView: NSView {}
-
 final class PaneOutputTests: XCTestCase {
     @MainActor func testZoomProjectsLeafWithoutChangingTree() {
         let first = SurfaceHostView()
@@ -59,6 +55,16 @@ final class PaneOutputTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(TerminalContent.link(target)).absoluteString, target)
     }
 
+    func testWebHostByteLimitDoesNotCountPortOrPath() {
+        let prefix = String(repeating: String(repeating: "a", count: 63) + ".", count: 3)
+        let host = prefix + String(repeating: "b", count: 61)
+        XCTAssertEqual(host.utf8.count, 253)
+        for scheme in ["http", "https"] {
+            XCTAssertNotNil(TerminalContent.link("\(scheme)://\(host):8443/path"))
+            XCTAssertNil(TerminalContent.link("\(scheme)://\(host)x/"))
+        }
+    }
+
     func testDesktopNotificationSanitization() throws {
         XCTAssertNil(TerminalContent.notification(title: "\n\u{202e}", body: " \r\u{7} "))
         let notice = try XCTUnwrap(TerminalContent.notification(title: " Build\u{202e}\n", body: "A\rB\u{7}"))
@@ -75,5 +81,26 @@ final class PaneOutputTests: XCTestCase {
         XCTAssertFalse(limiter.allow(at: 46.99))
         XCTAssertTrue(limiter.allow(at: 47))
         XCTAssertFalse(limiter.allow(at: 47.1))
+    }
+}
+
+extension PaneOutputTests {
+    @MainActor func testLinkBadgeTruncatesPathsAndBoundsWrappedAuthority() throws {
+        let host = SurfaceHostView(frame: NSRect(x: 0, y: 0, width: 240, height: 48))
+        let path = "https://docs.example/" + String(repeating: "manual/", count: 90)
+        let badge = PaneBadge(path, in: host, link: true)
+        let label = try XCTUnwrap(badge.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertTrue(label.usesSingleLineMode)
+        XCTAssertEqual(label.lineBreakMode, .byTruncatingTail)
+        XCTAssertLessThan(label.frame.width, label.intrinsicContentSize.width)
+        XCTAssertLessThanOrEqual(badge.frame.maxX, host.bounds.maxX - 8)
+
+        let authority = "https://" + String(repeating: "long.example.", count: 18) + "org"
+        let wrapped = PaneBadge(authority + "/path", in: host, link: true)
+        let multiline = try XCTUnwrap(wrapped.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertFalse(multiline.usesSingleLineMode)
+        XCTAssertEqual(multiline.stringValue, authority)
+        XCTAssertEqual(multiline.frame.height, host.bounds.height - 22)
+        XCTAssertLessThanOrEqual(wrapped.frame.maxY, host.bounds.maxY - 8)
     }
 }

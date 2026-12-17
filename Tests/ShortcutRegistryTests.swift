@@ -2,6 +2,14 @@ import AppKit
 import XCTest
 
 final class ShortcutRegistryTests: XCTestCase {
+    func testDefaultShortcutsAreUnique() {
+        let registry = ShortcutRegistry(overrides: [:])
+        XCTAssertEqual(Set(registry.entries.map(\.id)).count, registry.entries.count)
+        for entry in registry.entries where entry.default.isBound {
+            XCTAssertNil(registry.conflict(for: entry.default, excluding: entry.id), entry.id)
+        }
+    }
+
     func testConflictFollowsOverridesAndResetDestination() throws {
         let reload = ShortcutBinding(key: ",", mods: [.command, .shift])
         let registry = ShortcutRegistry(overrides: ["reloadConfig": .unbound, "openConfig": reload])

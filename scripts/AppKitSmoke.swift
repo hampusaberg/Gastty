@@ -296,6 +296,10 @@ struct Smoke {
         precondition(menu.first { $0.title == "New Tab" }?.target === delegate)
         print("Responder-chain zoom passed")
 
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
+
         // Exercise the real PTY, read-only binding and shell integration in a
         // separate window. Everything runs in the smoke script's private home.
         do {
@@ -333,6 +337,9 @@ struct Smoke {
             locked.toggleReadOnly(nil)
             waitForWindow(demo) { locked.isReadOnly }
             precondition(!locked.validateMenuItem(menu.first { $0.title == "Paste" }!))
+            for title in ["Jump to Previous Prompt", "Jump to Next Prompt", "Select Command Output…"] {
+                precondition(locked.validateMenuItem(menu.first { $0.title == title }!))
+            }
             precondition(!delegate.validateMenuItem(menu.first { $0.title == "Reset Terminal" }!))
             enter("true", on: locked)
             let agent = demo.addNewSession(title: "Build • release verification with a long title", tabColor: .blue)
@@ -397,6 +404,29 @@ struct Smoke {
             waitForWindow(demo) { !locked.isReadOnly && tool.agent == nil && tool.commandStatus == .success }
             enter("true", on: locked)
             waitForWindow(demo) { locked.commandStatus == .success }
+            if output != nil {
+                // A detached fixture keeps this combination stable across captures.
+                let fixture = Session(runtime: .shared, title: "Build and test")
+                let active = fixture.split(activeFrom: fixture.activeSurface, direction: .horizontal,
+                                           placeNewAfter: true, runtime: .shared)!
+                active.agent = CodingAgent.match(process: "aider")
+                active.isReadOnly = true
+                fixture.tabColor = .purple
+                fixture.toggleZoom()
+                fixture.setAttention(true)
+                tabs.add(session: fixture, activate: false)
+                let item = descendants(tabs).compactMap { $0 as? TabItemView }.first { $0.session === fixture }!
+                let minimum = item.widthAnchor.constraint(equalToConstant: 120)
+                minimum.isActive = true
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                precondition(item.frame.width == 120 && item.toolTip?.contains("Needs attention") == true)
+                screenshot(demoWindow, name: "indicators-minimum")
+                tabs.applyContrast(true)
+                screenshot(demoWindow, name: "indicators-minimum-contrast")
+                tabs.applyContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+                minimum.isActive = false
+                tabs.remove(session: fixture)
+            }
             tabs.togglePin(prod)
             precondition(!prod.pinned && prod.toPersisted().tabColor == .red)
             if output != nil {
@@ -446,9 +476,6 @@ struct Smoke {
             if output != nil { return }
         }
 
-        func descendants(_ view: NSView) -> [NSView] {
-            [view] + view.subviews.flatMap(descendants)
-        }
         // A simulated OpenSSH request through the real surface and helper.
         // No network access, keys, or password input.
         let fingerprint = "SHA256:0123456789012345678901234567890123456789012"
@@ -631,8 +658,20 @@ struct Smoke {
             return NSEvent.mouseEvent(with: type, location: pt, modifierFlags: flags, timestamp: 0,
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
+        host.hasShellMarkers = false // Wait for this command’s completion marker.
         sendCommand("seq 1 80", to: host)
-        waitForWindow { host.hasShellMarkers && viewport().contains("79\n80") }
+        waitForWindow { host.hasShellMarkers && viewport().contains("79\n80") && !viewport().contains("seq 1 80") }
+        func jumpPrompt(_ key: String, code: UInt16) {
+            let arrow = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                         timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                         characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+            precondition(app.mainMenu!.performKeyEquivalent(with: arrow))
+        }
+        jumpPrompt("\u{f700}", code: 126)
+        waitForWindow { viewport().contains("seq 1 80") && !viewport().contains("79\n80") }
+        jumpPrompt("\u{f701}", code: 125)
+        waitForWindow { viewport().contains("79\n80") && !viewport().contains("seq 1 80") }
+        print("Previous and next prompt shortcuts moved the viewport and returned to the bottom")
         host.mouseDown(with: mouse(.leftMouseDown, y: 100))
         host.mouseUp(with: mouse(.leftMouseUp, y: 100))
         host.selectCommandOutput(nil)
@@ -801,14 +840,14 @@ struct Smoke {
         precondition(!session.attention)
         wc.handleSurfaceClose(hidden)
         precondition(session.isZoomed && session.activeSurface === second && window.firstResponder === findEditor)
-        descendants(window.contentView!).compactMap { $0 as? SearchBar }.first!.dismiss()
         let beforeClose = second.presentationCalls
         wc.handleSurfaceClose(host)
         precondition(!session.isZoomed && session.rootNode.isLeaf)
+        precondition(window.firstResponder === findEditor && second.presentationCalls == beforeClose)
+        descendants(window.contentView!).compactMap { $0 as? SearchBar }.first!.dismiss()
         print("Hidden exits preserved zoom and Find with two survivors and unzoomed the sole survivor")
         precondition(host.window == nil && host.presentation?.isVisible == false)
         precondition(window.firstResponder === second && second.presentation?.isFocused == true)
-        precondition(second.presentationCalls == beforeClose, "Reparenting sent transient presentation changes")
         print("New tab, split and sibling close avoided transient focus and occlusion calls")
         session.scheduleTitleUpdate(to: "Old", controller: wc)
         session.scheduleTitleUpdate(to: session.title, controller: wc)
