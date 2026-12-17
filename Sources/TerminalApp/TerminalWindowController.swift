@@ -133,8 +133,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
                 session.activeSurface = replacement
                 tabBar.refreshIndicators(for: session)
                 host.session = nil
-                if !session.titleLocked { session.title = connection.displayName }
-                refreshSessionTitle(session)
                 refreshActiveSessionTree()
             } else if inSplit, let session = tabBar.activeSession {
                 let pane = SurfaceHostView(runtime: runtime, prompts: prompts, launch: launch)
@@ -230,8 +228,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     var closeTarget: CloseTarget? {
-        guard let active = tabBar.activeSession else { return nil }
-        return CloseTarget(paneCount: active.rootNode.allLeaves().count, tabCount: tabBar.count)
+        tabBar.activeSession?.closeTarget(tabCount: tabBar.count)
     }
 
     func activateTab(at index: Int) { tabBar.activate(index: index) }

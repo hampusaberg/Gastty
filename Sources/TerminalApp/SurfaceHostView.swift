@@ -93,8 +93,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var badgeBottom: CGFloat { upload.map { $0.height + 16 } ?? 8 }
     var showsBroadcast = false
     var paneCue = PaneCue.none
-    var paneTitle: String?
-    var titleSequence: UInt64 = 0
+    var paneTitle: (text: String, sequence: UInt64)?
     var cueView: PaneCueView?
     var disconnectStatus: UInt32?
     var disconnectHint: KeyInstaller.PIVFailure?

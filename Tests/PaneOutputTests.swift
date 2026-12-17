@@ -71,10 +71,10 @@ final class PaneOutputTests: XCTestCase {
         }
         session.applyTitle(try title("vim"), from: left)
         let right = try XCTUnwrap(session.split(activeFrom: left, direction: .horizontal, placeNewAfter: true, runtime: runtime))
-        XCTAssertEqual(session.title, "vim")
+        XCTAssertEqual(session.title, "Gastty")
         session.applyTitle(try title("htop"), from: left)
-        XCTAssertEqual(session.title, "vim")
-        XCTAssertEqual(left.paneTitle, "htop")
+        XCTAssertEqual(session.title, "Gastty")
+        XCTAssertEqual(left.paneTitle?.text, "htop")
         session.applyTitle(try title("zsh"), from: right)
         XCTAssertEqual(session.title, "zsh")
         session.activeSurface = left
@@ -82,25 +82,31 @@ final class PaneOutputTests: XCTestCase {
         _ = metadata.record(title: "pending")
         right.pendingMetadata = metadata.pending
         XCTAssertEqual(session.toPersisted().title, "htop")
-        left.pendingMetadata = metadata.pending
+        session.activeSurface = right
+        XCTAssertEqual(session.title, "pending")
         XCTAssertEqual(session.toPersisted().title, "pending")
         session.titleLocked = true
-        session.activeSurface = right
-        XCTAssertEqual(session.title, "htop")
-        session.titleLocked = false
+        session.title = "Manual"
         session.activeSurface = left
+        XCTAssertEqual(session.title, "Manual")
+        XCTAssertEqual(session.toPersisted().title, "Manual")
+        session.titleLocked = false
         session.activeSurface = right
-        XCTAssertEqual(session.title, "zsh")
+        XCTAssertEqual(session.title, "pending")
         XCTAssertFalse(session.remove(surface: right))
         XCTAssertTrue(session.activeSurface === left)
         XCTAssertEqual(session.title, "htop")
     }
 
-    func testCloseTargetNamesWhatCommandWCloses() {
-        XCTAssertEqual(CloseTarget(paneCount: 2, tabCount: 1).title, "Close Pane")
-        XCTAssertEqual(CloseTarget(paneCount: 3, tabCount: 4).title, "Close Pane")
-        XCTAssertEqual(CloseTarget(paneCount: 1, tabCount: 2).title, "Close Tab")
-        XCTAssertEqual(CloseTarget(paneCount: 1, tabCount: 1).title, "Close Window")
+    @MainActor func testCloseTargetNamesWhatCommandWCloses() throws {
+        let runtime = GhosttyRuntime()
+        let session = Session(runtime: runtime)
+        XCTAssertEqual(session.closeTarget(tabCount: 1).title, "Close Window")
+        XCTAssertEqual(session.closeTarget(tabCount: 2).title, "Close Tab")
+        _ = try XCTUnwrap(session.split(activeFrom: session.activeSurface, direction: .vertical, placeNewAfter: true, runtime: runtime))
+        XCTAssertEqual(session.closeTarget(tabCount: 2).title, "Close Pane")
+        session.toggleZoom()
+        XCTAssertEqual(session.closeTarget(tabCount: 1).title, "Close Pane")
     }
 
     func testProgressTransitions() {

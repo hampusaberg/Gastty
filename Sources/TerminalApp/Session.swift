@@ -32,7 +32,7 @@ final class Session {
         didSet {
             guard activeSurface !== oldValue else { return }
             refreshPaneCues()
-            if let paneTitle = activeSurface.paneTitle { showTitle(paneTitle) }
+            refreshTitle()
         }
     }
 
@@ -49,16 +49,28 @@ final class Session {
 
     var titleLocked: Bool = false
 
-    func applyTitle(_ update: (text: String, sequence: UInt64), from host: SurfaceHostView) {
-        guard update.sequence > host.titleSequence else { return }
-        host.titleSequence = update.sequence
-        host.paneTitle = update.text
-        if host === activeSurface { showTitle(update.text) }
+    func closeTarget(tabCount: Int) -> CloseTarget {
+        CloseTarget(paneCount: rootNode.allLeaves().count, tabCount: tabCount)
     }
 
-    private func showTitle(_ text: String) {
-        guard !titleLocked, title != text else { return }
-        title = text
+    func applyTitle(_ update: (text: String, sequence: UInt64), from host: SurfaceHostView) {
+        guard update.sequence > (host.paneTitle?.sequence ?? 0) else { return }
+        host.paneTitle = update
+        if host === activeSurface { refreshTitle() }
+    }
+
+    private var activeTitle: String {
+        if titleLocked { return title }
+        if let pending = activeSurface.pendingMetadata?.title, pending.sequence > (activeSurface.paneTitle?.sequence ?? 0) {
+            return pending.text
+        }
+        return activeSurface.paneTitle?.text ?? activeSurface.launch?.connection.displayName ?? "Gastty"
+    }
+
+    private func refreshTitle() {
+        let next = activeTitle
+        guard title != next else { return }
+        title = next
         owner?.refreshSessionTitle(self)
     }
 
@@ -68,6 +80,7 @@ final class Session {
         self.rootNode = SplitNode(.leaf(surface))
         self.activeSurface = surface
         self.title = title
+        surface.paneTitle = (title, 0)
         surface.session = self
     }
 
@@ -75,6 +88,7 @@ final class Session {
         let (root, firstLeaf) = Session.buildTree(state.root, runtime: runtime)
         self.rootNode = root
         self.activeSurface = firstLeaf
+        firstLeaf.paneTitle = (state.title, 0)
         self.title = state.title
         self.titleLocked = state.titleLocked
         self.tabColor = state.tabColor
@@ -109,10 +123,8 @@ final class Session {
     }
 
     func toPersisted() -> PersistedSessionState {
-        let latest = activeSurface.pendingMetadata?.title
-        let pending = latest.flatMap { !titleLocked && $0.sequence > activeSurface.titleSequence ? $0.text : nil }
-        return PersistedSessionState(
-            title: pending ?? title,
+        PersistedSessionState(
+            title: activeTitle,
             titleLocked: titleLocked,
             root: Session.persistedTree(rootNode),
             tabColor: tabColor,

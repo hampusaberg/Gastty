@@ -18,8 +18,7 @@ final class SurfaceHostView: NSView {
     private(set) var showsBroadcast = false
     func showBroadcast(_ enabled: Bool) { showsBroadcast = enabled }
     private(set) var paneCue = PaneCue.none
-    var paneTitle: String?
-    var titleSequence: UInt64 = 0
+    var paneTitle: (text: String, sequence: UInt64)?
     func applyPaneCue(_ cue: PaneCue) { paneCue = cue }
     var commandStatus: CommandStatus?
     var agent: CodingAgent? { didSet { onAgentUpdate?() } }
@@ -87,6 +86,24 @@ final class SessionTests: XCTestCase {
                                                        second: .leaf(workingDirectory: nil), ratio: 0.5))
         let session = Session(runtime: GhosttyRuntime(), restoring: state)
         XCTAssertEqual(session.rootNode.allLeaves().map(\.paneCue), [.active, .inactive])
+        _ = session.focusAdjacentLeaf(forward: true)
+        XCTAssertEqual(session.title, "Gastty")
+        _ = session.focusAdjacentLeaf(forward: true)
+        XCTAssertEqual(session.title, "Restored")
+    }
+
+    @MainActor func testUntitledSSHSplitUsesConnectionDisplayName() throws {
+        let runtime = GhosttyRuntime()
+        let session = Session(runtime: runtime, title: "Initial")
+        let first = session.activeSurface
+        let connection = SavedConnection(name: "", host: "server", user: "alex")
+        let remote = SurfaceHostView(runtime: runtime, launch: SSHLaunch(connection: connection))
+        _ = try XCTUnwrap(session.split(activeFrom: first, direction: .vertical, placeNewAfter: true, runtime: runtime, adding: remote))
+        XCTAssertEqual(session.title, "alex@server")
+        session.activeSurface = first
+        XCTAssertEqual(session.title, "Initial")
+        session.activeSurface = remote
+        XCTAssertEqual(session.toPersisted().title, "alex@server")
     }
 
     func testPaneDimStyleClampsLikeGhostty() {
