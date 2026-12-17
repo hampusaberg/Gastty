@@ -179,6 +179,10 @@ final class ShortcutRegistry {
         loadOverrides()
     }
 
+    init(overrides: [String: ShortcutBinding]) {
+        self.overrides = overrides
+    }
+
     // MARK: Lookup
 
     func entry(for id: String) -> ShortcutEntry? {

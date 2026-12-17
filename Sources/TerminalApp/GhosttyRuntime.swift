@@ -96,10 +96,9 @@ final class GhosttyRuntime: ObservableObject {
                 let mode = action.action.secure_input
                 DispatchQueue.main.async {
                     if mode == GHOSTTY_SECURE_INPUT_TOGGLE {
-                        SecureKeyboard.shared.toggle()
+                        if !SecureKeyboard.shared.toggle() { NSSound.beep() }
                     } else {
                         host.requestsSecureInput = mode == GHOSTTY_SECURE_INPUT_ON
-                        SecureKeyboard.shared.update()
                     }
                 }
                 return true
@@ -271,6 +270,9 @@ final class GhosttyRuntime: ObservableObject {
         self.app = withUnsafePointer(to: &runtime) { rtPtr in
             ghostty_app_new(rtPtr, cfg)
         }
+        MainActor.assumeIsolated { applyInputSettings(cfg) }
+        var color = ghostty_config_color_s()
+        if ghostty_config_get(cfg, &color, "background", 10) { background = color }
     }
 
     deinit {
@@ -467,7 +469,8 @@ extension GhosttyRuntime {
     }
 
     func updateTitle(from host: SurfaceHostView, to title: String) {
-        guard let session = host.session,
+        host.sampleForegroundAfterTitle()
+        guard let session = host.session, !session.titleLocked,
               let controller = session.owner else { return }
         let trimmed = TerminalContent.title(title)
         guard !trimmed.isEmpty else { return }
@@ -476,7 +479,7 @@ extension GhosttyRuntime {
         // one for cwd. Without debouncing the user sees the tab title
         // flicker through the intermediate values. We coalesce updates that
         // arrive within 80ms and only apply the latest.
-        session.scheduleTitleUpdate(to: trimmed, controller: controller, source: host)
+        session.scheduleTitleUpdate(to: trimmed, controller: controller)
     }
 
     // MARK: - Command-finished notifications
@@ -543,10 +546,11 @@ extension GhosttyRuntime {
 
     /// Both setters issue soft reload requests. Apply the cached config once
     /// after all surfaces have their new schemes. New surfaces inherit the app's.
-    func applyAppearance(_ appearance: NSAppearance) {
+    @discardableResult
+    func applyAppearance(_ appearance: NSAppearance) -> Bool {
         let next = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT
-        guard next != scheme, let app, let config else { return }
+        guard next != scheme, let app, let config else { return false }
         scheme = next
         ghostty_app_set_color_scheme(app, next)
         for host in liveSurfaces.allObjects {
@@ -554,6 +558,7 @@ extension GhosttyRuntime {
         }
         ghostty_app_update_config(app, config)
         applyInputSettings(config)
+        return true
     }
 
     private func applyInputSettings(_ config: ghostty_config_t) {

@@ -54,9 +54,16 @@ struct CodingAgent: Equatable {
         if process == "gh", first == "copilot" { return command("copilot") }
         if process == "cursor", first == "agent" { return command("cursor-agent") }
         guard isInterpreter(process) else { return nil }
-        if first == "-m", let module = arguments.dropFirst().first { return command(module) }
-        guard !first.hasPrefix("-") else { return nil }
-        let script = (first as NSString).deletingPathExtension
+        var args = arguments[...]
+        while let option = args.first, option.hasPrefix("-") {
+            args.removeFirst()
+            if option == "--" { break }
+            if option == "-m" { return args.first.flatMap(command) }
+            if ["-c", "-e", "--eval", "--command", "-p", "--print"].contains(option) { return nil }
+            if ["sh", "zsh", "bash"].contains(process), !option.hasPrefix("--"), option.contains("c") { return nil }
+        }
+        guard let path = args.first else { return nil }
+        let script = (path as NSString).deletingPathExtension
         if let agent = command(script) { return agent }
         if script.hasSuffix("/@anthropic-ai/claude-code/cli") { return command("claude") }
         if script.contains("/@google/gemini-cli/") { return command("gemini") }
@@ -66,5 +73,37 @@ struct CodingAgent: Equatable {
     static func isInterpreter(_ process: String) -> Bool {
         ["node", "bun", "deno", "python", "python3", "ruby", "sh", "bash", "zsh"].contains(process)
             || process.hasPrefix("python3.")
+    }
+}
+
+/// Cache both matches and misses. A reused PID is a new process.
+struct AgentProcessCache {
+    struct Identity: Equatable {
+        let pid: pid_t
+        let startSeconds: UInt64
+        let startMicroseconds: UInt64
+    }
+
+    private(set) var inspected: Identity?
+
+    mutating func begin(_ identity: Identity) -> Bool {
+        guard inspected != identity else { return false }
+        inspected = identity
+        return true
+    }
+
+    mutating func invalidate() { inspected = nil }
+}
+
+enum TabStatusDot: Equatable {
+    case attention, failure(Int16), success
+
+    init?(attention: Bool, status: CommandStatus?) {
+        if attention { self = .attention; return }
+        switch status {
+        case .failure(let code): self = .failure(code)
+        case .success: self = .success
+        case nil: return nil
+        }
     }
 }

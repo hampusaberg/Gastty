@@ -1,46 +1,68 @@
 import AppKit
 import Carbon
 
-/// Own exactly one Carbon enable while either request is active. The manual
+@MainActor
+protocol SecureInputHost: AnyObject {
+    var requestsSecureInput: Bool { get }
+}
+
+/// Own one Carbon enable while either request is active. The manual
 /// choice survives deactivation, password requests follow keyboard focus.
 @MainActor
 final class SecureKeyboard {
     static let shared = SecureKeyboard()
+    static let changed = Notification.Name("SecureKeyboard.changed")
     private(set) var manual = false
     private(set) var enabled = false
-    private weak var focused: SurfaceHostView?
+    private weak var focused: SecureInputHost?
     private var terminating = false
+    private let enable: () -> OSStatus
+    private let disable: () -> OSStatus
+    private let isActive: @MainActor () -> Bool
+
+    init(enable: @escaping () -> OSStatus = EnableSecureEventInput,
+         disable: @escaping () -> OSStatus = DisableSecureEventInput,
+         isActive: @escaping @MainActor () -> Bool = { NSApp.isActive }) {
+        self.enable = enable
+        self.disable = disable
+        self.isActive = isActive
+    }
+
     var automatic = true {
         didSet { if automatic != oldValue { update() } }
     }
 
-    func focus(_ host: SurfaceHostView, active: Bool) {
-        guard active || focused === host else { return }
-        let previous = focused
-        focused = active ? host : nil
+    func focus(_ host: SecureInputHost, active: Bool) {
+        if active { focused = host } else if focused === host { focused = nil }
         update()
-        previous?.refreshIndicators()
-        focused?.refreshIndicators()
     }
 
-    func protects(_ host: SurfaceHostView) -> Bool { enabled && focused === host }
+    func protects(_ host: SecureInputHost) -> Bool { enabled && focused === host }
 
-    func toggle() {
+    @discardableResult
+    func toggle() -> Bool {
+        guard !terminating else { return false }
+        let wasEnabled = enabled
         manual.toggle()
         update()
-        if manual && NSApp.isActive && !enabled {
+        if manual && isActive() && !enabled {
             manual = false
-            NSSound.beep()
+            return false
         }
+        // Switching between automatic and manual changes the shield tooltip.
+        if wasEnabled && enabled { notifyChange() }
+        return true
     }
 
     func update() {
-        let wanted = !terminating && NSApp.isActive && (manual || (automatic && focused?.requestsSecureInput == true))
-        guard wanted != enabled else { return }
-        let result = wanted ? EnableSecureEventInput() : DisableSecureEventInput()
-        guard result == noErr else { return }
+        let wanted = !terminating && (manual || (automatic && focused?.requestsSecureInput == true)) && isActive()
+        guard wanted != enabled, (wanted ? enable() : disable()) == noErr else { return }
         enabled = wanted
-        focused?.refreshIndicators()
+        notifyChange()
+    }
+
+    private func notifyChange() {
+        NotificationCenter.default.post(name: Self.changed, object: self)
     }
 
     func shutdown() {

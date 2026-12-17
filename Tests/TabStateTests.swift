@@ -79,3 +79,68 @@ final class TabStateTests: XCTestCase {
         XCTAssertNil(CodingAgent.match(process: "codex-helper"))
     }
 }
+
+extension TabStateTests {
+    func testUnknownTabFieldsPreserveWindowsAndConnections() throws {
+        let tab = #"{"title":"Build","titleLocked":true,"root":{"leaf":{}},"tabColor":"cyan","pinned":"future"}"#
+        let json = #"{"windows":[{"sessions":[\#(tab),\#(tab)],"activeSessionIndex":1}]}"#
+        let state = try JSONDecoder().decode(PersistedAppState.self, from: Data(json.utf8))
+        let window = try XCTUnwrap(state.windows.first)
+        XCTAssertEqual(window.activeSessionIndex, 1)
+        XCTAssertEqual(window.sessions.map(\.title), ["Build", "Build"])
+        XCTAssertTrue(window.sessions.allSatisfy { $0.titleLocked && $0.tabColor == nil && $0.pinned == nil })
+        let record = """
+        {"id":"4BDA363D-7FED-4741-AA5E-15B959A059DA","name":"Dev","user":"test","host":"dev.invalid","port":22,"tabColor":"cyan"}
+        """
+        let connection = try JSONDecoder().decode(SavedConnection.self, from: Data(record.utf8))
+        XCTAssertNil(connection.tabColor)
+        XCTAssertEqual(connection.host, "dev.invalid")
+    }
+
+    func testDropAtGroupBoundariesAndUnpinSolePin() {
+        XCTAssertEqual(TabOrder.drop(0, pinnedCount: 0, pinned: false), 0)
+        XCTAssertEqual(TabOrder.drop(3, pinnedCount: 0, pinned: false), 3)
+        XCTAssertEqual(TabOrder.drop(0, pinnedCount: 4, pinned: true), 0)
+        XCTAssertEqual(TabOrder.drop(4, pinnedCount: 4, pinned: true), 3)
+        XCTAssertEqual(TabOrder.toggleDestination(pinnedCount: 1, wasPinned: true), 0)
+    }
+
+    func testLauncherOptionsAndInlineCode() {
+        XCTAssertEqual(CodingAgent.match(process: "node", arguments: ["--no-warnings", "/opt/homebrew/bin/claude"])?.name, "Claude Code")
+        XCTAssertEqual(CodingAgent.match(process: "python3", arguments: ["-u", "-m", "aider"])?.name, "Aider")
+        XCTAssertEqual(CodingAgent.match(process: "sh", arguments: ["-u", "--", "/tmp/codex"])?.name, "Codex")
+        for flag in ["-e", "-c", "--eval", "--print"] {
+            XCTAssertNil(CodingAgent.match(process: "node", arguments: ["--no-warnings", flag, "claude"]))
+        }
+        XCTAssertNil(CodingAgent.match(process: "bash", arguments: ["-lc", "claude"]))
+        XCTAssertNil(CodingAgent.match(process: "python3", arguments: ["-u", "-m"]))
+    }
+
+    func testAttentionOwnsTheSingleStatusSlot() {
+        XCTAssertNil(TabStatusDot(attention: false, status: nil))
+        XCTAssertEqual(TabStatusDot(attention: false, status: .success), .success)
+        XCTAssertEqual(TabStatusDot(attention: false, status: .failure(2)), .failure(2))
+        for status: CommandStatus? in [nil, .success, .failure(2)] {
+            XCTAssertEqual(TabStatusDot(attention: true, status: status), .attention)
+        }
+    }
+
+    func testProcessCacheSkipsMissesAndInvalidatesAcrossExecExitAndPIDReuse() {
+        var cache = AgentProcessCache()
+        var inspections = 0
+        func sample(_ pid: pid_t, _ start: UInt64) {
+            guard cache.begin(.init(pid: pid, startSeconds: 100, startMicroseconds: start)) else { return }
+            // Same gate that precedes proc_name and KERN_PROCARGS2, even on a miss.
+            inspections += 1
+        }
+        for _ in 0..<100 { sample(42, 0) }
+        XCTAssertEqual(inspections, 1)
+        sample(42, 1)
+        sample(43, 1)
+        sample(42, 1)
+        XCTAssertEqual(inspections, 4)
+        cache.invalidate()
+        sample(42, 1)
+        XCTAssertEqual(inspections, 5)
+    }
+}

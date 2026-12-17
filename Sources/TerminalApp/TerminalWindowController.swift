@@ -443,6 +443,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func handleSurfaceClose(_ host: SurfaceHostView) {
         guard let session = host.session,
               tabBar.sessions.contains(where: { $0 === session }) else { return }
+        host.prepareForClose()
         let empty = session.remove(surface: host)
         if empty {
             tabBar.remove(session: session)
@@ -571,7 +572,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func windowWillClose(_ notification: Notification) {
-        syncSurfacePresentation()
+        // AppKit can still report a key window and a live first responder here.
+        for session in tabBar.sessions {
+            session.rootNode.allLeaves().forEach { $0.prepareForClose() }
+        }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

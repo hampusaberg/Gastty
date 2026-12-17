@@ -20,7 +20,7 @@ extension CodingAgent {
         guard let argv0 = bytes.firstIndex(of: 0) else { return nil }
         bytes = bytes.suffix(from: argv0 + 1)
         var arguments: [String] = []
-        for _ in 1..<min(argc, 3) {
+        for _ in 1..<min(argc, 8) {
             guard let end = bytes.firstIndex(of: 0), let arg = String(bytes: bytes[..<end], encoding: .utf8) else { break }
             arguments.append(arg)
             bytes = bytes.suffix(from: end + 1)
@@ -47,57 +47,119 @@ extension CodingAgent {
     }
 }
 
+private extension AgentProcessCache.Identity {
+    static func read(_ pid: pid_t) -> (identity: Self, shell: Bool)? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout.size(ofValue: info))
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        let identity = Self(pid: pid, startSeconds: info.pbi_start_tvsec, startMicroseconds: info.pbi_start_tvusec)
+        let shell = withUnsafeBytes(of: info.pbi_comm) { bytes in
+            let name = String(bytes: bytes.prefix { $0 != 0 }, encoding: .utf8)
+            return ["sh", "bash", "zsh", "fish", "dash", "ksh"].contains(name ?? "")
+        }
+        return (identity, shell)
+    }
+}
+
 @MainActor
 final class AgentDetection {
-    private var exitSource: DispatchSourceProcess?
-    private var pending = false
+    private static let queue = DispatchQueue(label: "Gastty.agent-inspection", qos: .utility)
+    private var source: DispatchSourceProcess?
+    private var cache = AgentProcessCache()
+    private var pending: DispatchWorkItem?
     private var revision = 0
 
     func clear(on host: SurfaceHostView) {
-        revision += 1
-        exitSource?.cancel()
-        exitSource = nil
+        pending?.cancel()
+        pending = nil
+        cache.invalidate()
+        stopWatching()
         host.agent = nil
     }
 
+    private func stopWatching() {
+        revision += 1
+        source?.cancel()
+        source = nil
+    }
+
+    // A shell's preexec title may precede tcsetpgrp. Its fork event
+    // gives us a second chance without waking up for unchanged OSC titles.
+    func titleChanged(on host: SurfaceHostView) {
+        guard SettingsStore.shared.settings.agentIcons, pending == nil else { return }
+        guard let pid = foreground(host) else { clear(on: host); return }
+        if pid != cache.inspected?.pid { scheduleSample(on: host) }
+    }
+
+    private func scheduleSample(on host: SurfaceHostView) {
+        guard pending == nil else { return }
+        let sample = DispatchWorkItem { [weak self, weak host] in
+            self?.pending = nil
+            if let host { self?.request(on: host) }
+        }
+        pending = sample
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80), execute: sample)
+    }
+
+    private func foreground(_ host: SurfaceHostView) -> pid_t? {
+        guard let surface = host.surface, let pid = pid_t(exactly: ghostty_surface_foreground_pid(surface)),
+              pid > 0 else { return nil }
+        return pid
+    }
+
     func request(on host: SurfaceHostView) {
-        guard SettingsStore.shared.settings.agentIcons else { clear(on: host); return }
-        guard !pending else { return }
-        pending = true
-        DispatchQueue.main.async { [weak self, weak host] in
-            guard let self, let host else { return }
-            self.pending = false
-            guard SettingsStore.shared.settings.agentIcons, let surface = host.surface,
-                  let pid = pid_t(exactly: ghostty_surface_foreground_pid(surface)), pid > 0 else {
+        guard SettingsStore.shared.settings.agentIcons, let pid = foreground(host) else {
+            clear(on: host)
+            return
+        }
+        // The live source tracks this process lifetime, including exec and
+        // exit. Skip even the start-time query for repeat focus/title events.
+        guard cache.inspected?.pid != pid else { return }
+        guard let process = AgentProcessCache.Identity.read(pid) else { clear(on: host); return }
+        inspect(process.identity, shell: process.shell, on: host)
+    }
+
+    private func inspect(_ identity: AgentProcessCache.Identity, shell: Bool, on host: SurfaceHostView) {
+        guard cache.begin(identity) else { return }
+        stopWatching()
+        host.agent = nil
+        let revision = self.revision
+        let pid = identity.pid
+        let mask: DispatchSource.ProcessEvent = shell ? [.exit, .exec, .fork] : [.exit, .exec]
+        let watcher = DispatchSource.makeProcessSource(identifier: pid, eventMask: mask, queue: .main)
+        watcher.setEventHandler { [weak self, weak host] in
+            guard let self, let host, self.revision == revision else { return }
+            guard let events = self.source?.data else { return }
+            if events.contains(.exit) {
                 self.clear(on: host)
-                return
-            }
-            if self.exitSource?.handle == pid { return }
-            self.revision += 1
-            let revision = self.revision
-            DispatchQueue.global(qos: .utility).async {
-                let agent = CodingAgent.foreground(pid: pid)
-                DispatchQueue.main.async { [weak self, weak host] in
-                    guard let self, let host, self.revision == revision else { return }
-                    self.exitSource?.cancel()
-                    self.exitSource = nil
-                    if agent != nil, let surface = host.surface, ghostty_surface_foreground_pid(surface) != pid {
-                        host.agent = nil
-                        return
-                    }
-                    host.agent = agent
-                    guard agent != nil else { return }
-                    let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
-                    source.setEventHandler { [weak self, weak host] in
-                        guard let self, let host, self.revision == revision else { return }
-                        self.clear(on: host)
-                    }
-                    self.exitSource = source
-                    source.resume()
+                if self.foreground(host) == pid, let next = AgentProcessCache.Identity.read(pid), next.identity != identity {
+                    self.inspect(next.identity, shell: next.shell, on: host)
                 }
+            } else if events.contains(.exec) {
+                self.clear(on: host)
+                self.request(on: host)
+            } else {
+                self.scheduleSample(on: host)
+            }
+        }
+        source = watcher
+        watcher.resume()
+        guard foreground(host) == pid, AgentProcessCache.Identity.read(pid)?.identity == identity else {
+            clear(on: host)
+            return
+        }
+        Self.queue.async {
+            let agent = CodingAgent.foreground(pid: pid)
+            DispatchQueue.main.async { [weak self, weak host] in
+                guard let self, let host, self.revision == revision else { return }
+                guard self.foreground(host) == pid, AgentProcessCache.Identity.read(pid)?.identity == identity else {
+                    self.clear(on: host)
+                    return
+                }
+                host.agent = agent
             }
         }
     }
 
-    deinit { exitSource?.cancel() }
+    deinit { source?.cancel() }
 }

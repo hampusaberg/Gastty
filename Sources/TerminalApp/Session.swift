@@ -26,21 +26,22 @@ final class Session {
     /// Pending OSC title update scheduled for application after the debounce
     /// window. Cancelled if a newer title arrives before it fires.
     private var pendingTitleUpdate: DispatchWorkItem?
+    private var pendingTitle: String?
 
     /// Schedule an OSC-driven title update. Multiple updates arriving in
     /// rapid succession (typical from zsh themes that set both `user@host`
     /// and cwd on every prompt) collapse into the final one.
-    func scheduleTitleUpdate(to newTitle: String,
-                             controller: TerminalWindowController, source: SurfaceHostView? = nil) {
+    func scheduleTitleUpdate(to newTitle: String, controller: TerminalWindowController) {
+        guard !titleLocked, pendingTitle != newTitle else { return }
         pendingTitleUpdate?.cancel()
         pendingTitleUpdate = nil
-        guard title != newTitle || source != nil else { return }
-        let item = DispatchWorkItem { [weak self, weak controller, weak source] in
+        pendingTitle = nil
+        guard title != newTitle else { return }
+        pendingTitle = newTitle
+        let item = DispatchWorkItem { [weak self, weak controller] in
             guard let self, let controller else { return }
             self.pendingTitleUpdate = nil
-            // The preexec title can arrive before tcsetpgrp. Share the
-            // existing debounce so the foreground process has time to exec.
-            source?.detectAgent()
+            self.pendingTitle = nil
             if self.titleLocked || self.title == newTitle { return }
             self.title = newTitle
             controller.refreshSessionTitle(self)

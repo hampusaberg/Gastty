@@ -73,8 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance)
         appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async {
-                GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance)
-                self?.refreshChrome()
+                if GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance) {
+                    self?.refreshChrome()
+                }
             }
         }
         _ = WorkspaceStore.shared              // bootstrap workspaces + migrate
@@ -673,7 +674,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func resetActiveTerminal(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "resetTerminal")
         guard let controller = currentTerminalController(),
-              let surface = controller.tabBar.activeSession?.activeSurface.surface else { return }
+              let host = controller.tabBar.activeSession?.activeSurface,
+              !host.isReadOnly, let surface = host.surface else { return }
         let bytes = "reset\n"
         bytes.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(strlen(ptr)))
@@ -862,8 +864,10 @@ extension AppDelegate: NSMenuItemValidation {
         conflictDetector.noteActionFired(for: "openConfig")
         let path = ghostty_config_open_path()
         defer { ghostty_string_free(path) }
-        guard let bytes = path.ptr, path.len > 0 else { NSSound.beep(); return }
-        let url = URL(fileURLWithPath: String(cString: bytes))
+        guard let bytes = path.ptr, path.len > 0,
+              let value = String(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(path.len)), encoding: .utf8)
+        else { NSSound.beep(); return }
+        let url = URL(fileURLWithPath: value)
         let workspace = NSWorkspace.shared
         if let editor = workspace.urlForApplication(toOpen: url)
             ?? workspace.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
@@ -880,10 +884,14 @@ extension AppDelegate: NSMenuItemValidation {
 
     @objc private func toggleSecureKeyboard(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "secureKeyboard")
-        SecureKeyboard.shared.toggle()
+        if !SecureKeyboard.shared.toggle() { NSSound.beep() }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(resetActiveTerminal(_:)) {
+            guard let host = currentTerminalController()?.tabBar.activeSession?.activeSurface else { return false }
+            return host.surface != nil && !host.isReadOnly
+        }
         if item.action == #selector(toggleSecureKeyboard(_:)) {
             let keyboard = SecureKeyboard.shared
             item.state = keyboard.manual ? .on : (keyboard.enabled ? .mixed : .off)

@@ -38,6 +38,17 @@ struct PersistedSessionState: Codable {
     var pinned: Bool?
 }
 
+extension PersistedSessionState {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        title = (try? fields.decode(String.self, forKey: .title)) ?? "Gastty"
+        titleLocked = (try? fields.decode(Bool.self, forKey: .titleLocked)) ?? false
+        root = try fields.decode(PersistedSplitNode.self, forKey: .root)
+        tabColor = try? fields.decode(TabColor.self, forKey: .tabColor)
+        pinned = try? fields.decode(Bool.self, forKey: .pinned)
+    }
+}
+
 indirect enum PersistedSplitNode: Codable {
     case leaf(workingDirectory: String?)
     case split(orientation: PersistedOrientation,

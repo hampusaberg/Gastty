@@ -7,13 +7,26 @@ import QuartzCore
 /// libghostty drives the Metal renderer directly into this view's layer.
 /// The view forwards input events (keyboard, mouse, IME) to the surface
 /// via the libghostty C API.
-final class SurfaceHostView: NSView {
+final class SurfaceHostView: NSView, SecureInputHost {
 
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
     private(set) var presentation: SurfacePresentation?
     var defersPresentation = false
-    var requestsSecureInput = false
+    var requestsSecureInput = false {
+        didSet { SecureKeyboard.shared.update() }
+    }
+    private var closing = false
+
+    func prepareForClose() {
+        guard !closing else { return }
+        closing = true
+        detection.clear(on: self)
+        defersPresentation = false
+        syncPresentation()
+        SecureKeyboard.shared.focus(self, active: false)
+    }
+
     var isReadOnly = false { didSet { refreshIndicators() } }
     private(set) var commandStatus: CommandStatus?
     var agent: CodingAgent? {
@@ -21,7 +34,13 @@ final class SurfaceHostView: NSView {
     }
     private let detection = AgentDetection()
 
-    func detectAgent() { detection.request(on: self) }
+    func detectAgent() {
+        if !closing { detection.request(on: self) }
+    }
+
+    func sampleForegroundAfterTitle() {
+        if !closing { detection.titleChanged(on: self) }
+    }
 
     func commandFinished(exitCode: Int16) {
         commandStatus = CommandStatus(exitCode: exitCode)
@@ -76,6 +95,8 @@ final class SurfaceHostView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
+        // Reconcile after weak references to this view have been cleared.
+        DispatchQueue.main.async { SecureKeyboard.shared.update() }
         if let prompts { DispatchQueue.main.async { prompts.close() } }
         runtime.unregister(surface: self)
         if let surface { ghostty_surface_free(surface) }
@@ -138,7 +159,7 @@ final class SurfaceHostView: NSView {
         guard !defersPresentation, let surface else { return }
         let next = SurfacePresentation(occlusion: window?.occlusionState,
                                        isMiniaturized: window?.isMiniaturized == true,
-                                       isKeyWindow: window?.isKeyWindow == true,
+                                       isKeyWindow: !closing && window?.isKeyWindow == true,
                                        isFirstResponder: isFirstResponder ?? (window?.firstResponder === self))
         // The renderer starts visible (renderer/Thread.zig).
         if (presentation?.isVisible ?? true) != next.isVisible {
@@ -246,8 +267,9 @@ extension SurfaceHostView: NSMenuItemValidation {
         case #selector(toggleReadOnly(_:)):
             item.state = isReadOnly ? .on : .off
             return surface != nil
+        case #selector(paste(_:)):
+            return surface != nil && !isReadOnly
         case #selector(copy(_:)),
-             #selector(paste(_:)),
              #selector(selectAll(_:)),
              #selector(zoomIn(_:)),
              #selector(zoomOut(_:)),
