@@ -15,8 +15,9 @@ final class KeyReferenceTests: XCTestCase {
         func mode(_ url: URL) throws -> Int? {
             try manager.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
         }
+        let selector = String(repeating: "AB", count: 20)
         for yubico in [true, false] {
-            try KeyIdentity.remember(key, slot: "9a", selector: nil, yubico: yubico, in: directory)
+            try KeyIdentity.remember(key, slot: "9a", selector: selector, yubico: yubico, in: directory)
         }
         let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         XCTAssertEqual(files.count, 2)
@@ -24,6 +25,17 @@ final class KeyReferenceTests: XCTestCase {
             XCTAssertEqual(try mode(file), 0o600)
             try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         }
+        let identities = KeyIdentity.load(from: directory)
+        XCTAssertEqual(identities.count, 2)
+        let apple = try XCTUnwrap(identities.first { !$0.usesYubicoProvider })
+        let yubico = try XCTUnwrap(identities.first { $0.usesYubicoProvider })
+        XCTAssertEqual(apple.selector, selector)
+        XCTAssertNil(yubico.selector)
+        XCTAssertEqual(apple.pivSlot, "9a")
+        XCTAssertEqual(yubico.pivSlot, "9a")
+        XCTAssertTrue(apple.args.contains("PKCS11Provider=" + KeyTools.appleProvider))
+        XCTAssertFalse(yubico.args.contains("PKCS11Provider=" + KeyTools.appleProvider))
+        for file in files { XCTAssertEqual(try mode(file), 0o600) }
         let outside = root.appendingPathComponent("other.pub")
         let unrelated = directory.appendingPathComponent("other.pub")
         for file in [outside, unrelated] {
@@ -37,6 +49,11 @@ final class KeyReferenceTests: XCTestCase {
         _ = KeyIdentity.load(from: directory)
         XCTAssertEqual(try mode(outside), 0o644)
         XCTAssertEqual(try mode(unrelated), 0o644)
-        for file in files { XCTAssertEqual(try mode(file), 0o600) }
+        let linkedDirectory = root.appendingPathComponent("Linked Security Keys")
+        try manager.createSymbolicLink(at: linkedDirectory, withDestinationURL: directory)
+        try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: apple.url.path)
+        _ = KeyIdentity.load(from: linkedDirectory)
+        XCTAssertEqual(try mode(apple.url), 0o644)
+        XCTAssertThrowsError(try KeyIdentity.remember(key, slot: "9a", selector: nil, in: linkedDirectory))
     }
 }
