@@ -12,6 +12,12 @@ final class SurfaceHostView: NSView {
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
     private(set) var presentation: SurfacePresentation?
+    var defersPresentation = false
+    #if DEBUG
+    // Count calls at the API boundary so smoke tests can detect transient changes.
+    private(set) var presentationCalls = (focus: 0, visibility: 0)
+    #endif
+
     // Only accept link actions while dispatching a physical Command-click.
     var handlingLinkClick = false
 
@@ -103,19 +109,30 @@ final class SurfaceHostView: NSView {
             ghostty_surface_set_display_id(surface, displayID ?? 0)
         }
         applyScaleAndSize()
+        // The backing scale can settle after the screen change (ghostty#2731).
+        DispatchQueue.main.async { [weak self] in self?.applyScaleAndSize() }
     }
 
     func syncPresentation(isFirstResponder: Bool? = nil) {
-        guard let surface else { return }
+        guard !defersPresentation, let surface else { return }
         let next = SurfacePresentation(occlusion: window?.occlusionState,
                                        isKeyWindow: window?.isKeyWindow == true,
                                        isFirstResponder: isFirstResponder ?? (window?.firstResponder === self))
-        if presentation?.isVisible != next.isVisible {
+        // The renderer starts visible (renderer/Thread.zig).
+        if (presentation?.isVisible ?? true) != next.isVisible {
             // Despite the API name the argument means visible. Each call queues a render.
             ghostty_surface_set_occlusion(surface, next.isVisible)
+            #if DEBUG
+            presentationCalls.visibility += 1
+            #endif
         }
+        // Surface.zig starts focused, but the first true registers the surface
+        // for working-directory inheritance without sending a renderer event.
         if presentation?.isFocused != next.isFocused {
             ghostty_surface_set_focus(surface, next.isFocused)
+            #if DEBUG
+            presentationCalls.focus += 1
+            #endif
         }
         presentation = next
     }

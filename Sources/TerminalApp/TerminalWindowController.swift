@@ -19,6 +19,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private var sidebarWidthConstraint: NSLayoutConstraint!
     private let sidebarOpenWidth: CGFloat = 240
     private(set) var isSidebarVisible: Bool = false
+    private var installedSurfaces: Set<SurfaceHostView> = []
     private var activeSurfaceConstraints: [NSLayoutConstraint] = []
     private let restoreState: PersistedWindowState?
 
@@ -341,6 +342,20 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - Surface plumbing
 
     private func installSurfaceView(for session: Session) {
+        // AppKit resigns the responder during reparenting. Forward only the final
+        // state so a transient focus loss cannot cancel libghostty's cursor timer.
+        let incoming = session.rootNode.allLeaves()
+        let detached = installedSurfaces.subtracting(incoming)
+        let affected = Array(detached) + incoming
+        affected.forEach { $0.defersPresentation = true }
+        defer {
+            installedSurfaces = Set(incoming)
+            for host in affected {
+                host.defersPresentation = false
+                host.syncPresentation()
+            }
+        }
+
         if !searchBar.isHidden { searchBar.dismiss(restoreFocus: false) }
         NSLayoutConstraint.deactivate(activeSurfaceConstraints)
         surfaceContainer.subviews.forEach { $0.removeFromSuperview() }
@@ -495,7 +510,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - NSWindowDelegate
 
     func windowDidChangeScreen(_ notification: Notification) {
-        tabBar.activeSession?.rootNode.allLeaves().forEach { $0.syncDisplay() }
+        installedSurfaces.forEach { $0.syncDisplay() }
     }
 
     // AppKit also changes occlusion when minimizing, hiding or ordering out.
@@ -512,7 +527,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     private func syncSurfacePresentation() {
-        tabBar.activeSession?.rootNode.allLeaves().forEach { $0.syncPresentation() }
+        installedSurfaces.forEach { $0.syncPresentation() }
     }
 
     /// Restore the responder after wake without taking focus from Find or
