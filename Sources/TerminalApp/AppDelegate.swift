@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         _ = WorkspaceStore.shared
-        _ = ConnectionStore.shared
+        ConnectionStore.onSharedSaveFailure = Self.showSaveFailure
 
         NotificationCenter.default.addObserver(
             self,
@@ -73,11 +73,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: WorkspaceStore.didSwitch,
             object: nil
         )
-
-        UNUserNotificationCenter.current().delegate = self
-        UNUserNotificationCenter.current().requestAuthorization(
-            options: [.alert, .sound]
-        ) { _, _ in }
 
         if !SettingsStore.shared.settings.hasCompletedOnboarding {
             checkForUpdateThenOnboard()
@@ -174,7 +169,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         DispatchQueue.main.async { [weak self] in self?.startUpdater() }
-        ConnectionStore.shared.onSaveFailure = Self.showSaveFailure
     }
 
     private nonisolated static func showSaveFailure(path: String, backup: URL?) {
@@ -513,7 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quickTerminal?.stopSSHServices()
         controllers.forEach { $0.stopSSHServices() }
         SecureKeyboard.shared.shutdown()
-        ConnectionStore.shared.flushPending()
+        if ConnectionStore.isSharedLoaded { ConnectionStore.shared.flushPending() }
         AppPersistence.saveOpenWindows(snapshotState())
     }
 

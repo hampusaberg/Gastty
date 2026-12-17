@@ -9,7 +9,12 @@ final class GhosttyRuntime {
     @MainActor private var notificationLimiter = AttentionLimiter()
 
     @MainActor var deliverNotification: (UNNotificationRequest) -> Void = { request in
-        UNUserNotificationCenter.current().add(request) { _ in }
+        let center = UNUserNotificationCenter.current()
+        center.delegate = NSApp.delegate as? UNUserNotificationCenterDelegate
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            UNUserNotificationCenter.current().add(request) { _ in }
+        }
     }
     @MainActor var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
     lazy var pasteboard = NSPasteboard.general

@@ -3,6 +3,8 @@ import OSLog
 
 final class ConnectionStore {
     static let shared = ConnectionStore()
+    static var onSharedSaveFailure: ((String, URL?) -> Void)?
+    private(set) static var isSharedLoaded = false
 
     static let changedNotification = Notification.Name("TerminalConnectionsDidChange")
 
@@ -292,7 +294,9 @@ final class ConnectionStore {
 
     private convenience init() {
         let store = WorkspaceStore.shared
-        self.init(directory: PrivateStorage.supportDirectory(), workspaceIDs: store.workspaces.map(\.id)) { store.activeID }
+        self.init(directory: PrivateStorage.supportDirectory(), workspaceIDs: store.workspaces.map(\.id),
+                  onSaveFailure: Self.onSharedSaveFailure) { store.activeID }
+        Self.isSharedLoaded = true
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(activeWorkspaceDidSwitch(_:)),
