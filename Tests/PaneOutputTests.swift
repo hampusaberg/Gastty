@@ -35,6 +35,7 @@ final class PaneOutputTests: XCTestCase {
     }
 
     func testProgressTransitions() {
+        XCTAssertEqual(PaneProgress(.set, percent: nil).percent, 0)
         let set = PaneProgress(.set, percent: 45)
         let pause = PaneProgress(.pause, percent: nil).following(set)
         XCTAssertEqual(pause.percent, 45)
@@ -46,6 +47,25 @@ final class PaneOutputTests: XCTestCase {
         XCTAssertEqual(PaneProgress(.pause, percent: nil).following(remove).percent, 100)
         XCTAssertEqual(PaneProgress(.set, percent: -1).percent, 0)
         XCTAssertEqual(PaneProgress(.set, percent: 130).percent, 100)
+    }
+
+    func testWebLinksRejectAllUserInfoBeforePreviewTruncation() throws {
+        for scheme in ["http", "HTTPS"] {
+            for user in ["", "guest", "user:pass", "github.com." + String(repeating: "a", count: 600)] {
+                XCTAssertNil(TerminalContent.link("\(scheme)://\(user)@evil.example/path"))
+            }
+        }
+        let target = "https://docs.example:8443/path?email=a@b#" + String(repeating: "x", count: 600)
+        XCTAssertEqual(try XCTUnwrap(TerminalContent.link(target)).absoluteString, target)
+    }
+
+    func testDesktopNotificationSanitization() throws {
+        XCTAssertNil(TerminalContent.notification(title: "\n\u{202e}", body: " \r\u{7} "))
+        let notice = try XCTUnwrap(TerminalContent.notification(title: " Build\u{202e}\n", body: "A\rB\u{7}"))
+        XCTAssertEqual(notice.title, "Build")
+        XCTAssertEqual(notice.body, "AB")
+        let long = String(repeating: "x", count: 600)
+        XCTAssertEqual(TerminalContent.notification(title: "", body: long)?.body.count, 512)
     }
 
     func testNotificationsHaveFixedCooldownEvenDuringBursts() {
