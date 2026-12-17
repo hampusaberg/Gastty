@@ -253,3 +253,53 @@ extension ModelTests {
         XCTAssertLessThanOrEqual(preview.count, 161)
     }
 }
+
+extension ModelTests {
+    private func appcast(_ version: String, declaration: String = "") -> Data {
+        Data("""
+        \(declaration)<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+        <channel><item><sparkle:shortVersionString>\(version)</sparkle:shortVersionString></item></channel></rss>
+        """.utf8)
+    }
+
+    func testAppcastRejectsExternalEntities() throws {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("97.123.456".utf8).write(to: marker)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let declaration = #"<!DOCTYPE rss [<!ENTITY fixture SYSTEM "\#(marker.absoluteString)">]>"#
+        XCTAssertNil(OnboardingUpdateCheck.parseLatestVersion(from: appcast("&fixture;", declaration: declaration)))
+    }
+
+    func testAppcastRejectsNestedEntities() {
+        // A small, bounded version of the billion laughs pattern.
+        let declaration = #"<!DOCTYPE rss [<!ENTITY a "1"><!ENTITY b "&a;&a;"><!ENTITY c "&b;&b;">]>"#
+        XCTAssertNil(OnboardingUpdateCheck.parseLatestVersion(from: appcast("&c;.0", declaration: declaration)))
+    }
+
+    func testAppcastBodyLimit() {
+        var feed = appcast("1.2")
+        feed.append(Data(repeating: 32, count: 256 * 1024 - feed.count))
+        XCTAssertEqual(OnboardingUpdateCheck.parseLatestVersion(from: feed), "1.2")
+        feed.append(32)
+        XCTAssertNil(OnboardingUpdateCheck.parseLatestVersion(from: feed))
+    }
+
+    func testAppcastRequiresNumericVersion() {
+        for invalid in ["2", "1.2.3.4.5", "1.2\nUpdate now", "1.2beta", "1.٢", String(repeating: "1", count: 80) + ".0"] {
+            XCTAssertNil(OnboardingUpdateCheck.parseLatestVersion(from: appcast(invalid)), invalid)
+        }
+        XCTAssertEqual(OnboardingUpdateCheck.parseLatestVersion(from: appcast("1.2.3.4")), "1.2.3.4")
+    }
+
+    func testAppcastRejectsNonHTTPS() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try appcast("9.0").write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let checked = expectation(description: "Ignored local appcast")
+        OnboardingUpdateCheck.check(feedURL: file, currentVersion: "1.0") { result in
+            if case .updateAvailable = result { XCTFail("Accepted local feed") }
+            checked.fulfill()
+        }
+        wait(for: [checked], timeout: 2)
+    }
+}
