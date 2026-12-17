@@ -26,15 +26,11 @@ struct AppSettings: Codable, Equatable {
     var tabLayout: LayoutPreference = .top
     var sidebarRowDensity: SidebarRowDensity = .rich
     var windowOpacity: Double = 1.0
-    var blurLevel: BlurLevel = .off
+    var backgroundBlur = false
     var hasCompletedOnboarding: Bool = false
 
     enum CursorStyle: String, Codable, CaseIterable {
         case bar, block, underline
-    }
-
-    enum BlurLevel: String, Codable, CaseIterable {
-        case off, light, medium, strong
     }
 
     static let opacityRange = 0.5...1.0
@@ -44,13 +40,19 @@ struct AppSettings: Codable, Equatable {
         return min(opacityRange.upperBound, max(opacityRange.lowerBound, (value * 20).rounded() / 20))
     }
 
+    static let blurOpacity = 0.85
+
+    static func opacity(_ opacity: Double, enablingBlur blur: Bool) -> Double {
+        blur && opacity >= 1 ? blurOpacity : opacity
+    }
+
     static func migratedOpacity(legacy value: Double) -> Double {
         let clamped = value.isFinite ? min(1, max(0, value)) : 1
         return snappedOpacity(1 - (1 - clamped) * (1 - clamped))
     }
 
     private enum LegacyKeys: String, CodingKey {
-        case backgroundOpacity
+        case backgroundOpacity, blurLevel
     }
 
     init() {}
@@ -78,7 +80,11 @@ struct AppSettings: Codable, Equatable {
         } else if let opacity = try? legacy.decode(Double.self, forKey: .backgroundOpacity) {
             windowOpacity = Self.migratedOpacity(legacy: opacity)
         }
-        blurLevel = (try? container.decode(BlurLevel.self, forKey: .blurLevel)) ?? blurLevel
+        if let blur = try? container.decode(Bool.self, forKey: .backgroundBlur) {
+            backgroundBlur = blur
+        } else if let level = try? legacy.decode(String.self, forKey: .blurLevel) {
+            backgroundBlur = level != "off"
+        }
         hasCompletedOnboarding = (try? container.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? hasCompletedOnboarding
     }
 
@@ -103,7 +109,7 @@ struct AppSettings: Codable, Equatable {
         lines.append("cursor-style = \(cursorStyle.rawValue)")
         if !ligatures { lines.append("font-feature = -calt,-liga,-dlig") }
         lines.append("background-opacity = \(String(format: "%.2f", windowOpacity))")
-        lines.append("background-blur = \(blurLevel != .off)")
+        lines.append("background-blur = \(backgroundBlur)")
         return lines.joined(separator: "\n") + "\n"
     }
 }

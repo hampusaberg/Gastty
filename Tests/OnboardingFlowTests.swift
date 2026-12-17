@@ -163,7 +163,7 @@ final class OnboardingFlowTests: XCTestCase {
     @MainActor
     func testCombinedLayoutAndAppearanceChangesRequireReload() {
         let edits: [(OnboardingFlow) -> Void] = [
-            { $0.theme = "Nord" }, { $0.opacity = 0.6 }, { $0.blur = .strong },
+            { $0.theme = "Nord" }, { $0.opacity = 0.6 }, { $0.blur = true },
         ]
         for edit in edits {
             var initial = AppSettings()
@@ -210,7 +210,7 @@ final class OnboardingFlowTests: XCTestCase {
         settings.hasCompletedOnboarding = true
         settings.matchesSystemAppearance = true
         settings.windowOpacity = 0.75
-        settings.blurLevel = .strong
+        settings.backgroundBlur = true
         let store = SettingsStore(inMemory: settings)
         var previews: [LayoutPreference] = []
         let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: false) {
@@ -227,6 +227,22 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testTurningOnBlurAtFullOpacityNudgesTheDraft() {
+        var initial = AppSettings()
+        initial.hasCompletedOnboarding = true
+        let flow = OnboardingFlow(store: SettingsStore(inMemory: initial), registry: ShortcutRegistry(overrides: [:]), dark: true) { _, _ in }
+        XCTAssertEqual(flow.opacity, 1)
+        XCTAssertFalse(flow.blur)
+        flow.blur = true
+        XCTAssertEqual(flow.opacity, 0.85)
+        flow.opacity = 1
+        flow.blur = true
+        XCTAssertEqual(flow.opacity, 1)
+        flow.blur = false
+        XCTAssertEqual(flow.opacity, 1)
+    }
+
+    @MainActor
     func testFirstLaunchPresetsStayInDraftUntilDone() {
         let store = SettingsStore(inMemory: AppSettings())
         let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: false) { _, _ in }
@@ -234,14 +250,14 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(flow.layout, .top)
         XCTAssertEqual(flow.density, .rich)
         XCTAssertEqual(flow.opacity, 0.2)
-        XCTAssertEqual(flow.blur, .light)
+        XCTAssertTrue(flow.blur)
         for _ in OnboardingFlow.Step.allCases.dropLast() { flow.navigate(.next) }
         XCTAssertEqual(flow.step, .done)
         XCTAssertEqual(store.settings, AppSettings())
         flow.navigate(.next)
         XCTAssertTrue(store.settings.hasCompletedOnboarding)
         XCTAssertEqual(store.settings.windowOpacity, 0.5)
-        XCTAssertEqual(store.settings.blurLevel, .light)
+        XCTAssertTrue(store.settings.backgroundBlur)
     }
 
     @MainActor

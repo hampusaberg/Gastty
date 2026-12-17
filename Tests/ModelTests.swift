@@ -206,11 +206,30 @@ extension ModelTests {
 
     func testGeneratedSettingsOverrideInheritedBlur() {
         var settings = AppSettings()
-        for level in AppSettings.BlurLevel.allCases {
-            settings.blurLevel = level
-            let expected = level == .off ? "false" : "true"
-            XCTAssertTrue(settings.renderConfigFile().contains("background-blur = \(expected)\n"))
+        XCTAssertFalse(settings.backgroundBlur)
+        for blur in [false, true] {
+            settings.backgroundBlur = blur
+            XCTAssertTrue(settings.renderConfigFile().contains("background-blur = \(blur)\n"))
         }
+    }
+
+    func testLegacyBlurLevelsMigrateToOneSwitch() throws {
+        for (level, expected) in [("off", false), ("light", true), ("medium", true), ("strong", true), ("future", true)] {
+            let json = #"{"blurLevel":"\#(level)"}"#
+            let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+            XCTAssertEqual(settings.backgroundBlur, expected, level)
+            let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any]
+            XCTAssertNil(saved?["blurLevel"])
+            XCTAssertEqual(saved?["backgroundBlur"] as? Bool, expected)
+        }
+        let both = #"{"blurLevel":"strong","backgroundBlur":false}"#
+        XCTAssertFalse(try JSONDecoder().decode(AppSettings.self, from: Data(both.utf8)).backgroundBlur)
+    }
+
+    func testEnablingBlurAtFullOpacityMovesToEightyFivePercent() {
+        XCTAssertEqual(AppSettings.opacity(1, enablingBlur: true), 0.85)
+        XCTAssertEqual(AppSettings.opacity(0.7, enablingBlur: true), 0.7)
+        XCTAssertEqual(AppSettings.opacity(1, enablingBlur: false), 1)
     }
 }
 

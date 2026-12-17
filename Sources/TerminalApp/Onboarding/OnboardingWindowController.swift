@@ -291,7 +291,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let layout = flow.layout == .top ? "Top tabs" : "Sidebar with \(flow.density.rawValue) rows"
         let selected = flow.theme.isEmpty ? "Default theme" : flow.theme
         let theme = flow.themeKey == \.theme ? selected : selected + (flow.themeKey == \.darkTheme ? " (dark)" : " (light)")
-        let summary = "\(layout)  ·  \(theme)\n\(Int((flow.opacity * 100).rounded()))% opacity  ·  Blur \(flow.blur.rawValue)"
+        let summary = "\(layout)  ·  \(theme)\n\(Int((flow.opacity * 100).rounded()))% opacity  ·  Blur \(flow.blur ? "on" : "off")"
         let stack = hero("checkmark.circle.fill", "You’re all set", summary)
         let hint = flow.shortcut("commandPalette").map { "Open Command Palette anytime with \($0)." }
             ?? "Open Command Palette anytime from View."
@@ -629,6 +629,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         slider.numberOfTickMarks = 11
         slider.allowsTickMarkValuesOnly = true
         opacityValueLabel = valueLabel
+        opacitySlider = slider
 
         box.addArrangedSubview(header)
         box.addArrangedSubview(slider)
@@ -643,6 +644,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private weak var opacityValueLabel: NSTextField?
+    private weak var opacitySlider: NSSlider?
 
     @objc private func opacityChanged(_ sender: NSSlider) {
         flow.opacity = AppSettings.snappedOpacity(sender.doubleValue)
@@ -659,46 +661,19 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         label.font = .systemFont(ofSize: 12, weight: .semibold)
         label.textColor = .secondaryLabelColor
 
-        let segments = NSSegmentedControl(
-            labels: ["Off", "Light", "Medium", "Strong"],
-            trackingMode: .selectOne,
-            target: self,
-            action: #selector(blurChanged(_:))
-        )
-        segments.segmentDistribution = .fillEqually
-        segments.setAccessibilityLabel("Background blur")
-        segments.controlSize = .regular
-        segments.selectedSegment = Self.blurSegmentIndex(for: flow.blur)
+        let checkbox = NSButton(checkboxWithTitle: "Blur background", target: self, action: #selector(blurChanged(_:)))
+        checkbox.identifier = NSUserInterfaceItemIdentifier("blurCheckbox")
+        checkbox.state = flow.blur ? .on : .off
 
         box.addArrangedSubview(label)
-        box.addArrangedSubview(segments)
-
-        NSLayoutConstraint.activate([
-            segments.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-            segments.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-        ])
+        box.addArrangedSubview(checkbox)
         return box
     }
 
-    @objc private func blurChanged(_ sender: NSSegmentedControl) {
-        flow.blur = Self.blurLevel(forSegment: sender.selectedSegment)
-    }
-
-    private static func blurSegmentIndex(for level: AppSettings.BlurLevel) -> Int {
-        switch level {
-        case .off:    return 0
-        case .light:  return 1
-        case .medium: return 2
-        case .strong: return 3
-        }
-    }
-    private static func blurLevel(forSegment idx: Int) -> AppSettings.BlurLevel {
-        switch idx {
-        case 1: return .light
-        case 2: return .medium
-        case 3: return .strong
-        default: return .off
-        }
+    @objc private func blurChanged(_ sender: NSButton) {
+        flow.blur = sender.state == .on
+        opacitySlider?.doubleValue = flow.opacity
+        opacityValueLabel?.stringValue = "\(Int((flow.opacity * 100).rounded()))%"
     }
 
 }

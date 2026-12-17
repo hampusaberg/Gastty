@@ -164,12 +164,17 @@ struct Smoke {
         precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1)
         precondition(bar.layer!.backgroundColor!.alpha == 1)
         precondition(!window.contentView!.subviews.contains { $0 is SearchBar })
-        settings.blurLevel = .light
-        wc.applySettings(settings)
-        precondition(!window.isOpaque && window.contentView!.subviews.first is NSVisualEffectView)
-        settings.blurLevel = .off
+        settings.backgroundBlur = true
         wc.applySettings(settings)
         precondition(window.isOpaque && !window.contentView!.subviews.contains { $0 is NSVisualEffectView })
+        settings.windowOpacity = AppSettings.opacity(settings.windowOpacity, enablingBlur: true)
+        wc.applySettings(settings)
+        precondition(!window.isOpaque && settings.windowOpacity == 0.85)
+        precondition(!window.contentView!.subviews.contains { $0 is NSVisualEffectView })
+        settings.backgroundBlur = false
+        settings.windowOpacity = 1
+        wc.applySettings(settings)
+        precondition(window.isOpaque)
         print("Window opacity follows opacity and blur reloads")
 
         window.miniaturize(nil)
@@ -711,6 +716,9 @@ struct Smoke {
                     screenshot(demoWindow, name: name)
                 }
                 GhosttyRuntime.shared.applyAppearance(NSAppearance(named: .darkAqua)!)
+                SettingsStore.shared.update { $0.backgroundBlur = true }
+                captureOpacity(0.85, name: "opacity-85-blur-dark")
+                SettingsStore.shared.update { $0.backgroundBlur = false }
                 captureOpacity(0.85, name: "opacity-85-dark")
                 precondition(!demoWindow.isOpaque && abs(tabs.layer!.backgroundColor!.alpha - 0.85) < 0.001)
                 captureOpacity(1, name: "opacity-100-dark")

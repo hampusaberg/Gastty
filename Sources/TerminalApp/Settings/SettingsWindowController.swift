@@ -16,12 +16,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let densitySegments = NSSegmentedControl(labels: ["Rich", "Minimal"], trackingMode: .selectOne, target: nil, action: nil)
     private let opacitySlider = NSSlider()
     private let opacityLabel = NSTextField(labelWithString: "100%")
-    private let blurSegments = NSSegmentedControl(
-        labels: ["Off", "Light", "Medium", "Strong"],
-        trackingMode: .selectOne,
-        target: nil,
-        action: nil
-    )
+    private let blurCheckbox = NSButton(checkboxWithTitle: "Blur background", target: nil, action: nil)
 
     init() {
         let window = NSWindow(
@@ -156,11 +151,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         opacitySlider.widthAnchor.constraint(equalToConstant: 280).isActive = true
         grid.addRow(with: [NSTextField(labelWithString: "Opacity:"), opacityRow])
 
-        blurSegments.target = self
-        blurSegments.action = #selector(blurChanged(_:))
-        blurSegments.segmentDistribution = .fillEqually
-        blurSegments.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        grid.addRow(with: [NSTextField(labelWithString: "Blur:"), blurSegments])
+        blurCheckbox.target = self
+        blurCheckbox.action = #selector(blurChanged(_:))
+        grid.addRow(with: [NSGridCell.emptyContentView, blurCheckbox])
+        let blurHint = NSTextField(wrappingLabelWithString:
+            "Blurs what is behind a translucent window. Turning it on at 100% sets opacity to 85%.")
+        blurHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        blurHint.textColor = .secondaryLabelColor
+        blurHint.preferredMaxLayoutWidth = 320
+        grid.addRow(with: [NSGridCell.emptyContentView, blurHint])
 
         for column in 0..<grid.numberOfColumns {
             grid.column(at: column).xPlacement = column == 0 ? .trailing : .leading
@@ -205,25 +204,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         darkButton.isEnabled = s.matchesSystemAppearance
         opacitySlider.doubleValue = s.windowOpacity
         opacityLabel.stringValue = Self.percent(s.windowOpacity)
-        blurSegments.selectedSegment = Self.segmentIndex(for: s.blurLevel)
-    }
-
-    private static func segmentIndex(for level: AppSettings.BlurLevel) -> Int {
-        switch level {
-        case .off:    return 0
-        case .light:  return 1
-        case .medium: return 2
-        case .strong: return 3
-        }
-    }
-
-    private static func blurLevel(forSegment idx: Int) -> AppSettings.BlurLevel {
-        switch idx {
-        case 1:  return .light
-        case 2:  return .medium
-        case 3:  return .strong
-        default: return .off
-        }
+        blurCheckbox.state = s.backgroundBlur ? .on : .off
     }
 
     @objc private func fontFamilyChanged(_ sender: Any?) {
@@ -288,7 +269,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func blurChanged(_ sender: Any?) {
-        let level = Self.blurLevel(forSegment: blurSegments.selectedSegment)
-        SettingsStore.shared.update { $0.blurLevel = level }
+        let enabled = blurCheckbox.state == .on
+        SettingsStore.shared.update {
+            $0.backgroundBlur = enabled
+            $0.windowOpacity = AppSettings.opacity($0.windowOpacity, enablingBlur: enabled)
+        }
+        let opacity = SettingsStore.shared.settings.windowOpacity
+        opacitySlider.doubleValue = opacity
+        opacityLabel.stringValue = Self.percent(opacity)
     }
 }

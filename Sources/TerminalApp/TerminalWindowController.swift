@@ -6,7 +6,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     let tabBar = TabBarView()
     private let root = NSView()
     private let surfaceContainer = NSView()
-    private var backgroundEffect: NSVisualEffectView?
+    private let blur = WindowBlur()
+    private var blurEnabled = false
     private let chromeSeparator = NSView()
     private var chromeColor = NSColor.windowBackgroundColor
     private var titleFill: NSView?
@@ -545,9 +546,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let translucent = settings.windowOpacity < 1
         chromeColor = themeBg.withAlphaComponent(translucent ? CGFloat(settings.windowOpacity) : 1)
 
-        window.isOpaque = !translucent && settings.blurLevel == .off
-        window.backgroundColor = translucent || settings.blurLevel != .off ? NSColor.white.withAlphaComponent(0.001) : themeBg
+        window.isOpaque = !translucent
+        window.backgroundColor = translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
         window.hasShadow = true
+        blurEnabled = translucent && settings.backgroundBlur
+        blur.invalidate()
+        syncBlur()
         terminalHeader?.applyChromeColor(chromeColor)
         grip?.applyChromeColor(chromeColor)
 
@@ -561,26 +565,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             tintSeparators()
             tintSearchBar()
         }
+    }
 
-        guard settings.blurLevel != .off, let content = window.contentView else {
-            backgroundEffect?.removeFromSuperview()
-            backgroundEffect = nil
-            return
-        }
-        let effect = backgroundEffect ?? NSVisualEffectView(frame: content.bounds)
-        if backgroundEffect == nil {
-            effect.autoresizingMask = [.width, .height]
-            effect.blendingMode = .behindWindow
-            effect.state = .active
-            content.addSubview(effect, positioned: .below, relativeTo: nil)
-            backgroundEffect = effect
-        }
-        switch settings.blurLevel {
-        case .off: break
-        case .light: effect.material = .headerView
-        case .medium: effect.material = .windowBackground
-        case .strong: effect.material = .hudWindow
-        }
+    private func syncBlur() {
+        guard let window else { return }
+        blur.sync(window, enabled: blurEnabled, app: runtime.app)
     }
 
     @objc private func displayOptionsChanged() {
@@ -664,6 +653,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func syncSurfacePresentation() {
+        syncBlur()
         resumeLayout()
         if let fallback = initialPresentationFallback {
             fallback.cancel()

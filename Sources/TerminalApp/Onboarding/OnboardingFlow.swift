@@ -24,7 +24,9 @@ final class OnboardingFlow {
     var density: SidebarRowDensity { draftDensity ?? store.settings.sidebarRowDensity }
     var theme: String
     var opacity: Double
-    var blur: AppSettings.BlurLevel
+    var blur: Bool {
+        didSet { opacity = AppSettings.opacity(opacity, enablingBlur: blur && !oldValue) }
+    }
 
     init(store: SettingsStore, registry: ShortcutRegistry, dark: Bool,
          preview: @escaping (LayoutPreference, SidebarRowDensity) -> Void) {
@@ -36,7 +38,7 @@ final class OnboardingFlow {
         themeKey = saved.matchesSystemAppearance ? (dark ? \.darkTheme : \.lightTheme) : \.theme
         theme = saved[keyPath: themeKey]
         opacity = saved.hasCompletedOnboarding ? saved.windowOpacity : 0.2
-        blur = saved.hasCompletedOnboarding ? saved.blurLevel : .light
+        blur = saved.hasCompletedOnboarding ? saved.backgroundBlur : true
     }
 
     var firstRun: Bool { !saved.hasCompletedOnboarding }
@@ -71,7 +73,7 @@ final class OnboardingFlow {
                     $0.sidebarRowDensity = density
                     if theme != saved[keyPath: themeKey] { $0[keyPath: themeKey] = theme }
                     if opacity != saved.windowOpacity { $0.windowOpacity = AppSettings.snappedOpacity(opacity) }
-                    if blur != saved.blurLevel { $0.blurLevel = blur }
+                    if blur != saved.backgroundBlur { $0.backgroundBlur = blur }
                     $0.hasCompletedOnboarding = true
                 }
             }
