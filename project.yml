@@ -138,6 +138,7 @@ targets:
       - Sources/TerminalApp/SurfacePresentation.swift
       - Sources/TerminalApp/PaneOutput.swift
       - Sources/TerminalApp/PaneBadge.swift
+      - Sources/TerminalApp/WakeupCoalescer.swift
       - Sources/TerminalApp/Splits/SplitNode.swift
       - Sources/TerminalApp/TerminalContent.swift
       - Sources/TerminalApp/TabBar/TabState.swift

@@ -5,6 +5,7 @@ import UserNotifications
 
 final class GhosttyRuntime {
     static let shared = GhosttyRuntime()
+    private static let wakeups = WakeupCoalescer()
 
     @MainActor private var notificationLimiter = AttentionLimiter()
 
@@ -52,7 +53,9 @@ final class GhosttyRuntime {
         runtime.userdata = nil
         runtime.supports_selection_clipboard = false
         runtime.wakeup_cb = { _ in
+            guard GhosttyRuntime.wakeups.wake() else { return }
             DispatchQueue.main.async {
+                GhosttyRuntime.wakeups.beginTick()
                 if let app = GhosttyRuntime.shared.app {
                     ghostty_app_tick(app)
                 }
