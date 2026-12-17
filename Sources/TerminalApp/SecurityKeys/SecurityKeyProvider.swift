@@ -19,10 +19,15 @@ struct CardSlot: Identifiable {
     var id: String { String(slot.rawValue, radix: 16) }
     var publicKey: PublicKey?
     var certificate: X509Cert?
+    var policy: PIVPolicy?
+    var generated = false
     var unknown = false
     var available = false
     var empty: Bool { !unknown && publicKey == nil && certificate == nil }
-    var free: Bool { empty && slot != .authentication }
+    func matches(_ previous: CardSlot) -> Bool {
+        !unknown && !previous.unknown && slot == previous.slot && publicKey == previous.publicKey &&
+            certificate?.der == previous.certificate?.der && policy == previous.policy
+    }
     var key: SSHPublicKey? { publicKey.flatMap(SSHPublicKey.init) }
     var selector: String? {
         guard case .rsa(let rsa) = publicKey else { return nil }
@@ -30,11 +35,11 @@ struct CardSlot: Identifiable {
         return Insecure.SHA1.hash(data: rsa.pkcs1).map { String(format: "%02X", $0) }.joined()
     }
     var algorithm: String {
-        switch publicKey {
+        switch publicKey ?? certificate?.publicKey {
         case .rsa(let key): return "RSA-\(key.size.bitCount)"
         case .ec(let key): return "P-\(key.curve.keySizeInBits)"
         case .ed25519: return "Ed25519"
-        default: return unknown ? "Unknown occupancy" : "Reserved"
+        default: return unknown ? "Unknown occupancy" : "Unknown key type"
         }
     }
 }
@@ -47,6 +52,7 @@ struct KeyDevice: Identifiable {
     var apps: [String]
     var pinAttemptsRemaining: Int?
     var pukAttemptsRemaining: Int?
+    var pivFIPS = false
     var isDefaultPIN = false
     var isDefaultPUK = false
     var managementKeyState = ManagementKeyState.unknown
@@ -58,20 +64,6 @@ struct KeyDevice: Identifiable {
             slots.first(where: { $0.slot == .authentication })?.empty == true
     }
 
-    func canGenerate(_ type: Enrollment, in slot: CardSlot) -> Bool {
-        serial != "0" && (pinAttemptsRemaining ?? 0) > 0 && !isDefaultPIN &&
-            managementKeyState != .factory && managementKeyState != .unknown &&
-            slot.slot != .authentication && !slot.unknown && slot.certificate == nil &&
-            (slot.free || (pending?.id == slot.id && slot.publicKey?.enrollment == type)) &&
-            (type != .ed || firmware.compare("5.7", options: .numeric) != .orderedAscending)
-    }
-
-    var pending: CardSlot? {
-        slots.first { slot in
-            guard let key = slot.key, slot.certificate == nil else { return false }
-            return UserDefaults.standard.string(forKey: progressKey(slot)) == key.fingerprint
-        }
-    }
     func progressKey(_ slot: CardSlot) -> String { "PendingCertificate.\(serial).\(slot.id)" }
 }
 
@@ -81,7 +73,7 @@ struct Resident: Identifiable, Equatable {
 }
 
 enum DeviceAction: Equatable {
-    case pin, puk, management, fidoPIN, generate(Enrollment, String), resetPIV, resetFIDO, list, delete(Resident)
+    case pin, puk, management, fidoPIN, generate(PIVRequest), resetPIV, resetFIDO, list, delete(Resident)
 
     var fido: Bool {
         switch self {
@@ -118,8 +110,9 @@ protocol SecurityKeyProvider {
 }
 
 struct SSHAvailability {
-    func keys() async throws -> [SSHPublicKey] {
-        let result = try await KeyCommandRunner().run("/usr/bin/ssh-keygen", ["-D", KeyTools.appleProvider],
+    func keys(_ provider: PIVProvider) async throws -> [SSHPublicKey] {
+        guard let library = provider.library else { throw KeyFailure("The selected SSH provider is missing.") }
+        let result = try await KeyCommandRunner().run("/usr/bin/ssh-keygen", ["-D", library],
                                                        environment: ["SSH_ASKPASS_REQUIRE": "never"])
         return result.status == 0 ? result.output.components(separatedBy: .newlines).compactMap(SSHPublicKey.init) : []
     }
@@ -140,6 +133,7 @@ struct YubiKeyProvider: SecurityKeyProvider {
                                                 (.openPGP, "OpenPGP"), (.oath, "OATH")]
             var device = KeyDevice(model: key.deviceName, serial: id, firmware: info.version.description,
                                    apps: apps.filter { info.config.isApplicationEnabled($0.0, over: .usb) }.map(\.1))
+            device.pivFIPS = info.isFIPS || info.fipsCapabilityFlags & Capability.piv.rawValue != 0
             var piv: PIVSession?
             var ctap: CTAP2.Session?
             if let card, device.apps.contains("PIV") {
@@ -215,6 +209,10 @@ extension KeyDevice {
     func validSnapshot(_ old: KeyDevice, for action: DeviceAction) -> Bool {
         guard serial != "0", serial == old.serial, firmware == old.firmware else { return false }
         if action.fido { return fidoPINState == old.fidoPINState }
+        if case .generate(let request) = action {
+            guard let before = old.slots.first(where: { $0.slot == request.slot }),
+                  slots.first(where: { $0.slot == request.slot })?.matches(before) == true else { return false }
+        }
         return pinAttemptsRemaining == old.pinAttemptsRemaining && pukAttemptsRemaining == old.pukAttemptsRemaining &&
             managementKeyState == old.managementKeyState
     }

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-final class SecurityKeysWindow: NSWindowController {
+final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
     private let model = SecurityKeysModel()
 
     init(terminal: @escaping (String) -> Void) {
@@ -13,9 +13,14 @@ final class SecurityKeysWindow: NSWindowController {
         super.init(window: window)
         model.terminal = terminal
         model.window = window
+        window.delegate = self
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func windowWillClose(_ notification: Notification) {
+        if model.busy { model.cancel() }
+    }
 
     func present() {
         window?.makeKeyAndOrderFront(nil)
@@ -31,15 +36,17 @@ final class SecurityKeysWindow: NSWindowController {
     private var promptSession: AskpassSession?
     private var pendingRows = Set<Int>()
     private let provider: SecurityKeyProvider
-    private let availability: () async throws -> [SSHPublicKey]
+    private let availability: (PIVProvider) async throws -> [SSHPublicKey]
     private var operation: Task<Void, Never>?
     private var request = UUID()
 
     init(provider: SecurityKeyProvider = YubiKeyProvider(),
-         availability: @escaping () async throws -> [SSHPublicKey] = { try await SSHAvailability().keys() }) {
+         availability: @escaping (PIVProvider) async throws -> [SSHPublicKey] = { try await SSHAvailability().keys($0) }) {
         self.provider = provider
         self.availability = availability
     }
+    @Published private(set) var sshProvider = PIVProvider.apple
+    @Published private(set) var hasYubico = false
     @Published var busy = false
     @Published var message = ""
     @Published var residents: [Resident]?
@@ -58,21 +65,31 @@ final class SecurityKeysWindow: NSWindowController {
         connections = ConnectionStore.shared.allConnections
     }
 
+    func selectProvider(_ choice: PIVProvider) {
+        guard !busy, choice != sshProvider, choice.library != nil else { return }
+        sshProvider = choice
+        refresh()
+    }
+
     func refresh(message success: String = "", generated: String? = nil) {
         guard !busy else { return }
         residents = nil
         reloadLibrary()
+        hasYubico = KeyTools.yubicoProvider != nil
+        let sshProvider = sshProvider
         let provider = provider, selected = chosen, availability = availability
         devices = []
         work("Reading your security key…", run: {
             var keys = try await provider.listDevices()
             for attempt in 0..<(generated == nil ? 1 : 6) {
                 if attempt > 0 { try await Task.sleep(nanoseconds: 1_000_000_000) }
-                let visible = (try? await availability()) ?? []
+                try Task.checkCancellation()
+                let visible = (try? await availability(sshProvider)) ?? []
                 for i in keys.indices {
                     for j in keys[i].slots.indices {
                         let entry = keys[i].slots[j]
-                        keys[i].slots[j].available = entry.key.map(visible.contains) == true &&
+                        keys[i].slots[j].available = sshProvider.supports(entry.slot, policy: entry.policy ?? PIVPolicy()) &&
+                            entry.key.map(visible.contains) == true &&
                             entry.certificate?.publicKey == entry.publicKey
                     }
                 }
@@ -143,11 +160,12 @@ final class SecurityKeysWindow: NSWindowController {
     }
 
     func remember(_ slot: CardSlot) {
-        guard slot.available, let key = slot.key else { return }
+        guard slot.available, let key = slot.key, sshProvider.library != nil else { return }
+        let yubico = sshProvider == .yubico
         attempt {
-            try KeyIdentity.remember(key, slot: slot.id, selector: slot.selector)
+            try KeyIdentity.remember(key, slot: slot.id, selector: slot.selector, yubico: yubico)
             reloadLibrary()
-            selected = identities.first { $0.key == key && $0.usesYubicoProvider == false }?.id ?? ""
+            selected = identities.first { $0.key == key && $0.usesYubicoProvider == yubico }?.id ?? ""
             message = "Public key saved. Select it in Use YubiKey when editing a connection."
         }
     }
@@ -221,12 +239,19 @@ final class SecurityKeysWindow: NSWindowController {
 
     func change(_ action: DeviceAction, device: KeyDevice, current: String = "", new: String = "", management: String = "") {
         let provider = provider
-        work("Touch your YubiKey when it flashes.", invalidateOnFailure: true, run: {
+        var status = "Touch your YubiKey when it flashes."
+        if case .generate(let request) = action {
+            guard request.provider == sshProvider else { return }
+            status = request.policy.touch == .never ? "Setting up the key and signing its certificate…" :
+                "Signing the certificate may require another touch. Touch the key whenever it blinks."
+        }
+        work(status, invalidateOnFailure: true, run: {
             try await provider.perform(action, on: device, current: current, new: new, management: management)
         }, done: { entries in
             switch action {
             case .list: self.residents = entries
-            case .generate(_, let slot): self.refresh(message: "SSH sees the matching key. Choose Add to Gastty.", generated: slot)
+            case .generate(let request):
+                self.refresh(message: "SSH sees the matching key. Choose Add to Gastty.", generated: request.id)
             case .resetPIV, .resetFIDO: self.refresh(message: "Application erased. Its previous credentials no longer work.")
             default: self.refresh(message: "YubiKey updated.")
             }

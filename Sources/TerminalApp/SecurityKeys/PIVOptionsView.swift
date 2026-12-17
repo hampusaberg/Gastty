@@ -1,0 +1,105 @@
+import SwiftUI
+import YubiKit
+
+struct PIVOptionsView: View {
+    @ObservedObject var model: SecurityKeysModel
+    let device: KeyDevice
+    @Binding var prompt: KeyPrompt?
+    @State private var slot = PIV.Slot.authentication
+    @State private var type = Enrollment.rsa
+    @State private var preset = PIVPreset.recommended
+    @State private var custom = PIVPolicy()
+
+    private var apple: Bool { model.sshProvider == .apple }
+    private var policy: PIVPolicy { preset.policy ?? custom }
+
+    var body: some View {
+        Picker("PIV slot", selection: $slot) {
+            ForEach(model.sshProvider.slots, id: \.self) { slot in
+                Text(title(slot)).tag(slot)
+            }
+        }
+        if let target = device.slots.first(where: { $0.slot == slot }) {
+            if target.unknown {
+                Text("Slot contents could not be verified. Refresh before continuing.")
+            } else if device.isPending(target), let existing = target.publicKey?.enrollment, let fixed = target.policy {
+                Text("Unfinished certificate  ·  \(existing.rawValue)  ·  \(fixed.summary)")
+                submit(target, PIVRequest(slot: slot, type: existing, provider: model.sshProvider, policy: fixed, operation: .finish))
+            } else if target.empty || slot == .authentication {
+                if !target.empty {
+                    Label("9A is occupied. " + target.ownership, systemImage: "exclamationmark.triangle")
+                    Text("Keep the existing key by choosing a free advanced slot.")
+                }
+                options
+                submit(target, PIVRequest(slot: slot, type: type, provider: model.sshProvider, policy: policy,
+                                          operation: target.empty ? .create : .replace))
+            } else {
+                Text("Occupied  ·  \(target.ownership). Choose another slot.")
+            }
+        }
+    }
+
+    private func title(_ slot: PIV.Slot) -> String {
+        switch slot {
+        case .authentication: return "9A — Authentication (recommended)"
+        case .signature: return "9C — Signature (advanced, Yubico only)"
+        case .keyManagement: return "9D — Key management (advanced, unverified)"
+        default: return "9E — Card authentication (advanced, unverified)"
+        }
+    }
+
+    @ViewBuilder private var options: some View {
+        Picker("Key type", selection: $type) {
+            Text(Enrollment.rsa.rawValue).tag(Enrollment.rsa)
+            Text("P-256 (advanced)").tag(Enrollment.ecc).disabled(apple)
+            if device.supportsEd { Text("Ed25519 (advanced)").tag(Enrollment.ed).disabled(apple) }
+        }
+        Picker("Protection", selection: Binding(get: { preset }, set: { value in
+            preset = value
+            if let fixed = value.policy { custom = fixed }
+        })) {
+            ForEach(PIVPreset.allCases, id: \.self) { option in
+                if option != .convenient || !device.pivFIPS {
+                    Text(option.rawValue).tag(option).disabled(apple && option == .strict)
+                }
+            }
+        }
+        if preset == .custom {
+            Picker("PIN", selection: $custom.pin) {
+                if !device.pivFIPS { Text("Never").tag(PIV.PinPolicy.never) }
+                Text("Once per session").tag(PIV.PinPolicy.once)
+                Text("Always (Yubico only)").tag(PIV.PinPolicy.always).disabled(apple)
+            }
+            Picker("Touch", selection: $custom.touch) {
+                Text("Never").tag(PIV.TouchPolicy.never)
+                Text("Always").tag(PIV.TouchPolicy.always)
+                if device.supportsCachedTouch { Text("Cached (15 s)").tag(PIV.TouchPolicy.cached) }
+            }
+        }
+        if apple {
+            Text("Apple requires RSA. Select Yubico (libykcs11) for slot 9C or Strict (PIN Always). "
+                 + "Apple can’t complete the extra PIN check.").foregroundStyle(.secondary)
+        }
+        Text("PIN and touch are fixed on the device. Changing either requires generating a new key.")
+        if let warning = policy.warning {
+            Label(warning, systemImage: "exclamationmark.triangle").fontWeight(.medium)
+        }
+        if policy.pin == .never && policy.touch == .never { Text("Apple’s SSH provider may still ask for a PIN.") }
+        if policy.touch == .cached {
+            Text("For 15 seconds after a touch, other apps can sign too. Useful for ProxyJump or bursts of Git operations.")
+        }
+    }
+
+    private func submit(_ target: CardSlot, _ request: PIVRequest) -> some View {
+        let replacing = request.operation == .replace
+        let title = request.operation == .finish ? "Finish Certificate…" : replacing ? "Replace key in 9A…" : "Create Key…"
+        return Button(title, role: replacing ? .destructive : nil) {
+            if replacing {
+                let detail = target.ownership + "\n\nThe old key can’t be recovered. You must remove its public key from servers. "
+                    + "Mac login and other services may stop working. Confirm independent recovery access first."
+                guard model.confirm("Replace key in 9A?", detail, button: "Replace key in 9A", typed: "REPLACE 9A") else { return }
+            }
+            prompt = KeyPrompt(device, .generate, request: request)
+        }.disabled(!device.canGenerate(request, in: target) || (!apple && !model.hasYubico))
+    }
+}

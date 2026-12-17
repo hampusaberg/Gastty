@@ -11,6 +11,7 @@ enum KeyTools {
     static let appleProvider = "/usr/lib/ssh-keychain.dylib"
     static var yubicoProvider: String? {
         ["/opt/homebrew/opt/yubico-piv-tool/lib/libykcs11.dylib",
+         "/opt/homebrew/lib/libykcs11.dylib",
          "/usr/local/opt/yubico-piv-tool/lib/libykcs11.dylib",
          "/usr/local/lib/libykcs11.dylib"].first { FileManager.default.fileExists(atPath: $0) }
     }

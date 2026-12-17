@@ -6,7 +6,10 @@ extension PIVSession {
     func inspect(_ slot: PIV.Slot) async -> CardSlot {
         var result = CardSlot(slot: slot)
         do {
-            result.publicKey = try await getMetadata(in: slot).publicKey
+            let metadata = try await getMetadata(in: slot)
+            result.publicKey = metadata.publicKey
+            result.policy = PIVPolicy(pin: metadata.pinPolicy, touch: metadata.touchPolicy)
+            result.generated = metadata.generated
         } catch { result.unknown = error.responseStatus?.rawStatus != 0x6a88 }
         do {
             result.certificate = try await getCertificate(in: slot)
@@ -30,7 +33,7 @@ extension PIVSession {
 
 extension KeyDevice {
     mutating func inspect(_ session: PIVSession) async throws {
-        guard await session.supports(.metadata) else { return }
+        guard supportsMetadata, await session.supports(.metadata) else { return }
         let pin = try await session.getPinMetadata(), puk = try await session.getPukMetadata()
         pinAttemptsRemaining = pin.retriesRemaining
         pukAttemptsRemaining = puk.retriesRemaining
@@ -81,8 +84,9 @@ extension KeyDevice {
             guard try await session.object(PIV.ObjectId.pivmanProtected) == protected else { throw YubiKeyProvider.changed }
             try await session.putObject(Data([0x80, 3, 0x81, 1, 2]), objectId: PIV.ObjectId.pivman)
             try await session.setManagementKey(random, type: type, requiresTouch: false)
-        case .generate(let type, let id):
-            guard let target = slots.first(where: { $0.id == id }), canGenerate(type, in: target) else {
+        case .generate(let request):
+            guard let target = slots.first(where: { $0.slot == request.slot }), canGenerate(request, in: target),
+                  request.provider.library != nil else {
                 throw YubiKeyProvider.changed
             }
             switch managementKeyState {
@@ -97,7 +101,7 @@ extension KeyDevice {
                 try await session.authenticate(with: key)
             default: throw YubiKeyProvider.changed
             }
-            try await provision(target, type: type, card: session, defaults: .standard)
+            try await provision(target, request: request, card: session, pin: current, defaults: .standard)
         default: throw YubiKeyProvider.changed
         }
     }
@@ -110,30 +114,34 @@ extension KeyDevice {
         })
     }
 
-    func provision(_ target: CardSlot, type: Enrollment, card: ProvisioningCard, defaults: UserDefaults) async throws {
+    func provision(_ target: CardSlot, request: PIVRequest, card: PIVCommands, pin: String, defaults: UserDefaults) async throws {
         let slot = target.slot
         let progress = progressKey(target)
         let fresh = await card.inspect(slot)
-        guard slot != .authentication, !fresh.unknown, fresh.certificate == nil, fresh.publicKey == target.publicKey else {
+        guard fresh.matches(target), canGenerate(request, in: fresh, defaults: defaults) else {
             throw YubiKeyProvider.changed
         }
         try Task.checkCancellation()
         let key: PublicKey
-        if let existing = fresh.publicKey {
-            guard let fingerprint = fresh.key?.fingerprint, defaults.string(forKey: progress) == fingerprint else {
-                throw YubiKeyProvider.changed
-            }
+        if request.operation == .finish {
+            guard let existing = fresh.publicKey else { throw YubiKeyProvider.changed }
             key = existing
         } else {
-            key = try await card.create(slot, type)
+            key = try await card.create(request)
             guard let fingerprint = SSHPublicKey(key)?.fingerprint else { throw YubiKeyProvider.changed }
-            defaults.set(fingerprint, forKey: progress)
+            defaults.set(checkpoint(fingerprint, in: fresh), forKey: progress)
         }
-        guard key.enrollment == type else { throw YubiKeyProvider.changed }
+        guard key.enrollment == request.type else { throw YubiKeyProvider.changed }
         try Task.checkCancellation()
-        let certificate = try await type.certificate(key: key) { try await card.signature($0, slot, type) }
+        let certificate = try await request.type.certificate(key: key) { data in
+            // PIN Always requires VERIFY immediately before signing. Use only the
+            // PIN already accepted during setup and never retry a rejected PIN.
+            if request.policy.pin == .always { try await card.checkPIN(pin) }
+            return try await card.signature(data, slot, request.type)
+        }
         let check = await card.inspect(slot)
-        guard !check.unknown, check.publicKey == key, check.certificate == nil else { throw YubiKeyProvider.changed }
+        guard !check.unknown, check.publicKey == key, check.policy == request.policy,
+              check.certificate?.der == fresh.certificate?.der else { throw YubiKeyProvider.changed }
         try Task.checkCancellation()
         try await card.store(certificate, slot)
         guard await card.inspect(slot).certificate?.der == certificate.der else { throw YubiKeyProvider.changed }
@@ -158,14 +166,18 @@ extension PublicKey {
 
 protocol ProvisioningCard {
     func inspect(_ slot: PIV.Slot) async -> CardSlot
-    func create(_ slot: PIV.Slot, _ type: Enrollment) async throws -> PublicKey
+    func create(_ request: PIVRequest) async throws -> PublicKey
     func signature(_ data: Data, _ slot: PIV.Slot, _ type: Enrollment) async throws -> Data
     func store(_ cert: X509Cert, _ slot: PIV.Slot) async throws
 }
 
 extension PIVSession: ProvisioningCard {
-    func create(_ slot: PIV.Slot, _ type: Enrollment) async throws -> PublicKey {
-        try await generateKey(in: slot, type: type.keyType, pinPolicy: .once, touchPolicy: .always)
+    func create(_ request: PIVRequest) async throws -> PublicKey {
+        guard request.provider.library != nil, request.provider.supports(request.slot, policy: request.policy) else {
+            throw YubiKeyProvider.changed
+        }
+        return try await generateKey(in: request.slot, type: request.type.keyType,
+                                     pinPolicy: request.policy.pin, touchPolicy: request.policy.touch)
     }
     func signature(_ data: Data, _ slot: PIV.Slot, _ type: Enrollment) async throws -> Data {
         switch type {
