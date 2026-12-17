@@ -627,6 +627,25 @@ struct Smoke {
                 precondition(!states.broadcasting)
                 demoWindow.contentView!.layoutSubtreeIfNeeded()
                 captureBoth("disconnected")
+                // Sidebar layouts, with the disconnected header still showing.
+                func useLayout(_ layout: LayoutPreference, _ density: SidebarRowDensity) {
+                    demo.applyLayout(layout, density: density)
+                    SettingsStore.shared.update { $0.tabLayout = layout; $0.sidebarRowDensity = density }
+                    demoWindow.contentView!.layoutSubtreeIfNeeded()
+                }
+                useLayout(.sidebar, .rich)
+                captureBoth("sidebar-rich")
+                useLayout(.sidebar, .minimal)
+                captureBoth("sidebar-minimal")
+                demo.toggleTabRail()
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                screenshot(demoWindow, name: "sidebar-collapsed-dark")
+                demo.toggleTabRail()
+                demoWindow.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 640, height: wide.height), display: true)
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                screenshot(demoWindow, name: "sidebar-narrow-dark")
+                demoWindow.setFrame(wide, display: true)
+                useLayout(.top, .rich)
                 closeSession(states)
                 tabs.setActive(session: previous)
                 precondition(tabs.activeSession === previous)

@@ -38,6 +38,7 @@ final class TabSidebar: NSObject {
             button.imagePosition = .imageLeading
             button.imageScaling = .scaleProportionallyDown
             button.controlSize = .small
+            button.alignment = .left
         }
         for view in [title, connections, settings, palette, rule] { bar.addSubview(view) }
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
@@ -76,8 +77,8 @@ final class TabSidebar: NSObject {
         let half = floor(bounds.width / 2)
         title.frame = NSRect(x: 12, y: 64, width: 90, height: 16)
         rule.frame = NSRect(x: 8, y: footer, width: bounds.width - 16, height: 1)
-        settings.frame = NSRect(x: 4, y: footer + 4, width: half - 4, height: 24)
-        palette.frame = NSRect(x: half, y: footer + 4, width: half - 4, height: 24)
+        settings.frame = NSRect(x: 12, y: footer + 4, width: half - 16, height: 24)
+        palette.frame = NSRect(x: half + 4, y: footer + 4, width: half - 12, height: 24)
         connections.isHidden = showingConnections
         connections.frame = NSRect(x: 10, y: footer - 28, width: bounds.width - 20, height: 26)
     }
