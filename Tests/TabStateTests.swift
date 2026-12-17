@@ -105,6 +105,13 @@ extension TabStateTests {
         XCTAssertEqual(TabOrder.toggleDestination(pinnedCount: 1, wasPinned: true), 0)
     }
 
+    func testStdinSentinelEndsLauncherOptions() {
+        for process in ["node", "python3", "ruby", "sh"] {
+            XCTAssertNil(CodingAgent.match(process: process, arguments: ["-", "claude"]))
+        }
+        XCTAssertNil(CodingAgent.match(process: "python3", arguments: ["-u", "-", "-m", "aider"]))
+    }
+
     func testLauncherOptionsAndInlineCode() {
         XCTAssertEqual(CodingAgent.match(process: "node", arguments: ["--no-warnings", "/opt/homebrew/bin/claude"])?.name, "Claude Code")
         XCTAssertEqual(CodingAgent.match(process: "python3", arguments: ["-u", "-m", "aider"])?.name, "Aider")

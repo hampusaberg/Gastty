@@ -171,6 +171,10 @@ final class SessionTests: XCTestCase {
         child.executableURL = URL(fileURLWithPath: "/bin/cat")
         child.standardInput = input
         try child.run()
+        defer {
+            try? input.fileHandleForWriting.close()
+            child.waitUntilExit()
+        }
         let host = SurfaceHostView()
         let detection = AgentDetection()
         defer { detection.clear(on: host) }

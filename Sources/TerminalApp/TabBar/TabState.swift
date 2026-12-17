@@ -58,6 +58,7 @@ struct CodingAgent: Equatable {
         var args = arguments[...]
         while let option = args.first, option.hasPrefix("-") {
             args.removeFirst()
+            if option == "-" { return nil } // Read code from stdin, not a script path.
             if option == "--" { break }
             if option == "-m" { return python ? args.first.flatMap(command) : nil }
             if ["-r", "--require", "-W"].contains(option) {
