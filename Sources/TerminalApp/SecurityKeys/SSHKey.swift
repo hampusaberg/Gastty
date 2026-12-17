@@ -118,16 +118,11 @@ struct KeyIdentity: Identifiable, Hashable {
     static func remember(_ key: SSHPublicKey, slot: String, selector: String?, yubico: Bool = false,
                          in directory: URL = directory) throws {
         guard ["9a", "9c", "9d", "9e"].contains(slot) else { throw KeyFailure("Invalid PIV slot.") }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
-        guard fd >= 0 else { throw KeyFailure("Cannot open the Security Keys directory safely.") }
-        defer { close(fd) }
         let suffix = key.fingerprint.prefix(12).replacingOccurrences(of: "/", with: "_")
         let prefix = yubico ? "YKCS11" : "PIV"
-        let url = directory.appendingPathComponent("\(prefix)-\(slot)-\(suffix).pub")
+        let name = "\(prefix)-\(slot)-\(suffix).pub"
         let comment = yubico ? "" : selector.map { " CTK-" + $0 } ?? ""
-        try PrivateStorage.write(Data((key.line + comment + "\n").utf8), to: url)
+        try PrivateStorage.writeReference(Data((key.line + comment + "\n").utf8), named: name, in: directory)
     }
 
     static func load(from directory: URL = directory) -> [KeyIdentity] {

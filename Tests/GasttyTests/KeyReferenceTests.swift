@@ -15,10 +15,18 @@ final class KeyReferenceTests: XCTestCase {
         func mode(_ url: URL) throws -> Int? {
             try manager.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
         }
+        for slot in ["9b", "../9a"] {
+            XCTAssertThrowsError(try KeyIdentity.remember(key, slot: slot, selector: nil, in: directory))
+        }
+        XCTAssertFalse(manager.fileExists(atPath: root.path))
         let selector = String(repeating: "AB", count: 20)
         for yubico in [true, false] {
             try KeyIdentity.remember(key, slot: "9a", selector: selector, yubico: yubico, in: directory)
         }
+        XCTAssertEqual(try mode(directory), 0o700)
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+        try KeyIdentity.remember(key, slot: "9a", selector: selector, in: directory)
+        XCTAssertEqual(try mode(directory), 0o700)
         let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         XCTAssertEqual(files.count, 2)
         for file in files {
@@ -36,6 +44,11 @@ final class KeyReferenceTests: XCTestCase {
         XCTAssertTrue(apple.args.contains("PKCS11Provider=" + KeyTools.appleProvider))
         XCTAssertFalse(yubico.args.contains("PKCS11Provider=" + KeyTools.appleProvider))
         for file in files { XCTAssertEqual(try mode(file), 0o600) }
+        for (start, expected) in [(0o400, 0o400), (0o755, 0o600), (0o7744, 0o600), (0o4455, 0o400)] {
+            XCTAssertEqual(chmod(apple.url.path, mode_t(start)), 0)
+            _ = KeyIdentity.load(from: directory)
+            XCTAssertEqual(try mode(apple.url), expected)
+        }
         let outside = root.appendingPathComponent("other.pub")
         let unrelated = directory.appendingPathComponent("other.pub")
         for file in [outside, unrelated] {
@@ -55,5 +68,8 @@ final class KeyReferenceTests: XCTestCase {
         _ = KeyIdentity.load(from: linkedDirectory)
         XCTAssertEqual(try mode(apple.url), 0o644)
         XCTAssertThrowsError(try KeyIdentity.remember(key, slot: "9a", selector: nil, in: linkedDirectory))
+        let nested = linkedDirectory.appendingPathComponent("intermediate/Security Keys")
+        XCTAssertThrowsError(try KeyIdentity.remember(key, slot: "9a", selector: nil, in: nested))
+        XCTAssertFalse(manager.fileExists(atPath: directory.appendingPathComponent("intermediate").path))
     }
 }
