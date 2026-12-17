@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import GhosttyKit
 @testable import Gastty
 
@@ -21,8 +22,13 @@ struct Smoke {
         let frame = NSRect(x: screen.midX - 400, y: screen.midY - 300, width: 900, height: 600)
         let covered = PersistedWindowState(frame: PersistedFrame(frame.insetBy(dx: 60, dy: 60)),
                                            sessions: [tab], activeSessionIndex: 0)
+        var interleaved = Array(repeating: tab, count: 4)
+        for i in interleaved.indices {
+            interleaved[i].title = String(i)
+            interleaved[i].pinned = i % 2 == 1
+        }
         let exposed = PersistedWindowState(frame: PersistedFrame(frame.offsetBy(dx: -100, dy: 0)),
-                                           sessions: [tab, tab], activeSessionIndex: 0)
+                                           sessions: interleaved, activeSessionIndex: 2)
         let front = PersistedWindowState(frame: PersistedFrame(frame),
                                          sessions: Array(repeating: tab, count: 8), activeSessionIndex: 0)
         AppPersistence.save(PersistedAppState(windows: [covered, exposed, front]))
@@ -33,6 +39,9 @@ struct Smoke {
         delegate.openInitialWindows()
         let restored = app.windows.compactMap { $0.windowController as? TerminalWindowController }
         precondition(restored.count == 3)
+        let restoredTabs = restored.first { $0.sessionCount == 4 }!.tabBar
+        precondition(restoredTabs.sessions.map(\.title) == ["1", "3", "0", "2"])
+        precondition(restoredTabs.activeSession?.title == "2")
         let wc = restored.first { $0.sessionCount == 8 }!
         let bar = wc.tabBar
         precondition(bar.sessions.count == 8 && bar.sessions.allSatisfy { $0.owner === wc })
@@ -75,7 +84,7 @@ struct Smoke {
         precondition(host.presentationCalls == (1, 0), "Restored key window sent \(host.presentationCalls)")
         for controller in restored where controller !== wc {
             let pane = controller.tabBar.activeSession!.activeSurface
-            let visible = controller.sessionCount == 2
+            let visible = controller.sessionCount == 4
             waitForWindow(controller) { pane.presentation?.isVisible == visible }
             precondition(!controller.window!.isKeyWindow && pane.presentation?.isFocused == false)
             precondition(pane.presentationCalls == (1, visible ? 0 : 1), "Restored background sent \(pane.presentationCalls)")
@@ -320,15 +329,21 @@ struct Smoke {
             waitForWindow(demo) { locked.commandStatus == .failure(1) }
             locked.toggleReadOnly(nil)
             waitForWindow(demo) { locked.isReadOnly }
+            precondition(!locked.validateMenuItem(menu.first { $0.title == "Paste" }!))
+            precondition(!delegate.validateMenuItem(menu.first { $0.title == "Reset Terminal" }!))
             enter("true", on: locked)
-            let agent = demo.addNewSession(title: "Build", tabColor: .blue)
+            let agent = demo.addNewSession(title: "Build • release verification with a long title", tabColor: .blue)
             agent.titleLocked = true
             let tool = agent.activeSurface
             waitForWindow(demo) { tool.workingDirectory != nil }
             let stub = NSHomeDirectory() + "/codex"
-            try! "/bin/sleep 3\nexit 0\n".write(toFile: stub, atomically: true, encoding: .utf8)
-            enter("/bin/sh " + KeyTools.quote(stub), on: tool)
+            let nextStub = NSHomeDirectory() + "/claude"
+            try! "/bin/sleep 1\nexit 0\n".write(toFile: nextStub, atomically: true, encoding: .utf8)
+            let script = "/bin/sleep 3\nexec /bin/sh -u " + KeyTools.quote(nextStub) + "\n"
+            try! script.write(toFile: stub, atomically: true, encoding: .utf8)
+            enter("/bin/sh -u " + KeyTools.quote(stub), on: tool)
             waitForWindow(demo) { tool.agent?.name == "Codex" }
+            let initialPID = ghostty_surface_foreground_pid(tool.surface!)
             tabs.setActive(session: prod)
             waitForWindow(demo) { locked.presentation?.isFocused == true }
             precondition(locked.commandStatus == .failure(1))
@@ -359,12 +374,23 @@ struct Smoke {
                 GhosttyRuntime.shared.applyAppearance(NSAppearance(named: mode)!)
                 demo.applySettings(SettingsStore.shared.settings)
                 precondition(demoWindow.appearance?.name == mode)
-                screenshot(demoWindow, name: mode == .aqua ? "light" : "dark")
+                let name = mode == .aqua ? "light" : "dark"
+                if output != nil {
+                    // Named high-contrast appearances can alias ordinary Aqua.
+                    // Exercise the same path as an accessibility preference change.
+                    tabs.applyContrast(false)
+                    screenshot(demoWindow, name: name)
+                    tabs.applyContrast(true)
+                    screenshot(demoWindow, name: name + "-contrast")
+                    tabs.applyContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+                }
             }
             locked.requestsSecureInput = false
             keyboard.update()
             precondition(!keyboard.enabled)
             locked.toggleReadOnly(nil)
+            waitForWindow(demo) { tool.agent?.name == "Claude Code" }
+            precondition(ghostty_surface_foreground_pid(tool.surface!) == initialPID)
             waitForWindow(demo) { !locked.isReadOnly && tool.agent == nil && tool.commandStatus == .success }
             enter("true", on: locked)
             waitForWindow(demo) { locked.commandStatus == .success }
@@ -400,7 +426,17 @@ struct Smoke {
             try! FileManager.default.removeItem(at: config)
             SettingsStore.shared.update { $0.matchesSystemAppearance = false }
             GhosttyRuntime.shared.reloadConfig()
+            if !app.isActive { app.activate(ignoringOtherApps: true) }
+            demoWindow.makeKeyAndOrderFront(nil)
+            demoWindow.makeFirstResponder(locked)
+            waitForWindow(demo) { locked.presentation?.isFocused == true && !keyboard.enabled }
+            let alreadySecure = IsSecureEventInputEnabled()
+            enter("stty icanon -echo; read -s response; stty echo", on: locked)
+            waitForWindow(demo) { keyboard.protects(locked) && locked.requestsSecureInput }
+            precondition(!keyboard.manual && IsSecureEventInputEnabled())
             demoWindow.close()
+            precondition(!keyboard.enabled && IsSecureEventInputEnabled() == alreadySecure)
+            print("Closed focused password prompt, Carbon secure input before and after: \(alreadySecure)")
             window.makeKeyAndOrderFront(nil)
             waitForWindow { window.isKeyWindow }
             print("Theme pair, pinned color, exit codes, agent launch/exit, secure entry and read-only PTY passed")
