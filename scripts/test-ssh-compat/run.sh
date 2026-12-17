@@ -61,6 +61,23 @@ esac
 exec /usr/bin/ssh -F "$HOME/.ssh/config" "$@"
 SH
 chmod +x "$TEST_HOME/ssh"
+# Inspect the actual forwarding invocation without opening a connection.
+cat > "$TEST_HOME/jump-ssh" <<'SH'
+#!/bin/bash
+if [[ $1 == -G ]]; then
+    exec /usr/bin/ssh -F /dev/null -o "StrictHostKeyChecking=$POLICY" "$@"
+fi
+printf '%s\n' "$*"
+SH
+chmod +x "$TEST_HOME/jump-ssh"
+for policy in no accept-new yes; do
+    expected=ask
+    if [[ $policy == yes ]]; then expected=yes; fi
+    forwarded=$(POLICY="$policy" GASTTY_PROMPT_PORT=fixture GASTTY_PROMPT_KEY=fixture SSH_ASKPASS=/usr/bin/false \
+        /bin/bash "$RESOURCES/gastty-ssh" jump "$TEST_HOME/jump-ssh" -W '[target]:22' -- tester@gate)
+    [[ $forwarded == "-o StrictHostKeyChecking=$expected -W [target]:22 -- tester@gate" ]]
+done
+echo "PASS jump host confirmation kept strict policies and upgraded automatic acceptance"
 touch "$TEST_HOME/probes"
 for base in alpine:3.21 debian:bookworm-slim ubuntu:16.04; do
     docker build -q --build-arg BASE="$base" -t "gastty-compat-${base%:*}:$network" .
@@ -160,7 +177,7 @@ Match final originalhost final
 CONFIG
 for file in "$TEST_HOME"/*.id; do
     id=$(cat "$file")
-    for attempt in {1..50}; do
+    for _ in {1..50}; do
         logs=$(docker logs "$id" 2>&1) || break
         if [[ $logs == *"Server listening"* ]]; then break; fi
         sleep 0.1

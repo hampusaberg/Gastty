@@ -74,6 +74,8 @@ The [YubiKey SSH prototype](docs/yubikey-demo/README.md) is available under **Fi
 
 Saved connections and plain `ssh host` in a Ghostty-integrated shell use **Automatic** by default. On the first login, Gastty checks for `xterm-ghostty` and uses `tic` to install a missing entry under the remote user’s `~/.terminfo`. Setup and login normally share one SSH connection. Gastty respects your SSH multiplexing settings. With `ControlPath none`, the first login may prompt twice because setup needs a separate connection. The login uses the account’s normal shell. If installation fails, Gastty uses `xterm-256color`. The server controls whether it accepts `COLORTERM`, `TERM_PROGRAM`, and `TERM_PROGRAM_VERSION` through `AcceptEnv`.
 
+When native SSH prompts are active, Gastty asks before trusting a new destination or an explicit saved jump host that uses a separate identity via `ProxyCommand`. It preserves `StrictHostKeyChecking yes`. OpenSSH creates its own client for `-J` routes and does not forward the destination’s host-key setting. Set `StrictHostKeyChecking ask` or `yes` for each of those jump hosts in `~/.ssh/config`.
+
 Gastty caches successes for 30 days and fallbacks for one day in `~/Library/Caches/com.hampusaberg.Gastty/ssh`. After rebuilding a host, choose **Check on every login** in the connection editor to refresh the cache. For appliances or accounts that disallow remote commands, choose **Always use xterm-256color** to skip setup entirely.
 
 Gastty leaves existing remote terminfo entries in place because it cannot tell whether you customized them. Checking again after an upgrade will still use a working older entry, which may lack newer capabilities such as Ghostty 1.4’s overline controls (`Smol` and `Rmol`).

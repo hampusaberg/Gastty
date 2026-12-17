@@ -158,8 +158,14 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         }
         if options.isEmpty { return (["-J", spec], spec) }
         if port != 22 { options += ["-p", String(port)] }
+        // Resolve the jump host's own host-key policy at execution time.
+        // The helper skips terminfo negotiation for this forwarding process.
+        var launch = [ssh]
+        if let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) {
+            launch = ["/bin/bash", helper, "jump", ssh]
+        }
         // OpenSSH expands percent tokens even within quoted ProxyCommand values.
-        let prefix = KeyTools.command([ssh] + options).replacingOccurrences(of: "%", with: "%%")
+        let prefix = KeyTools.command(launch + options).replacingOccurrences(of: "%", with: "%%")
         let command = "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + Self.shellQuote("\(user)@\(target.host)")
         return (["-o", command], spec)
     }

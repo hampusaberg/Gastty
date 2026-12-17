@@ -16,6 +16,9 @@ struct SavedCredential {
 
 let args = CommandLine.arguments
 var connection = SavedConnection(name: "", host: args[1], user: "tester")
+let gate = SavedConnection(name: "", host: "gate", user: "tester", identityFile: "/tmp/example")
+let route = try connection.jumpArguments(gate, identities: [])
+precondition(route.last?.contains("gastty-ssh") == true && route.last?.contains("'jump'") == true)
 let oldData = try JSONEncoder().encode(connection)
 connection = try JSONDecoder().decode(SavedConnection.self, from: oldData)
 precondition(connection.compatibility == nil)
