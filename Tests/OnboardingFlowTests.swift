@@ -11,14 +11,17 @@ final class OnboardingFlowTests: XCTestCase {
 
     @MainActor
     func testPreviewPrefersFrontRegularTerminalWithQuickTerminalFallback() {
-        enum Window { case tour, quick, hidden, front, back }
-        func target(_ windows: [Window]) -> Window? {
-            OnboardingFlow.previewTarget(in: windows, isVisibleTerminal: { $0 != .tour && $0 != .hidden },
-                                         isQuickTerminal: { $0 == .quick })
+        enum Window { case tour, quick, hiddenQuick, hidden, front, back }
+        func target(_ windows: [Window], panels: [Window] = []) -> Window? {
+            OnboardingFlow.previewTarget(in: windows, allWindows: windows + panels,
+                                         isVisibleTerminal: { ![.tour, .hidden, .hiddenQuick].contains($0) },
+                                         isQuickTerminal: { $0 == .quick || $0 == .hiddenQuick })
         }
         XCTAssertEqual(target([.quick, .tour, .hidden, .front, .back]), .front)
         XCTAssertEqual(target([.back, .quick, .front]), .back)
         XCTAssertEqual(target([.tour, .hidden, .quick]), .quick)
+        XCTAssertEqual(target([.tour, .hidden], panels: [.quick]), .quick)
+        XCTAssertNil(target([.tour], panels: [.hiddenQuick]))
         XCTAssertNil(target([.tour, .hidden]))
         XCTAssertNil(target([]))
     }

@@ -42,16 +42,13 @@ final class OnboardingFlow {
 
     var firstRun: Bool { !saved.hasCompletedOnboarding }
 
-    /// Quick Terminal floats above regular windows even when the user is
-    /// working in a regular terminal. Preserve front-to-back order within each kind.
-    static func previewTarget<Window>(in windows: [Window], isVisibleTerminal: (Window) -> Bool,
+    /// AppKit's orderedWindows can omit panels. Consult the complete list
+    /// only when no regular terminal is visible.
+    static func previewTarget<Window>(in orderedWindows: [Window], allWindows: @autoclosure () -> [Window],
+                                      isVisibleTerminal: (Window) -> Bool,
                                       isQuickTerminal: (Window) -> Bool) -> Window? {
-        var fallback: Window?
-        for window in windows where isVisibleTerminal(window) {
-            if !isQuickTerminal(window) { return window }
-            if fallback == nil { fallback = window }
-        }
-        return fallback
+        orderedWindows.first { !isQuickTerminal($0) && isVisibleTerminal($0) }
+            ?? allWindows().first { isQuickTerminal($0) && isVisibleTerminal($0) }
     }
 
     func choose(_ layout: LayoutPreference, density: SidebarRowDensity) {

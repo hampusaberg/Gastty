@@ -27,7 +27,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         weak var previewed: TerminalWindowController?
         flow = OnboardingFlow(store: .shared, registry: .shared, dark: dark) { layout, density in
             let target = OnboardingFlow.previewTarget(
-                in: NSApp.orderedWindows,
+                in: NSApp.orderedWindows, allWindows: NSApp.windows,
                 isVisibleTerminal: { $0.isVisible && !$0.isMiniaturized && $0.windowController is TerminalWindowController },
                 isQuickTerminal: { $0 is QuickTerminalPanel }
             )
