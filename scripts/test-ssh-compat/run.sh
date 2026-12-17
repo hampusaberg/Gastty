@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export RESOURCES="${RESOURCES:-$PWD/../../build/Build/Products/Debug/Gastty.app/Contents/Resources}"
 test -f "$RESOURCES/gastty-ssh" || { echo "Build Gastty first" >&2; exit 1; }
+/bin/bash config.sh
 export TEST_HOME
 TEST_HOME=$(mktemp -d /tmp/gastty-test.XXXXXXXX)
 network=${TEST_HOME##*/}

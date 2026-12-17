@@ -28,16 +28,16 @@ rm "$app/MacOS/Gastty"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.hampusaberg.Gastty.audit' "$app/Info.plist"
 inputs=()
 while IFS= read -r file; do
-  [[ "$file" == */TerminalApp.o ]] || inputs+=("$file")
+  [[ "$file" == */main.o ]] || inputs+=("$file")
 done < "$objects/Gastty.LinkFileList"
 
 # GhosttyKit has one macOS slice. The native and universal archives have different names.
 archive=$(plutil -extract AvailableLibraries.0.LibraryPath raw -o - Frameworks/GhosttyKit.xcframework/Info.plist)
 swiftc -parse-as-library -module-name Smoke -target "$arch-apple-macosx13.0" \
   -I "$products" -I "$products/include" -F "$products" \
-  -framework Sparkle -framework Carbon -framework Metal -framework MetalKit \
-  -framework MetalPerformanceShaders -framework QuartzCore -framework AppKit \
-  -framework CoreText -framework UniformTypeIdentifiers -framework UserNotifications \
+  -framework Sparkle -framework Carbon -framework Metal \
+  -framework QuartzCore -framework AppKit \
+  -framework CoreText -framework UserNotifications \
   -lc++ -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   scripts/AppKitSmoke.swift "${inputs[@]}" "$products/$archive" \
   -o "$app/MacOS/Gastty"

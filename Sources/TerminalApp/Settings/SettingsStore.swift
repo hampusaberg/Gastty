@@ -68,10 +68,10 @@ final class SettingsStore {
 
     private func writeRuntimeConf() {
         if let url = Self.themeURL() {
-            try? PrivateStorage.write(Data(settings.renderTheme().utf8), to: url)
+            try? PrivateStorage.writeIfChanged(Data(settings.renderTheme().utf8), to: url)
         }
         guard let url = Self.runtimeConfURL() else { return }
-        try? PrivateStorage.write(Data(settings.renderConfigFile().utf8), to: url)
+        try? PrivateStorage.writeIfChanged(Data(settings.renderConfigFile().utf8), to: url)
     }
 
     static func themeURL() -> URL? {

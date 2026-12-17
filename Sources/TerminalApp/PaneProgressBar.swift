@@ -73,6 +73,7 @@ final class PaneProgressBar: NSView {
                 guard let self, let host = self.superview as? SurfaceHostView else { return }
                 host.updateProgress(PaneProgress(.remove, percent: nil))
             }
+            expiration?.tolerance = 1
         } else {
             expiration?.fireDate = Date(timeIntervalSinceNow: 15)
         }

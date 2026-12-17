@@ -7,11 +7,6 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     var onManageConnections: (() -> Void)?
     weak var hostWindow: NSWindow?
 
-    private enum Row {
-        case folder(ConnectionFolder)
-        case connection(SavedConnection)
-    }
-
     private let outline = NSOutlineView()
     private let scrollView = NSScrollView()
     private let header = NSView()
@@ -19,8 +14,8 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private let manageButton = NSButton()
     private let addFolderButton = NSButton()
 
-    private var folders: [ConnectionFolder] = []
-    private var rootConnections: [SavedConnection] = []
+    private typealias RowItem = ConnectionOutline.Item
+    private var rows = ConnectionOutline()
     private(set) var collapsedFolderIDs: Set<UUID> = []
 
     init(collapsedFolders: Set<UUID>) {
@@ -145,13 +140,11 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             return
         }
         pendingReload = false
-        let store = ConnectionStore.shared
-        folders = store.folders
-        rootConnections = store.rootConnections
-        folderItems = [:]
+        rows = ConnectionStore.shared.outline()
         outline.reloadData()
-        for folder in store.topLevelFolders where !collapsedFolderIDs.contains(folder.id) {
-            outline.expandItem(folderItem(for: folder.id), expandChildren: true)
+        for item in rows.children(of: nil) {
+            guard case .folder(let folder) = item.row, !collapsedFolderIDs.contains(folder.id) else { continue }
+            outline.expandItem(item, expandChildren: true)
         }
     }
 
@@ -318,43 +311,12 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         }
     }
 
-    private final class RowItem: NSObject {
-        let row: Row
-        init(_ row: Row) { self.row = row }
-    }
-
-    private var folderItems: [UUID: RowItem] = [:]
-
-    private func folderItem(for folderID: UUID) -> RowItem {
-        if let existing = folderItems[folderID] { return existing }
-        let folder = folders.first { $0.id == folderID } ?? ConnectionFolder(id: folderID, name: "")
-        let item = RowItem(.folder(folder))
-        folderItems[folderID] = item
-        return item
-    }
-
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        let store = ConnectionStore.shared
-        guard let item = item as? RowItem else {
-            return store.topLevelFolders.count + rootConnections.count
-        }
-        if case .folder(let f) = item.row {
-            return store.subFolders(of: f.id).count + store.connections(in: f.id).count
-        }
-        return 0
+        rows.children(of: item as? RowItem).count
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        let store = ConnectionStore.shared
-        if let item = item as? RowItem, case .folder(let f) = item.row {
-            let subs = store.subFolders(of: f.id)
-            if index < subs.count { return folderItem(for: subs[index].id) }
-            let conns = store.connections(in: f.id)
-            return RowItem(.connection(conns[index - subs.count]))
-        }
-        let top = store.topLevelFolders
-        if index < top.count { return folderItem(for: top[index].id) }
-        return RowItem(.connection(rootConnections[index - top.count]))
+        rows.children(of: item as? RowItem)[index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {

@@ -3,7 +3,7 @@ import GhosttyKit
 
 extension SurfaceHostView {
     override func keyDown(with event: NSEvent) {
-        forwardKey(event: event, action: GHOSTTY_ACTION_PRESS)
+        forwardKey(event: event, action: event.ghosttyKeyDownAction)
     }
 
     override func keyUp(with event: NSEvent) {
@@ -108,6 +108,12 @@ extension SurfaceHostView {
                                   pos.x,
                                   frame.height - pos.y,
                                   ghosttyModsFrom(event.modifierFlags))
+    }
+}
+
+extension NSEvent {
+    var ghosttyKeyDownAction: ghostty_input_action_e {
+        isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
     }
 }
 

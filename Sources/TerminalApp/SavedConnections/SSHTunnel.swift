@@ -13,7 +13,7 @@ final class SSHTunnel {
         }
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         if let issue = connection.launchIssue(with: credential) { throw KeyFailure(issue) }
-        let jump = connection.jumphostConnectionID.flatMap { SavedConnection.resolve($0, in: ConnectionStore.shared.allConnections) }
+        let jump = connection.jumphostConnectionID.flatMap { ConnectionStore.shared.connection(id: $0) }
         let transport = try connection.applying(credential).transport(jump: jump, identities: KeyIdentity.load())
         var args = ["-N", "-T"]
         args += transport.options + transport.route

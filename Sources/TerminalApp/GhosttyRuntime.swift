@@ -3,13 +3,19 @@ import Foundation
 import GhosttyKit
 import UserNotifications
 
-final class GhosttyRuntime: ObservableObject {
+final class GhosttyRuntime {
     static let shared = GhosttyRuntime()
+    private static let wakeups = WakeupCoalescer()
 
     @MainActor private var notificationLimiter = AttentionLimiter()
 
     @MainActor var deliverNotification: (UNNotificationRequest) -> Void = { request in
-        UNUserNotificationCenter.current().add(request) { _ in }
+        let center = UNUserNotificationCenter.current()
+        center.delegate = NSApp.delegate as? UNUserNotificationCenterDelegate
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            UNUserNotificationCenter.current().add(request) { _ in }
+        }
     }
     @MainActor var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
     lazy var pasteboard = NSPasteboard.general
@@ -47,7 +53,9 @@ final class GhosttyRuntime: ObservableObject {
         runtime.userdata = nil
         runtime.supports_selection_clipboard = false
         runtime.wakeup_cb = { _ in
+            guard GhosttyRuntime.wakeups.wake() else { return }
             DispatchQueue.main.async {
+                GhosttyRuntime.wakeups.beginTick()
                 if let app = GhosttyRuntime.shared.app {
                     ghostty_app_tick(app)
                 }
@@ -195,8 +203,7 @@ final class GhosttyRuntime: ObservableObject {
 
             case GHOSTTY_ACTION_PWD:
                 guard let pwdPtr = action.action.pwd.pwd else { return true }
-                let pwd = String(cString: pwdPtr)
-                DispatchQueue.main.async { host.workingDirectory = pwd }
+                host.pendingOutput.enqueueMetadata(for: host, directory: String(cString: pwdPtr))
                 return true
 
             case GHOSTTY_ACTION_COMMAND_FINISHED:
@@ -215,10 +222,7 @@ final class GhosttyRuntime: ObservableObject {
                     ? action.action.set_tab_title.title
                     : action.action.set_title.title
                 guard let titlePtr else { return true }
-                let newTitle = String(cString: titlePtr)
-                DispatchQueue.main.async {
-                    GhosttyRuntime.shared.updateTitle(from: host, to: newTitle)
-                }
+                host.pendingOutput.enqueueMetadata(for: host, title: String(cString: titlePtr))
                 return true
 
             default:
@@ -479,15 +483,6 @@ extension GhosttyRuntime {
 
     func searchSelected(from host: SurfaceHostView, index: Int) {
         controllerHosting(host)?.updateSearchCount(matchingSurface: host, total: nil, selected: index)
-    }
-
-    func updateTitle(from host: SurfaceHostView, to title: String) {
-        host.sampleForegroundAfterTitle()
-        guard let session = host.session, !session.titleLocked,
-              let controller = session.owner else { return }
-        let trimmed = TerminalContent.title(title)
-        guard !trimmed.isEmpty else { return }
-        session.scheduleTitleUpdate(to: trimmed, controller: controller)
     }
 
     private static let commandFinishedThreshold: TimeInterval = 5

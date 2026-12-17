@@ -115,9 +115,6 @@ final class HalfSplitView: NSView {
         onRatioChanged?(newRatio)
     }
 
-    fileprivate func endDividerDrag() {
-    }
-
     fileprivate func equalizeRatio() {
         let target: Double = 0.5
         guard let first = firstChild, let second = secondChild else {
@@ -245,7 +242,6 @@ private final class DividerView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         isDragging = false
-        splitView?.endDividerDrag()
         let mouseInSelf = convert(event.locationInWindow, from: nil)
         isHovered = bounds.contains(mouseInSelf)
     }

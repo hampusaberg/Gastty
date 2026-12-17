@@ -28,6 +28,37 @@ final class ConnectionStoreTests: XCTestCase {
         ConnectionStore(directory: directory, workspaceIDs: [workspace] + others) { [workspace] in workspace }
     }
 
+    func testThousandConnectionOutlineKeepsOrderIdentityAndIndexedLookups() throws {
+        let folder = ConnectionFolder(name: "Main")
+        let nested = ConnectionFolder(name: "Nested", parentID: folder.id)
+        let records = (0..<1000).map { SavedConnection(name: "Host \($0)", host: "example.test", user: "alex") }
+        let refs = records.reversed().map { WorkspaceConnectionRef(connectionID: $0.id, folderID: folder.id) }
+            + [WorkspaceConnectionRef(connectionID: UUID(), folderID: folder.id)]
+        let encoder = JSONEncoder()
+        func json<T: Encodable>(_ value: T) throws -> String { String(decoding: try encoder.encode(value), as: UTF8.self) }
+        let file = try workspaceFile(workspace)
+        try Data(#"{"version":1,"connections":\#(json(records))}"#.utf8).write(to: global)
+        try Data(#"{"version":3,"folders":\#(json([folder, nested])),"refs":\#(json(refs))}"#.utf8).write(to: file)
+        let store = load()
+        let rows = store.outline()
+        let root = try XCTUnwrap(rows.children(of: nil).first)
+        let children = rows.children(of: root)
+        XCTAssertEqual(children.count, 1001)
+        guard case .folder(let first) = children.first?.row else { return XCTFail() }
+        XCTAssertEqual(first, nested)
+        XCTAssertTrue(children.last === rows.children(of: root).last)
+        for (item, expected) in zip(children.dropFirst(), records.reversed()) {
+            guard case .connection(let record) = item.row else { return XCTFail() }
+            XCTAssertEqual(record, expected)
+            XCTAssertEqual(store.connection(id: record.id), expected)
+        }
+        let ws = Workspace(id: workspace, name: "Main", iconSymbol: "house")
+        XCTAssertEqual(store.memberships(in: [ws])[records[0].id], [ws])
+        store.removeFromAllWorkspaces(records[0])
+        XCTAssertNil(store.connection(id: records[0].id))
+        XCTAssertEqual(store.outline(all: true).children(of: nil).count, 999)
+    }
+
     func testLegacyArrayAndV2MergeOncePreservingPlacement() throws {
         let second = UUID()
         let folder = UUID()

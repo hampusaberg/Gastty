@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import os
 
 struct PINSubmissions {
     let hopCount: Int
@@ -58,8 +59,8 @@ final class SSHTargetProcess: @unchecked Sendable {
 }
 
 final class AskpassSession: NSObject, NSTextFieldDelegate {
-    private static let queue = DispatchQueue(label: "Gastty SSH prompts")
-    private static var sessions = [String: AskpassSession]()
+    private let queue = DispatchQueue(label: "Gastty SSH prompts")
+    private static let sessions = OSAllocatedUnfairLock(initialState: [String: AskpassSession]())
     private let name = "com.hampusaberg.askpass." + UUID().uuidString
     private let key = SymmetricKey(size: .bits256)
     private var port: CFMessagePort?
@@ -106,13 +107,13 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         guard let local = CFMessagePortCreateLocal(nil, name as CFString, { port, _, data, _ in
             guard let port, let data, CFDataGetLength(data) <= 65536,
                   let name = CFMessagePortGetName(port) as String? else { return nil }
-            let session = DispatchQueue.main.sync { AskpassSession.sessions[name] }
+            let session = AskpassSession.sessions.withLock { $0[name] }
             guard let session, let result = session.receive(data as Data) else { return nil }
             return Unmanaged.passRetained(result as CFData)
         }, nil, nil) else { return nil }
         port = local
-        Self.sessions[name] = self
-        CFMessagePortSetDispatchQueue(local, Self.queue)
+        Self.sessions.withLock { $0[name] = self }
+        CFMessagePortSetDispatchQueue(local, queue)
         environment = ["SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "GASTTY_PROMPT_PORT": name,
                        "GASTTY_PROMPT_KEY": key.withUnsafeBytes { Data($0).base64EncodedString() }]
         environment["GASTTY_PROMPT_TIMEOUT"] = String(timeoutInterval)
@@ -129,7 +130,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         timeout = nil
         pendingReply?.finish(nil)
         pendingReply = nil
-        Self.sessions.removeValue(forKey: name)
+        Self.sessions.withLock { $0[name] = nil }
         if let port { CFMessagePortInvalidate(port) }
         port = nil
         if let sheet {

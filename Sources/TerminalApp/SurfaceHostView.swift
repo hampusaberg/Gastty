@@ -77,6 +77,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var progressBar: PaneProgressBar?
     let pointer = PanePointer()
     nonisolated let pendingOutput = PendingOutput()
+    var pendingMetadata: PaneMetadata.Batch? { pendingOutput.pendingMetadata }
 
     weak var session: Session?
 

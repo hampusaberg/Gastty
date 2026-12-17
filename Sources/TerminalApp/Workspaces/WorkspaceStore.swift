@@ -70,6 +70,7 @@ final class WorkspaceStore {
         guard workspaces.count > 1,
               let idx = workspaces.firstIndex(where: { $0.id == id }),
               idx != 0 else { return }
+        ConnectionStore.shared.flushPending()
         if activeID == id, let first = workspaces.first {
             switchTo(first.id)
         }

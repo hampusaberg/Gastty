@@ -2,7 +2,7 @@ import Foundation
 
 struct ConnectionStore {
     static let shared = ConnectionStore()
-    let allConnections: [SavedConnection] = []
+    func connection(id: UUID) -> SavedConnection? { nil }
 }
 struct CredentialStore {
     static let shared = CredentialStore()

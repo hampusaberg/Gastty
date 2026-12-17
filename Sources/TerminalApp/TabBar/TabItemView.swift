@@ -113,7 +113,7 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         if let target = host.launch?.connection.host {
             text = target
         } else if let id = host.connectionID {
-            text = ConnectionStore.shared.allConnections.first { $0.id == id }?.host ?? "SSH"
+            text = ConnectionStore.shared.connection(id: id)?.host ?? "SSH"
         } else if let cwd = host.workingDirectory ?? host.initialWorkingDirectory {
             text = (cwd as NSString).abbreviatingWithTildeInPath
         } else {
@@ -126,7 +126,7 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     func refreshTitle() {
-        if !titleField.isEditable {
+        if !titleField.isEditable, titleField.stringValue != session.title {
             titleField.stringValue = session.title
             refreshAccessibility()
         }
@@ -326,7 +326,7 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         titleField.isSelectable = false
         titleField.drawsBackground = false
         titleField.isBordered = false
-        window?.makeFirstResponder(tabBar?.activeSession?.surfaceView)
+        window?.makeFirstResponder(tabBar?.activeSession?.activeSurface)
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {

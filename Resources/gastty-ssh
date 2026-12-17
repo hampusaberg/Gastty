@@ -43,14 +43,32 @@ if [[ $mode == shell && $features != *,ssh-env,* && $features != *,ssh-terminfo,
     exec "$ssh_bin" "$@"
 fi
 
+resolve_config() {
+    command "$ssh_bin" -G "$@" 2>/dev/null | /usr/bin/awk '
+        $1 == "stricthostkeychecking" {policy = $2}
+        /^(user|hostname|port|proxyjump|proxycommand) / {target = target $0 "\n"}
+        /^controlmaster / {master = $2}
+        /^controlpath / {path = substr($0, 13)}
+        /^(localcommand|remotecommand) / || /^sessiontype (none|subsystem)/ || /^requesttty (no|false)/ ||
+        /^stdinnull yes/ || /^forkafterauthentication yes/ {skip = 1}
+        END {
+            print policy
+            if (skip || !target) exit
+            print master
+            print path
+            printf "%s", target
+        }
+    '
+}
+
 export TERM=xterm-256color
 options=()
 native_askpass=
 if [[ -n ${GASTTY_PROMPT_PORT-} && -n ${GASTTY_PROMPT_KEY-} && -n ${SSH_ASKPASS-} ]]; then
     # Keep stricter host policies. Even if the config normally accepts new
     # hosts automatically, require confirmation before offering a saved password.
-    policy=$(command "$ssh_bin" -G "$@" 2>/dev/null | /usr/bin/awk '$1 == "stricthostkeychecking" {print $2}')
-    case $policy in
+    resolved=$(resolve_config "$@")
+    case ${resolved%%$'\n'*} in
         yes|true) options+=(-o StrictHostKeyChecking=yes) ;;
         *) options+=(-o StrictHostKeyChecking=ask) ;;
     esac
@@ -83,24 +101,13 @@ if [[ $OPTIND -gt $# || ${!OPTIND} == -* || $config == - ]]; then
 fi
 host=${!OPTIND}
 
-# Resolve aliases locally. Keep control settings out of the cache key so
-# changing the multiplexing policy doesn't invalidate a host's terminfo.
-resolved=$(command "$ssh_bin" -G "$@" 2>/dev/null | /usr/bin/awk '
-    /^(user|hostname|port|proxyjump|proxycommand) / {target = target $0 "\n"}
-    /^controlmaster / {master = $2}
-    /^controlpath / {path = substr($0, 13)}
-    /^(localcommand|remotecommand) / || /^sessiontype (none|subsystem)/ || /^requesttty (no|false)/ ||
-    /^stdinnull yes/ || /^forkafterauthentication yes/ {exit 1}
-    END {
-        if (!target) exit 1
-        print master
-        print path
-        printf "%s", target
-    }
-')
-if [[ $? != 0 || ! $resolved ]]; then
+if [[ ! $native_askpass ]]; then
+    resolved=$(resolve_config "$@")
+fi
+if [[ $resolved != *$'\n'* ]]; then
     exec "$ssh_bin" "${options[@]}" "$@"
 fi
+resolved=${resolved#*$'\n'}
 master=${resolved%%$'\n'*}
 resolved=${resolved#*$'\n'}
 socket=${resolved%%$'\n'*}

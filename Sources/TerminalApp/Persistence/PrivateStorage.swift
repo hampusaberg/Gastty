@@ -1,12 +1,19 @@
 import Darwin
 import Foundation
+import os
 
 enum PrivateStorage {
+    private static let support = OSAllocatedUnfairLock<URL?>(initialState: nil)
+
     static func supportDirectory() -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-        let directory = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty", isDirectory: true)
-        prepare(directory)
-        return directory
+        support.withLock { cached in
+            if let cached { return cached }
+            guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+            let directory = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty", isDirectory: true)
+            prepare(directory)
+            cached = directory
+            return directory
+        }
     }
 
     static func workspace(_ id: UUID, under base: URL) -> URL {
@@ -80,9 +87,30 @@ enum PrivateStorage {
         return try Data(contentsOf: url)
     }
 
+    static func writeIfChanged(_ data: Data, to url: URL) throws {
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        if fd >= 0 {
+            defer { close(fd) }
+            var info = stat()
+            if fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_nlink == 1,
+               info.st_mode == (S_IFREG | 0o600), info.st_size == data.count,
+               data.isEmpty || (try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: data.count)) == data {
+                return
+            }
+        }
+        try write(data, to: url)
+    }
+
     static func write(_ data: Data, to url: URL) throws {
-        var path = Array(url.deletingLastPathComponent().appendingPathComponent(".gastty.XXXXXX").path.utf8CString)
-        let fd = mkstemp(&path)
+        let directory = url.deletingLastPathComponent()
+        let template = directory.appendingPathComponent(".gastty.XXXXXX").path
+        var path = Array(template.utf8CString)
+        var fd = mkstemp(&path)
+        if fd < 0, errno == ENOENT, support.withLock({ $0 == directory }) {
+            prepare(directory)
+            path = Array(template.utf8CString)
+            fd = mkstemp(&path)
+        }
         guard fd >= 0 else { throw lastError() }
         defer { unlink(path) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)

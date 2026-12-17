@@ -8,6 +8,7 @@ final class SurfaceHostView: NSView {
     weak var session: Session?
     var initialWorkingDirectory: String?
     var workingDirectory: String?
+    var pendingMetadata: PaneMetadata.Batch?
     var badgeBottom: CGFloat = 8
     var connectionID: UUID?
     var launch: SSHLaunch?

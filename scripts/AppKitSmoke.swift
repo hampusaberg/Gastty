@@ -60,6 +60,12 @@ struct Smoke {
         let flags = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift,
                                      timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                      characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56)!
+        for repeated in [false, true] {
+            let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                       windowNumber: window.windowNumber, context: nil, characters: "a",
+                                       charactersIgnoringModifiers: "a", isARepeat: repeated, keyCode: 0)!
+            precondition(key.ghosttyKeyDownAction == (repeated ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS))
+        }
         host.flagsChanged(with: flags)
         print("Modifier forwarded")
 
@@ -155,12 +161,13 @@ struct Smoke {
         settings.backgroundOpacity = 1
         wc.applySettings(settings)
         precondition(window.isOpaque)
+        precondition(!window.contentView!.subviews.contains { $0 is SearchBar })
         settings.blurLevel = .light
         wc.applySettings(settings)
-        precondition(!window.isOpaque)
+        precondition(!window.isOpaque && window.contentView!.subviews.first is NSVisualEffectView)
         settings.blurLevel = .off
         wc.applySettings(settings)
-        precondition(window.isOpaque)
+        precondition(window.isOpaque && !window.contentView!.subviews.contains { $0 is NSVisualEffectView })
         print("Window opacity follows opacity and blur reloads")
 
         window.miniaturize(nil)
@@ -283,6 +290,9 @@ struct Smoke {
         }
         print("Clipboard sheet cancellation passed")
 
+        let beforeActivation = app.mainMenu
+        delegate.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+        precondition(app.mainMenu === beforeActivation)
         let menu = app.mainMenu!.items.compactMap(\.submenu).flatMap(\.items)
         for title in ["Zoom In", "Zoom Out", "Actual Size"] {
             let item = menu.first { $0.title == title }!
@@ -1272,8 +1282,8 @@ struct Smoke {
         precondition(host.window == nil && host.presentation?.isVisible == false)
         precondition(window.firstResponder === second && second.presentation?.isFocused == true)
         print("New tab, split and sibling close avoided transient focus and occlusion calls")
-        session.scheduleTitleUpdate(to: "Old", controller: wc)
-        session.scheduleTitleUpdate(to: session.title, controller: wc)
+        second.pendingOutput.enqueueMetadata(for: second, title: "Old")
+        second.pendingOutput.enqueueMetadata(for: second, title: session.title)
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
         precondition(session.title != "Old")
         print("Tab switch, focus and title coalescing passed")
@@ -1333,7 +1343,7 @@ struct Smoke {
 
         let incoming = wc.addNewSession(title: "Incoming")
         precondition(other.activeSurface.window == nil)
-        GhosttyRuntime.shared.updateTitle(from: other.activeSurface, to: "Background")
+        other.activeSurface.pendingOutput.enqueueMetadata(for: other.activeSurface, title: "Background")
         RunLoop.main.run(until: Date().addingTimeInterval(0.13))
         precondition(other.title == "Background")
         GhosttyRuntime.shared.handleSurfaceClose(other.activeSurface)
