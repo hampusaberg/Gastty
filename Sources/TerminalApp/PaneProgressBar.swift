@@ -1,6 +1,12 @@
 import AppKit
 
 extension SurfaceHostView {
+    func positionProgressBar() {
+        guard let progressBar else { return }
+        let inset = layer?.borderWidth ?? 0
+        progressBar.frame = NSRect(x: inset, y: bounds.maxY - inset - 2, width: max(0, bounds.width - 2 * inset), height: 2)
+    }
+
     func updateProgress(_ report: PaneProgress) {
         if report.state == .remove {
             progressBar?.stop()
@@ -9,10 +15,11 @@ extension SurfaceHostView {
             return
         }
         if progressBar == nil {
-            let bar = PaneProgressBar(frame: NSRect(x: 0, y: bounds.maxY - 2, width: bounds.width, height: 2))
+            let bar = PaneProgressBar(frame: .zero)
             bar.autoresizingMask = [.width, .minYMargin]
             addSubview(bar)
             progressBar = bar
+            positionProgressBar()
             bar.setVisible(presentation?.isVisible == true)
         }
         progressBar?.update(report)

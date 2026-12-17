@@ -11,7 +11,7 @@ import AppKit
 /// User overrides live in `UserDefaults` under `GasttyShortcutOverrides`
 /// as a `[String: ShortcutBinding]` keyed by the registry entry's
 /// stable `id` (e.g. `"quickConnect"`). System-level shortcuts (Quit,
-/// Hide, Copy/Paste, tab-switch ⌘1-9, settings ⌘,) intentionally aren't
+/// Hide, Copy/Paste, tab-switch ⌘1-9) intentionally aren't
 /// in the registry — those are macOS conventions we don't want users to
 /// be able to reassign and break muscle memory across the OS.
 
@@ -85,11 +85,29 @@ struct ShortcutBinding: Codable, Hashable {
 
     var isBound: Bool { !key.isEmpty }
 
+    private static let keyLabels: [NSEvent.SpecialKey: String] = [
+        .carriageReturn: "↩", .enter: "⌤", .tab: "⇥", .backTab: "⇤", .backspace: "⌫", .delete: "⌫",
+        .upArrow: "↑", .downArrow: "↓", .leftArrow: "←", .rightArrow: "→",
+        .insert: "Insert", .deleteForward: "⌦", .home: "↖", .begin: "Begin", .end: "↘", .pageUp: "⇞", .pageDown: "⇟",
+        .printScreen: "Print Screen", .scrollLock: "Scroll Lock", .pause: "Pause", .sysReq: "Sys Req", .break: "Break",
+        .reset: "Reset", .stop: "Stop", .menu: "Menu", .user: "User", .system: "System", .print: "Print",
+        .clearLine: "Clear Line", .clearDisplay: "Clear Display", .insertLine: "Insert Line", .deleteLine: "Delete Line",
+        .insertCharacter: "Insert Character", .deleteCharacter: "Delete Character", .prev: "Previous", .next: "Next",
+        .select: "Select", .execute: "Execute", .undo: "Undo", .redo: "Redo", .find: "Find", .help: "Help", .modeSwitch: "Mode Switch",
+    ]
+
     /// Human-readable form, e.g. "⌘K", "⇧⌘D", or "—" when unbound.
     var displayString: String {
         guard isBound else { return "—" }
-        let symbols = ["\r": "↩", "\u{f700}": "↑", "\u{f701}": "↓", "\u{f702}": "←", "\u{f703}": "→"]
-        return mods.displayString + (symbols[key] ?? key.uppercased())
+        guard key.unicodeScalars.count == 1, let scalar = key.unicodeScalars.first else {
+            return mods.displayString + key.uppercased()
+        }
+        let code = Int(scalar.value)
+        let first = NSEvent.SpecialKey.f1.rawValue
+        if (first...NSEvent.SpecialKey.f35.rawValue).contains(code) {
+            return mods.displayString + "F\(code - first + 1)"
+        }
+        return mods.displayString + (Self.keyLabels[.init(rawValue: code)] ?? key.uppercased())
     }
 }
 
@@ -128,6 +146,12 @@ final class ShortcutRegistry {
     /// Adding a new menu item? Add it here too and pull its binding
     /// via `binding(for:)` when building the menu.
     let entries: [ShortcutEntry] = [
+        .init(id: "settings", menuTitle: "Settings…", default: .init(key: ",", mods: .command), category: "Gastty"),
+        .init(id: "focusTabs", menuTitle: "Focus Tabs", default: .unbound, category: "View", usesResponderChain: true),
+        .init(id: "tabContextMenu", menuTitle: "Show Tab Context Menu",
+              default: .init(key: "\u{f70d}", mods: .shift), category: "View", usesResponderChain: true),
+        .init(id: "toggleTabLayout", menuTitle: "Use Tab Sidebar",
+              default: .init(key: "s", mods: [.command, .option]), category: "View"),
         .init(id: "openConfig", menuTitle: "Open Ghostty Config…", default: .unbound, category: "Gastty"),
         .init(id: "reloadConfig", menuTitle: "Reload Config",
               default: .init(key: ",", mods: [.command, .shift]), category: "Gastty"),

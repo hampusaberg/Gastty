@@ -6,17 +6,33 @@ import Foundation
 final class SettingsStore {
     static let shared = SettingsStore()
 
+    static let layoutOnlyKey = "layoutOnly"
     static let changedNotification = Notification.Name("TerminalSettingsDidChange")
+
+    private let persistent: Bool
 
     private(set) var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
-            save()
-            NotificationCenter.default.post(name: Self.changedNotification, object: self)
+            var previous = oldValue
+            previous.tabLayout = settings.tabLayout
+            previous.sidebarRowDensity = settings.sidebarRowDensity
+            let layoutOnly = previous == settings
+            if persistent {
+                save()
+                if !layoutOnly { writeRuntimeConf() }
+            }
+            NotificationCenter.default.post(name: Self.changedNotification, object: self, userInfo: [Self.layoutOnlyKey: layoutOnly])
         }
     }
 
+    init(inMemory settings: AppSettings) {
+        persistent = false
+        self.settings = settings
+    }
+
     private init() {
+        persistent = true
         if let url = Self.settingsURL(),
            let data = try? PrivateStorage.read(url),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
@@ -51,7 +67,6 @@ final class SettingsStore {
                 try? PrivateStorage.write(data, to: url)
             }
         }
-        writeRuntimeConf()
     }
 
     private func writeRuntimeConf() {

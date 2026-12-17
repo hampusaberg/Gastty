@@ -31,18 +31,9 @@ extension CodingAgent {
 
     @MainActor var icon: NSImage? {
         if let cached = Self.icons[name] { return cached }
-        let workspace = NSWorkspace.shared
-        for id in bundleIDs {
-            if let url = workspace.urlForApplication(withBundleIdentifier: id) {
-                let image = workspace.icon(forFile: url.path)
-                image.size = NSSize(width: 16, height: 16)
-                Self.icons[name] = image
-                return image
-            }
-        }
-        let fallback = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
-        Self.icons[name] = fallback
-        return fallback
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
+        Self.icons[name] = image
+        return image
     }
 }
 
@@ -85,7 +76,7 @@ final class AgentDetection {
     // A shell's preexec title may precede tcsetpgrp. Its fork event
     // gives us a second chance without waking up for unchanged OSC titles.
     func titleChanged(on host: SurfaceHostView) {
-        guard SettingsStore.shared.settings.agentIcons, pending == nil else { return }
+        guard host.agentIconsEnabled, pending == nil else { return }
         guard let pid = host.foregroundPID else { clear(on: host); return }
         if pid != cache.inspected?.pid { scheduleSample(on: host) }
     }
@@ -104,11 +95,11 @@ final class AgentDetection {
     // without another title change. Allow one sample after the handoff.
     func foregroundEnded(on host: SurfaceHostView) {
         clear(on: host)
-        if SettingsStore.shared.settings.agentIcons { scheduleSample(on: host) }
+        if host.agentIconsEnabled { scheduleSample(on: host) }
     }
 
     func request(on host: SurfaceHostView) {
-        guard SettingsStore.shared.settings.agentIcons, let pid = host.foregroundPID else {
+        guard host.agentIconsEnabled, let pid = host.foregroundPID else {
             clear(on: host)
             return
         }

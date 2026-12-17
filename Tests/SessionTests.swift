@@ -5,10 +5,6 @@ import XCTest
 // test bundle. No window, PTY or application delegate is needed.
 struct GhosttyRuntime {}
 struct SSHLaunch { let connection: SavedConnection }
-struct SettingsStore {
-    static let shared = SettingsStore()
-    let settings = AppSettings()
-}
 
 final class SurfaceHostView: NSView {
     weak var session: Session?
@@ -16,6 +12,7 @@ final class SurfaceHostView: NSView {
     var workingDirectory: String?
     var badgeBottom: CGFloat = 8
     var connectionID: UUID?
+    var launch: SSHLaunch?
     var inputMode = PaneInputMode.writable
     var acceptsInput: Bool { inputMode == .writable }
     var safeToMirror = true
@@ -24,12 +21,14 @@ final class SurfaceHostView: NSView {
     var commandStatus: CommandStatus?
     var agent: CodingAgent? { didSet { onAgentUpdate?() } }
     var onAgentUpdate: (() -> Void)?
+    var agentIconsEnabled = true
     var foregroundPID: pid_t?
 
     convenience init(runtime: GhosttyRuntime, command: String? = nil, workingDirectory: String? = nil, prompts: AskpassSession? = nil,
                      launch: SSHLaunch? = nil, restoredID: UUID? = nil) {
         self.init(frame: .zero)
         initialWorkingDirectory = workingDirectory
+        self.launch = launch
         connectionID = launch?.connection.id ?? restoredID
         if restoredID != nil { inputMode = .disconnected }
     }
@@ -43,12 +42,14 @@ final class SurfaceHostView: NSView {
 }
 
 @MainActor final class TabBarView {
+    var isVertical = false
     var activeSession: Session?
     var onRefresh: ((Session) -> Void)?
     func refreshIndicators(for session: Session) { onRefresh?(session) }
     func close(session: Session) {}
     func duplicate(session: Session) {}
     func activate(session: Session) {}
+    func focusNeighbor(of session: Session, offset: Int) {}
     func togglePin(_ session: Session) {}
     func beginDrag(_ item: TabItemView, mouseLocationInWindow: NSPoint) {}
     func updateDrag(mouseLocationInWindow: NSPoint) {}
