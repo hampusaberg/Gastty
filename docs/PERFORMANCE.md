@@ -71,3 +71,9 @@ Each window measured 900 × 600 pt with a 111 × 31 grid. Idle samples cover ten
 App ticks already ran only on libghostty wakeups. The tab bar timer runs only during drag autoscroll. The samples showed no idle polling or Sparkle activity.
 
 **Memory.** `vmmap -summary` showed 64.2 MiB of CG images per process. Using the bundled icon alone (`11c8d16`) cut this to 160 KiB and physical footprint to about 103 MiB, with the rear process still waking 145 times/s. With the window changes, `footprint` showed roughly 1.6 MiB of unmapped graphics memory in the rear process versus 41 MiB in front. Both retained three IOSurfaces totaling 22.5 MiB. libghostty installs its own layer, so Gastty no longer creates a temporary Metal layer.
+
+## Defaults
+
+**Cursor blink is off.** A blinking cursor wakes the renderer and starts the display link about 1.7 times a second in the focused window. Gastty ships `cursor-style-blink = false`, like Terminal.app and iTerm2. Users can turn it back on in their config, and programs can still request a blinking cursor with DECSCUSR.
+
+**Scrollback stays at Ghostty's 50 MB per surface for now.** A lower limit is a possible improvement. The [1.4 recheck](benchmarks/2026-12-17-ghostty-1.4-recheck.json) measured RSS growth after one million lines of 47.2 MiB at 50 MB against 5.0 MiB at 10 MB, with the same throughput. Physical growth was small in both cases. `scrollback-limit-bytes = 10000000` keeps more than 100,000 typical lines, and would save about 42 MiB of RSS per busy pane.
