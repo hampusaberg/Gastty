@@ -366,6 +366,15 @@ struct Smoke {
             let palette = delegate.palette!
             waitForWindow { palette.isKeyWindow && palette.firstResponder is NSTextView }
             precondition(palette.parent === window && host.presentation?.isFocused == false)
+            let paletteContent = palette.contentView!
+            paletteContent.layoutSubtreeIfNeeded()
+            precondition(!descendants(paletteContent).contains { $0 is NSSearchField })
+            let editor = palette.firstResponder as! NSTextView
+            let glyph = descendants(paletteContent).compactMap { $0 as? NSImageView }.first { $0.superview === paletteContent }!
+            let editorClip = editor.superview!
+            let editorFrame = editorClip.convert(editorClip.bounds, to: paletteContent)
+            precondition(editorFrame.minX >= glyph.frame.maxX && editorFrame.maxX <= paletteContent.bounds.maxX - 16,
+                         "Palette editor \(editorFrame) overlaps glyph \(glyph.frame)")
             precondition(delegate.focusedTerminalWindow === window)
             precondition(!palette.hidesOnDeactivate && palette.collectionBehavior.contains(.fullScreenAuxiliary))
             delegate.showCommandPalette(nil)
@@ -382,7 +391,7 @@ struct Smoke {
             precondition(footer.title.contains("⇧⌘P"))
             precondition(app.sendAction(footer.action!, to: footer.target, from: footer))
             waitForWindow { palette.isKeyWindow && palette.parent === window }
-            let search = descendants(palette.contentView!).compactMap { $0 as? NSSearchField }.first!
+            let search = descendants(palette.contentView!).compactMap { $0 as? NSTextField }.first { $0.isEditable }!
             search.stringValue = "> Focus Tabs"
             palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
             palette.runSelected()
@@ -431,7 +440,7 @@ struct Smoke {
             precondition(quick.tabBar.activeSession?.activeSurface === shell)
             GhosttyRuntime.shared.handleSurfaceClose(quick.tabBar.sessions[1].activeSurface)
             precondition(quick.sessionCount == 1)
-            let field = descendants(palette.contentView!).compactMap { $0 as? NSSearchField }.first!
+            let field = descendants(palette.contentView!).compactMap { $0 as? NSTextField }.first { $0.isEditable }!
             field.stringValue = "> Split Right"
             palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
             palette.runSelected()
@@ -679,6 +688,22 @@ struct Smoke {
                 closeSession(states)
                 tabs.setActive(session: previous)
                 precondition(tabs.activeSession === previous)
+                for mode in [NSAppearance.Name.aqua, .darkAqua] {
+                    GhosttyRuntime.shared.applyAppearance(NSAppearance(named: mode)!)
+                    demo.applySettings(SettingsStore.shared.settings)
+                    let suffix = mode == .aqua ? "-light" : "-dark"
+                    demoWindow.makeKeyAndOrderFront(nil)
+                    demoWindow.makeFirstResponder(previous.activeSurface)
+                    waitForWindow(demo) { demoWindow.isKeyWindow }
+                    delegate.showCommandPalette(nil)
+                    let palette = delegate.palette!
+                    waitForWindow(demo) { palette.isKeyWindow && palette.firstResponder is NSTextView }
+                    screenshot(palette, name: "palette" + suffix)
+                    let editor = palette.firstResponder as! NSTextView
+                    editor.insertText("split", replacementRange: NSRange(location: NSNotFound, length: 0))
+                    screenshot(palette, name: "palette-typed" + suffix)
+                    palette.dismiss()
+                }
             }
             let configDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("config/ghostty")
             precondition(env["XDG_CONFIG_HOME"] == NSHomeDirectory() + "/config")
