@@ -349,12 +349,20 @@ struct Smoke {
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
         print("Invalid connection rejected before opening a tab")
 
+        let store = ConnectionStore.shared
+        let firstFolder = store.addFolder(name: "First")
+        let secondFolder = store.addFolder(name: "Second")
         for isConnection in [true, false] {
             var savedUser: String?
             if isConnection {
                 let fixture = SavedConnection(name: "Dev", host: "dev", user: "-bad", jumpHost: "gate,second",
                                               jumpUser: "sam", securityKeyID: "fixture.pub")
-                ConnectionEditor.present(over: window, editing: fixture) { connection, _ in
+                store.add(fixture, activeFolderID: firstFolder.id)
+                ConnectionEditor.present(over: window, editing: fixture) { connection, memberships, folderID in
+                    precondition(folderID == secondFolder.id)
+                    store.update(connection, workspaces: memberships, activeFolderID: folderID)
+                    precondition(store.folderID(for: connection.id) == secondFolder.id)
+                    store.remove(connection)
                     precondition(connection.securityKeyID == fixture.securityKeyID && connection.jumpHost == fixture.jumpHost)
                     savedUser = connection.user
                 }
@@ -373,6 +381,8 @@ struct Smoke {
             if isConnection {
                 sheet.contentView!.layoutSubtreeIfNeeded()
                 let picker = views.compactMap { $0 as? NSPopUpButton }.first { $0.selectedItem?.representedObject as? String == "fixture.pub" }!
+                let folder = views.compactMap { $0 as? NSPopUpButton }.first { $0.titleOfSelectedItem == "First" }!
+                folder.selectItem(withTitle: "Second")
                 let jump = fields.first { $0.stringValue == "gate,second" }!
                 for view in [picker, jump, error] as [NSView] {
                     precondition(!view.isHiddenOrHasHiddenAncestor && view.visibleRect.height >= view.bounds.height - 1)
@@ -398,9 +408,7 @@ struct Smoke {
         for inactive in bar.sessions.dropFirst() { bar.remove(session: inactive) }
         print("Restored tab ownership and scrolled re-grab passed")
 
-        let store = ConnectionStore.shared
-        store.addFolder(name: "First")
-        store.addFolder(name: "Second")
+        print("Connection editor read and changed workspace folder")
         let manager = ConnectionsWindowController()
         let outline = descendants(manager.window!.contentView!).compactMap { $0 as? NSOutlineView }.first!
         outline.selectRowIndexes([0], byExtendingSelection: false)

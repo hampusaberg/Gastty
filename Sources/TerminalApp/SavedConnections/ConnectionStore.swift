@@ -117,6 +117,10 @@ final class ConnectionStore {
             .compactMap(resolve)
     }
 
+    func folderID(for connectionID: UUID) -> UUID? {
+        refsByWorkspace[activeWorkspaceID()]?.first { $0.connectionID == connectionID }?.folderID
+    }
+
     func folder(with id: UUID) -> ConnectionFolder? {
         folders.first(where: { $0.id == id })
     }
@@ -153,29 +157,42 @@ final class ConnectionStore {
     /// workspace at the root; pass `toWorkspaces` to opt the new
     /// connection into additional workspaces at the same time.
     func add(_ connection: SavedConnection,
-             toWorkspaces: Set<UUID>? = nil) {
+             toWorkspaces: Set<UUID>? = nil, activeFolderID: UUID? = nil) {
         var record = connection
         record.folderID = nil  // legacy field — placement lives in refs
         allConnections.append(record)
 
-        let targets = toWorkspaces ?? [activeWorkspaceID()]
+        let active = activeWorkspaceID()
+        let folderID = activeFolderID.flatMap { folder(with: $0)?.id }
+        let targets = toWorkspaces ?? [active]
         for wsID in targets {
             var refs = refsByWorkspace[wsID] ?? []
-            refs.append(WorkspaceConnectionRef(connectionID: record.id, folderID: nil))
+            refs.append(WorkspaceConnectionRef(connectionID: record.id, folderID: wsID == active ? folderID : nil))
             refsByWorkspace[wsID] = refs
         }
         persist(targets, globalChanged: true)
         notify()
     }
 
-    /// Update the editable fields on a connection. Workspace membership
-    /// is NOT changed here — use `setWorkspaces(_:for:)` for that.
+    /// A global-only edit preserves all existing placements.
     func update(_ connection: SavedConnection) {
+        update(connection, workspaces: workspaces(for: connection.id), activeFolderID: folderID(for: connection.id))
+    }
+
+    func update(_ connection: SavedConnection, workspaces: Set<UUID>, activeFolderID: UUID?) {
         guard let idx = allConnections.firstIndex(where: { $0.id == connection.id }) else { return }
         var record = connection
         record.folderID = nil
         allConnections[idx] = record
-        persist(globalChanged: true)
+        var changed = applyMembership(workspaces, for: record.id)
+        let active = activeWorkspaceID()
+        if let index = refsByWorkspace[active]?.firstIndex(where: { $0.connectionID == record.id }),
+           activeFolderID != folderID(for: record.id),
+           activeFolderID == nil || folders.contains(where: { $0.id == activeFolderID }) {
+            refsByWorkspace[active]?[index].folderID = activeFolderID
+            changed.insert(active)
+        }
+        persist(changed, globalChanged: true)
         notify()
     }
 
@@ -241,6 +258,11 @@ final class ConnectionStore {
     /// root of each new workspace; removes drop the ref from each
     /// removed workspace.
     func setWorkspaces(_ targetIDs: Set<UUID>, for connectionID: UUID) {
+        persist(applyMembership(targetIDs, for: connectionID))
+        notify()
+    }
+
+    private func applyMembership(_ targetIDs: Set<UUID>, for connectionID: UUID) -> Set<UUID> {
         let current = workspaces(for: connectionID)
         let toAdd = targetIDs.subtracting(current)
         let toRemove = current.subtracting(targetIDs)
@@ -255,8 +277,7 @@ final class ConnectionStore {
             refs.removeAll { $0.connectionID == connectionID }
             refsByWorkspace[wsID] = refs
         }
-        persist(toAdd.union(toRemove))
-        notify()
+        return toAdd.union(toRemove)
     }
 
     // MARK: - Folder mutations (active workspace)
