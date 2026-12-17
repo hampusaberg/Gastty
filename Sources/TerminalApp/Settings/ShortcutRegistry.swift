@@ -81,7 +81,8 @@ struct ShortcutBinding: Codable, Hashable {
     /// Human-readable form, e.g. "⌘K", "⇧⌘D", or "—" when unbound.
     var displayString: String {
         guard isBound else { return "—" }
-        return mods.displayString + key.uppercased()
+        let symbols = ["\r": "↩", "\u{f700}": "↑", "\u{f701}": "↓"]
+        return mods.displayString + (symbols[key] ?? key.uppercased())
     }
 }
 
@@ -149,6 +150,16 @@ final class ShortcutRegistry {
         .init(id: "zoomReset",        menuTitle: "Actual Size",
               default: .init(key: "0", mods: [.command]),
               category: "View", usesResponderChain: true),
+        .init(id: "toggleSplitZoom", menuTitle: "Zoom Focused Pane",
+              default: .init(key: "\r", mods: [.shift, .command]), category: "View", usesResponderChain: true),
+        .init(id: "equalizeSplits", menuTitle: "Equalize Splits",
+              default: .init(key: "=", mods: [.control, .command]), category: "View", usesResponderChain: true),
+        .init(id: "previousPrompt", menuTitle: "Jump to Previous Prompt",
+              default: .init(key: "\u{f700}", mods: [.command]), category: "View", usesResponderChain: true),
+        .init(id: "nextPrompt", menuTitle: "Jump to Next Prompt",
+              default: .init(key: "\u{f701}", mods: [.command]), category: "View", usesResponderChain: true),
+        .init(id: "selectCommandOutput", menuTitle: "Select Command Output…",
+              default: .unbound, category: "View", usesResponderChain: true),
         // No default shortcut — leaves the slot open for users to
         // assign whatever fits their muscle memory. Common picks are
         // ⌥⌘R or ⌘⇧K (Terminal.app uses ⌘K for the same idea, but

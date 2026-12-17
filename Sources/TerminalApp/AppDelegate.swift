@@ -88,7 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        // Request notification permission for "command finished" alerts.
+        UNUserNotificationCenter.current().delegate = self
+        // Request permission for terminal and command-finished alerts.
         // Async — the user sees the system prompt once on first launch;
         // until they grant it, command-finished notifications silently
         // no-op. Not fatal if they decline.
@@ -803,6 +804,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "zoomReset",
                         action: #selector(SurfaceHostView.zoomReset(_:)))
         viewMenu.addItem(.separator())
+        addRegistryItem(to: viewMenu, id: "toggleSplitZoom",
+                        action: #selector(SurfaceHostView.toggleSplitZoom(_:)))
+        addRegistryItem(to: viewMenu, id: "equalizeSplits",
+                        action: #selector(SurfaceHostView.equalizeSplits(_:)))
+        viewMenu.addItem(.separator())
+        addRegistryItem(to: viewMenu, id: "previousPrompt",
+                        action: #selector(SurfaceHostView.previousPrompt(_:)))
+        addRegistryItem(to: viewMenu, id: "nextPrompt",
+                        action: #selector(SurfaceHostView.nextPrompt(_:)))
+        addRegistryItem(to: viewMenu, id: "selectCommandOutput",
+                        action: #selector(SurfaceHostView.selectCommandOutput(_:)))
+        viewMenu.addItem(.separator())
         addRegistryItem(to: viewMenu, id: "resetTerminal",
                         action: #selector(resetActiveTerminal(_:)))
 
@@ -831,5 +844,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         return main
+    }
+}
+
+// An unfocused pane can request attention while Gastty itself is frontmost.
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification,
+                                            withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completion([.banner, .sound])
     }
 }

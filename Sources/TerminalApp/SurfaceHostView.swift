@@ -20,6 +20,12 @@ final class SurfaceHostView: NSView {
 
     // Only accept link actions while dispatching a physical Command-click.
     var handlingLinkClick = false
+    var hasShellMarkers = false
+    var zoomIndicator: PaneBadge?
+    var outputPicker: OutputPicker? { didSet { oldValue?.dismiss() } }
+    var progressBar: PaneProgressBar?
+    let pointer = PanePointer()
+    nonisolated let pendingOutput = PendingOutput()
 
     /// Back-reference to the owning session. Set by `Session` on creation.
     /// Used by the action callback to find which session contains the
@@ -50,6 +56,9 @@ final class SurfaceHostView: NSView {
         // layer and enables wantsLayer in that order during surface creation.
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         self.translatesAutoresizingMaskIntoConstraints = false
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
+                                                            .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
+                                       owner: self, userInfo: nil))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -134,6 +143,15 @@ final class SurfaceHostView: NSView {
             #if DEBUG
             presentationCalls.focus += 1
             #endif
+            if next.isFocused {
+                session?.setAttention(false)
+            } else {
+                outputPicker = nil
+            }
+        }
+        if presentation?.isVisible != next.isVisible { progressBar?.setVisible(next.isVisible) }
+        if !next.isVisible || window?.isKeyWindow != true || (presentation?.isFocused == true && !next.isFocused) {
+            pointer.reset(in: self)
         }
         presentation = next
     }
@@ -209,6 +227,20 @@ final class SurfaceHostView: NSView {
     @objc func paste(_ sender: Any?) { perform(action: "paste_from_clipboard") }
     @objc override func selectAll(_ sender: Any?) { perform(action: "select_all") }
 
+    @objc func toggleSplitZoom(_ sender: Any?) { session?.toggleZoom() }
+    @objc func equalizeSplits(_ sender: Any?) { session?.equalizeSplits() }
+    @objc func previousPrompt(_ sender: Any?) { perform(action: "jump_to_prompt:-1") }
+    @objc func nextPrompt(_ sender: Any?) { perform(action: "jump_to_prompt:1") }
+    @objc func selectCommandOutput(_ sender: Any?) {
+        guard canNavigatePrompts else { return }
+        outputPicker = OutputPicker(host: self)
+    }
+
+    private var canNavigatePrompts: Bool {
+        guard hasShellMarkers, let surface else { return false }
+        return !ghostty_surface_mouse_captured(surface)
+    }
+
     @objc func zoomIn(_ sender: Any?) { perform(action: "increase_font_size:1") }
     @objc func zoomOut(_ sender: Any?) { perform(action: "decrease_font_size:1") }
     @objc func zoomReset(_ sender: Any?) { perform(action: "reset_font_size") }
@@ -217,6 +249,10 @@ final class SurfaceHostView: NSView {
 extension SurfaceHostView: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleSplitZoom(_:)), #selector(equalizeSplits(_:)):
+            return session?.rootNode.isLeaf == false
+        case #selector(previousPrompt(_:)), #selector(nextPrompt(_:)), #selector(selectCommandOutput(_:)):
+            return canNavigatePrompts
         case #selector(copy(_:)),
              #selector(paste(_:)),
              #selector(selectAll(_:)),

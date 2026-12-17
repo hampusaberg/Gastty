@@ -68,6 +68,23 @@ final class SplitNode {
         }
     }
 
+    /// Adjacent panes along the same axis get equal space. A perpendicular
+    /// subtree occupies one slot on the parent axis.
+    @discardableResult
+    func equalize(along parentAxis: NSUserInterfaceLayoutOrientation? = nil) -> Int {
+        guard case let .split(axis, first, second) = kind else { return 1 }
+        let a = first.equalize(along: axis)
+        let b = second.equalize(along: axis)
+        dividerRatio = Double(a) / Double(a + b)
+        return axis == parentAxis ? a + b : 1
+    }
+
+    /// Zoom only changes the rendered root. Persistence always traverses self.
+    func displayedRoot(zooming pane: SurfaceHostView?) -> SplitNode {
+        guard let pane, let leaf = nodeContaining(pane) else { return self }
+        return leaf
+    }
+
     func render() -> NSView {
         switch kind {
         case .leaf(let surface):

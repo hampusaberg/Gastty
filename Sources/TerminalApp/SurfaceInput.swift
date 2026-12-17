@@ -68,14 +68,29 @@ extension SurfaceHostView {
     // backing pixels — the size API takes pixels, but mouse is points.
     // This is the Ghostty SurfaceView_AppKit convention.
 
+    override func cursorUpdate(with event: NSEvent) { pointer.cursor.set() }
+
+    override func mouseEntered(with event: NSEvent) {
+        pointer.inside = true
+        forwardMousePos(event: event)
+    }
+
+    override func mouseExited(with event: NSEvent) { pointer.reset(in: self) }
+
     override func mouseDown(with event: NSEvent) {
-        // Update position BEFORE the button event — without tracking areas
-        // libghostty's last-known mouse_pos would otherwise be stale, and
-        // the start of a drag-selection would be miles from the click.
+        window?.makeFirstResponder(self)
+        if let outputPicker {
+            outputPicker.select(at: convert(event.locationInWindow, from: nil), in: self)
+            return
+        }
         forwardMousePos(event: event)
         forwardMouseButton(event: event, button: GHOSTTY_MOUSE_LEFT, state: GHOSTTY_MOUSE_PRESS)
     }
     override func mouseUp(with event: NSEvent) {
+        if outputPicker?.selecting == true {
+            outputPicker = nil
+            return
+        }
         forwardMousePos(event: event)
         forwardMouseButton(event: event, button: GHOSTTY_MOUSE_LEFT, state: GHOSTTY_MOUSE_RELEASE)
     }
@@ -88,7 +103,10 @@ extension SurfaceHostView {
         forwardMouseButton(event: event, button: GHOSTTY_MOUSE_RIGHT, state: GHOSTTY_MOUSE_RELEASE)
     }
 
-    override func mouseMoved(with event: NSEvent) { forwardMousePos(event: event) }
+    override func mouseMoved(with event: NSEvent) {
+        pointer.inside = true
+        forwardMousePos(event: event)
+    }
     override func mouseDragged(with event: NSEvent) { forwardMousePos(event: event) }
     override func rightMouseDragged(with event: NSEvent) { forwardMousePos(event: event) }
 

@@ -12,6 +12,8 @@ import UserNotifications
 final class GhosttyRuntime: ObservableObject {
     static let shared = GhosttyRuntime()
 
+    @MainActor private var notificationLimiter = AttentionLimiter()
+
     lazy var pasteboard = NSPasteboard.general
 
     let app: ghostty_app_t?
@@ -74,6 +76,14 @@ final class GhosttyRuntime: ObservableObject {
                 DispatchQueue.main.async { host.prompts?.close() }
                 return true
 
+            case GHOSTTY_ACTION_TOGGLE_SPLIT_ZOOM, GHOSTTY_ACTION_EQUALIZE_SPLITS:
+                let zoom = action.tag == GHOSTTY_ACTION_TOGGLE_SPLIT_ZOOM
+                DispatchQueue.main.async {
+                    guard host.window != nil, let session = host.session, session.activeSurface === host else { return }
+                    if zoom { session.toggleZoom() } else { session.equalizeSplits() }
+                }
+                return true
+
             case GHOSTTY_ACTION_NEW_SPLIT:
                 let direction = action.action.new_split
                 DispatchQueue.main.async {
@@ -114,11 +124,43 @@ final class GhosttyRuntime: ObservableObject {
                 }
                 return true
 
+            case GHOSTTY_ACTION_MOUSE_SHAPE:
+                let shape = action.action.mouse_shape
+                host.pendingOutput.enqueue(for: host) { $0.shape = shape }
+                return true
+
+            case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+                let link = action.action.mouse_over_link
+                let value = GhosttyRuntime.linkText(link.url, length: link.len) ?? ""
+                let preview = TerminalContent.title(value)
+                host.pendingOutput.enqueue(for: host) { $0.link = preview }
+                return true
+
+            case GHOSTTY_ACTION_PROGRESS_REPORT:
+                if let progress = PaneProgress(action.action.progress_report) {
+                    host.pendingOutput.enqueue(for: host) { $0.report(progress) }
+                }
+                return true
+
+            case GHOSTTY_ACTION_RING_BELL:
+                host.pendingOutput.enqueue(for: host) { $0.attention = true }
+                return true
+
+            case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
+                let message = action.action.desktop_notification
+                let title = TerminalContent.title(message.title.map { String(cString: $0) } ?? "")
+                let body = TerminalContent.title(message.body.map { String(cString: $0) } ?? "")
+                host.pendingOutput.enqueue(for: host) {
+                    $0.attention = true
+                    $0.notification = (title, body)
+                }
+                return true
+
             case GHOSTTY_ACTION_OPEN_URL:
                 let link = action.action.open_url
                 // Consume unsupported actions too, so no fallback opener runs.
-                guard host.handlingLinkClick, let bytes = link.url, link.len <= 8192,
-                      let value = String(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(link.len)), encoding: .utf8),
+                guard Thread.isMainThread, MainActor.assumeIsolated({ host.handlingLinkClick }),
+                      let value = GhosttyRuntime.linkText(link.url, length: link.len),
                       let url = TerminalContent.link(value) else { return true }
                 DispatchQueue.main.async { NSWorkspace.shared.open(url) }
                 return true
@@ -139,6 +181,7 @@ final class GhosttyRuntime: ObservableObject {
                 // long enough to matter, surface a system notification.
                 let nanos = action.action.command_finished.duration
                 DispatchQueue.main.async {
+                    host.hasShellMarkers = true
                     GhosttyRuntime.shared.notifyCommandFinished(host: host,
                                                                  durationNanos: nanos)
                 }
@@ -235,6 +278,11 @@ final class GhosttyRuntime: ObservableObject {
     deinit {
         if let app { ghostty_app_free(app) }
         if let config { ghostty_config_free(config) }
+    }
+
+    private static func linkText(_ bytes: UnsafePointer<CChar>?, length: some BinaryInteger) -> String? {
+        guard let bytes, length > 0, length <= 8192 else { return nil }
+        return String(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(length)), encoding: .utf8)
     }
 
     static func clipboardText(_ entry: ghostty_clipboard_content_s) -> String? {
@@ -456,10 +504,21 @@ extension GhosttyRuntime {
 
         if isUserLookingAt(host: host) { return }
 
+        let title = host.session?.title.trimmingCharacters(in: .whitespaces) ?? ""
+        postNotification(title: title.isEmpty ? "Command finished" : title, body: "Finished after \(Self.formatDuration(seconds))")
+    }
+
+    func requestAttention(_ host: SurfaceHostView, notification: (title: String, body: String)?) {
+        guard let session = host.session, session.owner != nil, !isUserLookingAt(host: host) else { return }
+        session.setAttention(true)
+        guard let notification, notificationLimiter.allow(at: ProcessInfo.processInfo.systemUptime) else { return }
+        postNotification(title: notification.title.isEmpty ? session.title : notification.title, body: notification.body)
+    }
+
+    private func postNotification(title: String, body: String) {
         let content = UNMutableNotificationContent()
-        let sessionTitle = host.session?.title.trimmingCharacters(in: .whitespaces) ?? ""
-        content.title = sessionTitle.isEmpty ? "Command finished" : sessionTitle
-        content.body = "Finished after \(Self.formatDuration(seconds))"
+        content.title = title
+        content.body = body
         content.sound = .default
 
         let request = UNNotificationRequest(identifier: UUID().uuidString,
@@ -478,7 +537,7 @@ extension GhosttyRuntime {
     private func isUserLookingAt(host: SurfaceHostView) -> Bool {
         guard NSApp.isActive,
               let window = host.window,
-              window.isKeyWindow,
+              window.isKeyWindow, window.firstResponder === host,
               let session = host.session,
               session.activeSurface === host else {
             return false

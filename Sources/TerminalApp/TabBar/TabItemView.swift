@@ -24,6 +24,26 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     private let closeButton = NSButton()
     private let backgroundLayer = CALayer()
 
+    private var attentionDot: NSImageView?
+
+    func showAttention(_ value: Bool) {
+        if value && attentionDot == nil {
+            let dot = NSImageView()
+            dot.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: "Tab needs attention")
+            dot.contentTintColor = .systemBlue
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(dot)
+            NSLayoutConstraint.activate([
+                dot.widthAnchor.constraint(equalToConstant: 7),
+                dot.heightAnchor.constraint(equalToConstant: 7),
+                dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+                dot.centerYAnchor.constraint(equalTo: centerYAnchor)
+            ])
+            attentionDot = dot
+        }
+        attentionDot?.isHidden = !value
+    }
+
     var isActive: Bool = false {
         didSet { updateAppearance() }
     }

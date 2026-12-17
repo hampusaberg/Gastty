@@ -333,6 +333,8 @@ final class TabBarView: NSView {
     var count: Int { sessions.count }
     var isEmpty: Bool { sessions.isEmpty }
 
+    func refreshAttention(for session: Session) { items[session.id]?.showAttention(session.needsAttention) }
+
     func refreshTitle(for session: Session) { items[session.id]?.refreshTitle() }
 
     /// Convert a mouse location (already in this view's coordinate space) to
