@@ -15,6 +15,10 @@ struct Smoke {
         precondition(Bundle.main.bundleIdentifier == "com.hampusaberg.Gastty.audit")
         app.setActivationPolicy(.regular)
         app.finishLaunching()
+        if let output = env["GASTTY_SMOKE_CAPTURE"], env["GASTTY_SMOKE_SHOWCASE"] == "1" {
+            try! Showcase.run(output: output)
+            return
+        }
         _ = SettingsStore.shared
         let tab = PersistedSessionState(title: "Restored", titleLocked: false, root: .leaf(workingDirectory: nil))
         let screen = NSScreen.main!.visibleFrame
@@ -1609,5 +1613,346 @@ struct Smoke {
         let saved = AppPersistence.load()!
         precondition(saved.windows.count == 1 && saved.windows[0].sessions.count == 1)
         print("Closing the last window preserved the layout through termination")
+    }
+}
+
+@MainActor
+private final class ShowcaseBackdrop: NSView {
+    var caption: String? {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let night = NSColor(srgbRed: 0.10, green: 0.13, blue: 0.30, alpha: 1)
+        let violet = NSColor(srgbRed: 0.40, green: 0.30, blue: 0.65, alpha: 1)
+        NSGradient(starting: night, ending: violet)!.draw(in: bounds, angle: -32)
+        func glow(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat, _ color: NSColor) {
+            let center = NSPoint(x: x * bounds.width, y: y * bounds.height)
+            NSGradient(starting: color, ending: color.withAlphaComponent(0))!
+                .draw(fromCenter: center, radius: 0, toCenter: center, radius: radius * bounds.width, options: [])
+        }
+        glow(0.06, 0.94, 0.56, NSColor(srgbRed: 0.25, green: 0.78, blue: 0.94, alpha: 1))
+        glow(0.88, 0.06, 0.52, NSColor(srgbRed: 1, green: 0.54, blue: 0.67, alpha: 1))
+        glow(0.18, 0.06, 0.35, NSColor(srgbRed: 0.35, green: 0.39, blue: 0.96, alpha: 1))
+        glow(0.86, 0.96, 0.36, NSColor(srgbRed: 0.60, green: 0.47, blue: 0.98, alpha: 1))
+        glow(0.5, 0.5, 0.48, night)
+        if let caption {
+            let label = NSAttributedString(string: caption, attributes: [
+                .font: NSFont.systemFont(ofSize: 18, weight: .semibold), .foregroundColor: NSColor.white
+            ])
+            let size = label.size()
+            label.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: bounds.height - 24 - size.height / 2))
+        }
+    }
+}
+
+@MainActor
+private enum Showcase {
+    static func prepareHome() throws {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        let env = ProcessInfo.processInfo.environment
+        precondition(home.lastPathComponent.hasPrefix("smoke.") && env["ZDOTDIR"] == home.path)
+        precondition(env["XDG_CONFIG_HOME"] == home.path + "/config")
+        let files = FileManager.default
+        for path in ["atlas/src", "atlas/tests", "atlas/docs", "atlas/scripts", "config/ghostty"] {
+            try files.createDirectory(at: home.appendingPathComponent(path), withIntermediateDirectories: true)
+        }
+        for path in [".hushlogin", "atlas/README.md", "atlas/Makefile", "atlas/Package.swift", "atlas/LICENSE"] {
+            try Data().write(to: home.appendingPathComponent(path))
+        }
+        let config = "window-padding-x = 16\nwindow-padding-y = 12\ncursor-style-blink = false\n"
+        try config.write(to: home.appendingPathComponent("config/ghostty/config"), atomically: true, encoding: .utf8)
+        let shell = """
+        cd "$ZDOTDIR/atlas"
+        PROMPT='%B%F{6}~/atlas%f %F{2}❯%f%b '
+        RPROMPT=''
+        """
+        try shell.write(to: home.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
+    }
+
+    static func run(output: String) throws {
+        try prepareHome()
+        let settings = SettingsStore.shared
+        settings.update {
+            $0.fontSize = 15
+            $0.windowOpacity = 0.55
+            $0.backgroundBlurRadius = 55
+            $0.hasCompletedOnboarding = true
+        }
+        let workspace = WorkspaceStore.shared
+        workspace.rename(workspace.activeID, to: "Atlas")
+        workspace.setIcon(workspace.activeID, symbol: "square.stack.3d.up")
+        let connections = ConnectionStore.shared
+        func group(_ name: String, _ color: TabColor, _ hosts: [String]) {
+            let folder = connections.addFolder(name: name)
+            for host in hosts {
+                let address = host.lowercased().replacingOccurrences(of: " ", with: "-") + ".example.com"
+                connections.add(SavedConnection(name: host, host: address, user: "demo", tabColor: color),
+                                activeFolderID: folder.id)
+            }
+        }
+        group("Production", .orange, ["API Gateway", "Web Frontend", "Worker Pool", "Postgres"])
+        group("Staging", .purple, ["Preview", "Test Runner", "Sandbox"])
+        group("Infrastructure", .blue, ["Build Cache", "Metrics", "Bastion"])
+
+        let screen = NSScreen.main!
+        let area = screen.visibleFrame
+        let backdrop = NSWindow(contentRect: area, styleMask: .borderless, backing: .buffered, defer: false)
+        let background = ShowcaseBackdrop(frame: NSRect(origin: .zero, size: area.size))
+        backdrop.contentView = background
+        backdrop.hasShadow = false
+        backdrop.ignoresMouseEvents = true
+        backdrop.orderFront(nil)
+        let delegate = AppDelegate()
+        _ = delegate.perform(NSSelectorFromString("shortcutsDidChange:"), with: nil)
+        delegate.openInitialWindows()
+        let demo = NSApp.windows.compactMap { $0.windowController as? TerminalWindowController }.first!
+        let window = demo.window!
+        let tabs = demo.tabBar
+        let runtime = GhosttyRuntime.shared
+        let margin: CGFloat = 48
+        func center(_ target: NSWindow, _ width: CGFloat, _ height: CGFloat) {
+            let frame = NSRect(x: (area.midX - width / 2).rounded(), y: (area.midY - height / 2).rounded(),
+                               width: width, height: height)
+            target.setFrame(frame, display: true)
+            target.contentView!.layoutSubtreeIfNeeded()
+        }
+        func settle(_ delay: Double = 0.35) {
+            let end = Date().addingTimeInterval(delay)
+            while Date() < end {
+                if let event = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) {
+                    NSApp.sendEvent(event)
+                }
+            }
+        }
+        var transcripts: [ObjectIdentifier: [Substring]] = [:]
+        func matchesDemo(_ host: SurfaceHostView) -> Bool {
+            guard let surface = host.surface, let expected = transcripts[ObjectIdentifier(host)] else { return false }
+            var selection = ghostty_selection_s()
+            selection.top_left.tag = GHOSTTY_POINT_VIEWPORT
+            selection.top_left.coord = GHOSTTY_POINT_COORD_TOP_LEFT
+            selection.bottom_right.tag = GHOSTTY_POINT_VIEWPORT
+            selection.bottom_right.coord = GHOSTTY_POINT_COORD_BOTTOM_RIGHT
+            var text = ghostty_text_s()
+            guard ghostty_surface_read_text(surface, selection, &text) else { return false }
+            defer { ghostty_surface_free_text(surface, &text) }
+            return String(cString: text.text).split(whereSeparator: \.isWhitespace) == expected
+        }
+        func capture(_ name: String, _ target: NSWindow) throws {
+            let frame = target.frame.insetBy(dx: -margin, dy: -margin).integral
+            guard area.contains(frame), target.backingScaleFactor == 2 else {
+                print("Showcase requires a Retina display with at least 1236 × 748 usable points")
+                exit(1)
+            }
+            backdrop.setFrame(frame, display: true)
+            backdrop.order(.below, relativeTo: target.windowNumber)
+            settle()
+            guard NSApp.isActive && target.isVisible && backdrop.isVisible && backdrop.frame.contains(frame) else {
+                print("Capture cancelled: active=\(NSApp.isActive) window=\(target.isVisible) backdrop=\(backdrop.isVisible)")
+                exit(1)
+            }
+            if let controller = target.windowController as? TerminalWindowController {
+                guard let session = controller.tabBar.activeSession, session.rootNode.allLeaves().allSatisfy(matchesDemo) else {
+                    print("Cancelled \(name) because the visible terminal output differs from the demo")
+                    exit(1)
+                }
+            }
+            let top = NSScreen.screens[0].frame.maxY - frame.maxY
+            let region = [frame.minX, top, frame.width, frame.height].map { String(Int($0)) }.joined(separator: ",")
+            let capture = Process()
+            capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            capture.arguments = ["-x", "-R", region, output + "/" + name + ".png"]
+            try capture.run()
+            capture.waitUntilExit()
+            precondition(capture.terminationStatus == 0)
+            print("Captured \(name) at \(region)")
+        }
+        func title(_ session: Session, _ name: String, in bar: TabBarView) {
+            session.titleLocked = true
+            session.title = name
+            bar.refreshTitle(for: session)
+        }
+        func show(_ transcript: String, in host: SurfaceHostView) throws {
+            let limit = Date().addingTimeInterval(4)
+            let directory = NSHomeDirectory() + "/atlas"
+            while host.workingDirectory != directory && Date() < limit { settle(0.05) }
+            precondition(host.workingDirectory == directory)
+            let plain = transcript.replacingOccurrences(of: "\u{1b}\\[[0-9]+m", with: "", options: .regularExpression)
+            transcripts[ObjectIdentifier(host)] = (plain + "\n~/atlas ❯").split(whereSeparator: \.isWhitespace)
+            let path = NSHomeDirectory() + "/.display"
+            try ("\u{1b}[2J\u{1b}[H" + transcript + "\n\n").write(toFile: path, atomically: true, encoding: .utf8)
+            let command = #"cat "$ZDOTDIR/.display""#
+            ghostty_surface_text(host.surface!, command, UInt(command.utf8.count))
+            host.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: host.window!.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+            while !matchesDemo(host) && Date() < limit { settle(0.05) }
+            guard matchesDemo(host) else {
+                print("Terminal did not display the expected demo transcript")
+                exit(1)
+            }
+        }
+        func ansi(_ color: Int, _ text: String) -> String {
+            "\u{1b}[\(color)m\(text)\u{1b}[0m"
+        }
+        let prompt = ansi(96, "~/atlas") + ansi(92, " ❯ ")
+        let listing = """
+        \(prompt)ls
+        \(ansi(94, "docs      scripts   src      tests"))
+        LICENSE   Makefile  Package.swift
+        README.md
+        """
+        let log = """
+        \(prompt)git log --oneline --graph
+        \(ansi(92, "*"))   \(ansi(93, "c3f852a")) Merge route cache
+        \(ansi(95, "|\\"))
+        \(ansi(95, "| *")) \(ansi(93, "d992bc7")) Cache map tiles
+        \(ansi(95, "| *")) \(ansi(93, "0e734d2")) Test offline mode
+        \(ansi(95, "|/"))
+        \(ansi(92, "*"))   \(ansi(93, "890bf2c")) Add trail markers
+        \(ansi(92, "*"))   \(ansi(93, "b67cb85")) Decode GPX tracks
+        """
+        let tests = """
+        \(prompt)make test
+        \(ansi(95, "Running")) AtlasTests
+
+          \(ansi(92, "✓"))  Parse a GPX track
+          \(ansi(92, "✓"))  Simplify route geometry
+          \(ansi(92, "✓"))  Load cached map tiles
+          \(ansi(92, "✓"))  Restore an offline route
+
+        \(ansi(92, "4 passed"))  ·  0 failed
+        """
+        func meter(_ color: Int, _ length: Int) -> String {
+            ansi(color, String(repeating: "▮", count: length)) + ansi(90, String(repeating: "▮", count: 20 - length))
+        }
+        let monitor = """
+        \(prompt)./scripts/monitor
+        \(ansi(96, "CPU"))   \(meter(96, 7))   35%
+        \(ansi(95, "MEM"))   \(meter(95, 11))   55%
+        \(ansi(92, "DISK"))  \(meter(92, 4))   20%
+
+        \(ansi(94, "SERVICE          CPU       RSS"))
+        tile-server     21.3%    184 MB
+        route-worker     8.6%     92 MB
+        cache-store      5.1%     48 MB
+        """
+        let status = """
+        \(prompt)git status --short
+         \(ansi(91, "M")) src/Route.swift
+         \(ansi(91, "M")) tests/RouteTests.swift
+        \(ansi(92, "A ")) docs/offline.md
+        """
+        let diff = """
+        \(prompt)git diff -- src/Route.swift
+        \(ansi(96, "@@ -18,4 +18,5 @@ struct Route {"))
+             func preview() -> [Point] {
+        \(ansi(91, "-        return points"))
+        \(ansi(92, "+        let path = points.filter { $0.isValid }"))
+        \(ansi(92, "+        return simplify(path)"))
+             }
+         }
+        """
+        center(window, 1140, 554)
+        let project = tabs.activeSession!
+        title(project, "Atlas", in: tabs)
+        tabs.togglePin(project)
+        let docs = demo.addNewSession(title: "Documentation", tabColor: .purple)
+        title(docs, "Documentation", in: tabs)
+        let build = demo.addNewSession(title: "Build", tabColor: .green)
+        title(build, "Build", in: tabs)
+        tabs.setActive(session: project)
+        demo.toggleConnectionsSidebar()
+        settle()
+        let left = project.activeSurface
+        runtime.performSplit(from: left, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT)
+        let right = project.activeSurface
+        runtime.performSplit(from: right, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
+        let lower = project.activeSurface
+        try show([listing, log, status].joined(separator: "\n\n"), in: left)
+        try show(tests, in: right)
+        try show(monitor, in: lower)
+        window.makeFirstResponder(left)
+        settle()
+        precondition(left.paneCue == .active && right.paneCue == .inactive && lower.paneCue == .inactive)
+        try capture("hero", window)
+        demo.toggleConnectionsSidebar()
+        center(window, 940, 554)
+        window.makeFirstResponder(right)
+        try capture("splits", window)
+        delegate.showCommandPalette(nil)
+        settle()
+        let palette = delegate.palette!
+        let editor = palette.firstResponder as! NSTextView
+        editor.insertText("> tab", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try capture("palette", window)
+        palette.dismiss()
+        let scripts = demo.addNewSession(title: "Scripts", tabColor: .orange)
+        title(scripts, "Scripts", in: tabs)
+        let testsTab = demo.addNewSession(title: "Route tests", tabColor: .blue)
+        title(testsTab, "Route tests", in: tabs)
+        settle()
+        for (tab, directory) in [(docs, "docs"), (scripts, "scripts"), (testsTab, "tests")] {
+            tab.activeSurface.workingDirectory = NSHomeDirectory() + "/atlas/" + directory
+        }
+        tabs.setActive(session: build)
+        demo.applyLayout(.sidebar, density: .rich)
+        demo.toggleConnectionsSidebar()
+        center(window, 828, 640)
+        settle()
+        func collapseFolders(_ view: NSView) {
+            if let outline = view as? NSOutlineView {
+                outline.collapseItem(nil, collapseChildren: true)
+                outline.expandItem(outline.item(atRow: 0))
+            }
+            view.subviews.forEach(collapseFolders)
+        }
+        collapseFolders(window.contentView!)
+        try show([listing, log, tests].joined(separator: "\n\n"), in: build.activeSurface)
+        try capture("sidebar", window)
+        window.orderOut(nil)
+        tabs.remove(session: scripts)
+        tabs.remove(session: testsTab)
+        let preferences = SettingsWindowController()
+        preferences.showWindow(nil)
+        let panel = preferences.window!
+        center(panel, panel.frame.width, panel.frame.height)
+        panel.makeFirstResponder(nil)
+        try capture("settings", panel)
+        preferences.close()
+        delegate.toggleQuickTerminal(nil)
+        settle(0.5)
+        let quick = delegate.quickTerminal!
+        let dropdown = quick.window!
+        center(dropdown, 892, 304)
+        let shell = quick.tabBar.activeSession!
+        title(shell, "Quick Terminal", in: quick.tabBar)
+        runtime.performSplit(from: shell.activeSurface, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT)
+        try show(tests, in: shell.rootNode.allLeaves().first!)
+        try show(monitor, in: shell.activeSurface)
+        try capture("quick-terminal", dropdown)
+        delegate.toggleQuickTerminal(nil)
+        settle()
+        demo.applyLayout(.top, density: .rich)
+        demo.toggleConnectionsSidebar()
+        demo.present(nil)
+        center(window, 656, 574)
+        func theme(_ name: String) {
+            settings.update { $0.theme = name; $0.windowOpacity = 1 }
+            runtime.reloadConfig()
+            demo.applySettings(settings.settings)
+        }
+        theme("TokyoNight Day")
+        try show([status, diff, tests].joined(separator: "\n\n"), in: build.activeSurface)
+        try capture("light", window)
+        center(window, 548, 386)
+        try show([listing, tests].joined(separator: "\n\n"), in: build.activeSurface)
+        for name in ["TokyoNight Storm", "Catppuccin Mocha", "Dracula", "Gruvbox Dark",
+                     "Nord", "Rose Pine", "Catppuccin Latte", "iTerm2 Solarized Light"] {
+            background.caption = name
+            theme(name)
+            try capture(name, window)
+        }
+        print("Showcase passed")
     }
 }
