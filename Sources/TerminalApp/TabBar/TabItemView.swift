@@ -15,7 +15,7 @@ import AppKit
 /// sequence inside an `NSWindow.nextEvent(matching:)` tracking loop instead
 /// of relying on gesture recognizers + `mouseDownCanMoveWindow`. The override
 /// stays as belt-and-braces.
-final class TabItemView: NSView, NSTextFieldDelegate {
+final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     weak var tabBar: TabBarView?
     let session: Session
@@ -197,7 +197,30 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
     // MARK: - Keyboard navigation
 
-    override var acceptsFirstResponder: Bool { !renaming }
+    private var requestingKeyboardFocus = false
+
+    override var acceptsFirstResponder: Bool { acceptsFocus(for: window?.currentEvent?.type) }
+
+    // AppKit asks before dispatching mouseDown. Declining here prevents even a
+    // transient resign/become pair on the terminal when clicking its own tab.
+    func acceptsFocus(for event: NSEvent.EventType?) -> Bool {
+        guard !renaming else { return false }
+        if requestingKeyboardFocus { return true }
+        switch event {
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+             .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+             .otherMouseDown, .otherMouseDragged, .otherMouseUp:
+            return false
+        default: return true
+        }
+    }
+
+    func focusForKeyboard() {
+        // Focus Tabs can itself be chosen with the mouse from the View menu.
+        requestingKeyboardFocus = true
+        defer { requestingKeyboardFocus = false }
+        window?.makeFirstResponder(self)
+    }
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
@@ -246,6 +269,10 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        trackMouseDown(event) { self.window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) }
+    }
+
+    func trackMouseDown(_ event: NSEvent, nextEvent: () -> NSEvent?) {
         // Double-click → inline rename.
         if event.clickCount == 2 {
             beginEdit(nil)
@@ -258,8 +285,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
             if didDrag { tabBar?.endDrag() }
         }
 
-        let mask: NSEvent.EventTypeMask = [.leftMouseUp, .leftMouseDragged]
-        while let next = window?.nextEvent(matching: mask) {
+        while let next = nextEvent() {
             switch next.type {
             case .leftMouseDragged:
                 let curr = next.locationInWindow
@@ -361,13 +387,26 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
     override func menu(for event: NSEvent) -> NSMenu? { tabMenu() }
 
+    private var canShowTabMenu: Bool { !renaming && window?.firstResponder === self }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(showTabMenu(_:)) || canShowTabMenu
+    }
+
     @objc func showTabMenu(_ sender: Any?) {
+        guard canShowTabMenu else { return }
+        presentTabMenu()
+    }
+
+    private func presentTabMenu() {
         scrollToVisible(bounds)
         tabMenu().popUp(positioning: nil, at: NSPoint(x: 8, y: 0), in: self)
     }
 
     override func accessibilityPerformShowMenu() -> Bool {
-        showTabMenu(nil)
+        // VoiceOver can navigate independently of the keyboard first responder.
+        guard !renaming, window != nil else { return false }
+        presentTabMenu()
         return true
     }
 

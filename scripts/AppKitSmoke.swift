@@ -319,12 +319,20 @@ struct Smoke {
             let neighbor = window.firstResponder as! TabItemView
             precondition(neighbor.session === bar.sessions[1] && !neighbor.isAccessibilitySelected())
             precondition(bar.activeSession === session)
+            let context = menu.first { $0.title == "Show Tab Context Menu" }!
+            precondition(neighbor.validateMenuItem(context) && !first.validateMenuItem(context))
+            let close = neighbor.subviews.compactMap { $0 as? NSButton }.first!
+            if close.acceptsFirstResponder && window.makeFirstResponder(close) {
+                precondition(!neighbor.validateMenuItem(context))
+                neighbor.focusForKeyboard()
+            }
             wc.applyLayout(.sidebar, density: .rich)
             window.contentView!.layoutSubtreeIfNeeded()
             precondition(window.firstResponder === neighbor)
             precondition(app.sendAction(NSSelectorFromString("beginEdit:"), to: neighbor, from: nil))
             let editor = window.firstResponder as! NSTextView
             precondition(editor.isFieldEditor)
+            precondition(!neighbor.validateMenuItem(context) && !neighbor.acceptsFirstResponder)
             editor.string = "Renamed during collapse"
             wc.toggleTabRail()
             precondition(window.firstResponder === host && neighbor.session.title == "Renamed during collapse")
@@ -797,6 +805,28 @@ struct Smoke {
                 precondition(pane.presentationCalls == calls, "Layout changed focus or occlusion")
                 precondition(pane.sizeCalls - sizeCalls <= 1, "Layout resized the PTY more than once")
             }
+
+            // Feed the tracking loop directly without putting events in the app queue.
+            let stack = originalTab.superview!
+            let center = originalTab.convert(NSPoint(x: originalTab.bounds.midX, y: originalTab.bounds.midY), to: nil)
+            func tabMouse(_ type: NSEvent.EventType, _ offset: CGFloat = 0) -> NSEvent {
+                let point = NSPoint(x: center.x + (bar.isVertical ? 0 : offset),
+                                    y: center.y - (bar.isVertical ? offset : 0))
+                return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil,
+                                         eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            let calls = second.presentationCalls
+            precondition(!originalTab.acceptsFocus(for: .leftMouseDown))
+            var click = [tabMouse(.leftMouseUp)].makeIterator()
+            originalTab.trackMouseDown(tabMouse(.leftMouseDown)) { click.next() }
+            precondition(window.firstResponder === second && second.presentationCalls == calls)
+            var drag = [tabMouse(.leftMouseDragged, 12), tabMouse(.leftMouseUp, 12)].makeIterator()
+            originalTab.trackMouseDown(tabMouse(.leftMouseDown)) { drag.next() }
+            precondition(originalTab.superview === bar)
+            precondition(window.firstResponder === second && second.presentationCalls == calls)
+            waitForWindow { originalTab.superview === stack }
+            precondition(window.firstResponder === second && second.presentationCalls == calls)
         }
         print("Tab layout switches preserved live panes and presentation")
         var changes = 0

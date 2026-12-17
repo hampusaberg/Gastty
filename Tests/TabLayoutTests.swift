@@ -181,6 +181,20 @@ extension TabLayoutTests {
         XCTAssertEqual(item.toolTip, "Pinned")
     }
 
+    @MainActor func testTabRowDeclinesPointerFocusButAllowsKeyboardNavigation() {
+        let session = Session(runtime: GhosttyRuntime(), title: "Production")
+        let row = TabItemView(session: session, tabBar: TabBarView())
+        for event in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp,
+                      .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+                      .otherMouseDown, .otherMouseDragged, .otherMouseUp] {
+            XCTAssertFalse(row.acceptsFocus(for: event))
+        }
+        XCTAssertTrue(row.acceptsFocus(for: .keyDown))
+        XCTAssertTrue(row.acceptsFocus(for: nil))
+        let command = NSMenuItem(title: "", action: #selector(TabItemView.showTabMenu(_:)), keyEquivalent: "")
+        XCTAssertFalse(row.validateMenuItem(command))
+    }
+
     @MainActor func testTabRowFocusAndSelectionAreIndependent() throws {
         let session = Session(runtime: GhosttyRuntime(), title: "Production")
         session.pinned = true

@@ -286,14 +286,14 @@ final class TabBarView: NSView {
 
     func focusActiveTab() {
         guard let activeSession, let item = items[activeSession.id] else { return }
-        window?.makeFirstResponder(item)
+        item.focusForKeyboard()
     }
 
     func focusNeighbor(of session: Session, offset: Int) {
         guard let index = sessions.firstIndex(where: { $0 === session }),
               sessions.indices.contains(index + offset),
               let item = items[sessions[index + offset].id] else { return }
-        window?.makeFirstResponder(item)
+        item.focusForKeyboard()
     }
 
     // MARK: - Sessions
@@ -348,10 +348,15 @@ final class TabBarView: NSView {
         scrollActiveTabIntoView()
     }
 
+    private func restoreTerminalFocus(for session: Session) {
+        guard activeSession === session, let window, window.firstResponder !== session.activeSurface else { return }
+        window.makeFirstResponder(session.activeSurface)
+    }
+
     func setActive(session: Session) {
         guard let item = items[session.id] else { return }
         if activeSession === session {
-            window?.makeFirstResponder(session.activeSurface)
+            restoreTerminalFocus(for: session)
             scrollActiveTabIntoView()
             return
         }
@@ -417,6 +422,8 @@ final class TabBarView: NSView {
     func beginDrag(_ item: TabItemView, mouseLocationInWindow: NSPoint) {
         if let previous = dragSession, previous.settling { finishDrag(previous) }
         guard dragSession == nil, let index = sessions.firstIndex(where: { $0 === item.session }) else { return }
+        // A keyboard-focused row must relinquish focus before it leaves the stack.
+        restoreTerminalFocus(for: item.session)
         let frame = item.convert(item.bounds, to: self)
         dragSession = DragSession(item: item, source: index, start: convert(mouseLocationInWindow, from: nil), frame: frame)
         item.removeFromSuperview()
@@ -491,6 +498,7 @@ final class TabBarView: NSView {
 
     func endDrag() {
         guard let drag = dragSession, !drag.settling else { return }
+        restoreTerminalFocus(for: drag.item.session)
         drag.settling = true
         setAutoScroll(direction: 0)
         let target = stack.convert(stack.slot(drag.target), to: self)

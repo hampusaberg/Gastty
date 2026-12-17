@@ -23,7 +23,9 @@ In both layouts, right-click for Rename, Duplicate, Pin Tab, Tab Color and Close
 
 Choose **View → Focus Tabs** to focus the selected tab without sending a Tab character to the shell. You can assign this command a shortcut in **Settings → Keyboard**. With Full Keyboard Access, Tab and Shift-Tab also reach the rows and their close buttons.
 
-Use Left and Right for top tabs or Up and Down for sidebar rows. The focus ring moves in displayed order, including tabs beyond the first eight. Return or Space activates the focused tab. Escape returns to the current terminal. Shift-F10 or the Menu key opens the focused tab’s context menu. **Show Tab Context Menu** can be rebound in Keyboard settings.
+Use Left and Right for top tabs or Up and Down for sidebar rows. The focus ring moves in displayed order, including tabs beyond the first eight. Return or Space activates the focused tab. Escape returns to the current terminal. Shift-F10 or the Menu key opens the focused tab’s context menu. **Show Tab Context Menu** can be rebound in Keyboard settings. It is available only while the row itself has keyboard focus. Editing the title or focusing the close button disables the command.
+
+Clicking or dragging the active tab keeps keyboard input in the active terminal pane. If you have moved keyboard focus to a tab row, clicking or dragging the tab returns focus to the terminal.
 
 An inline rename commits when you switch layouts or collapse the sidebar. Press Escape while editing to discard the change first.
 
