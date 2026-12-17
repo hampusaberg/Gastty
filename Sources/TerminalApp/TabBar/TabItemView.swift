@@ -24,6 +24,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     private let titleField = NSTextField(labelWithString: "")
     private lazy var titleCenter = titleField.centerYAnchor.constraint(equalTo: centerYAnchor)
     private var subtitleField: NSTextField?
+    private var renaming = false
     private let closeButton = NSButton()
     private let backgroundLayer = CALayer()
 
@@ -40,7 +41,8 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         backgroundLayer.cornerRadius = 6
         backgroundLayer.masksToBounds = true
         setAccessibilityElement(true)
-        setAccessibilityRole(.group)
+        setAccessibilityRole(.row)
+        focusRingType = .exterior
 
         indicators.translatesAutoresizingMaskIntoConstraints = false
         addSubview(indicators)
@@ -153,7 +155,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
     private func refreshAccessibility() {
         setAccessibilityLabel(session.title)
-        titleField.setAccessibilityLabel(session.pinned ? session.title + ", Pinned" : session.title)
+        titleField.setAccessibilityElement(renaming)
     }
 
     func refreshIndicators() {
@@ -191,6 +193,44 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         guard let tabBar else { return false }
         tabBar.activate(session: session)
         return true
+    }
+
+    // MARK: - Keyboard navigation
+
+    override var acceptsFirstResponder: Bool { !renaming }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        scrollToVisible(bounds)
+        return true
+    }
+
+    // Inset the system ring so the clip view never cuts off the focused edge.
+    override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 3, dy: 3) }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 4, yRadius: 4).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let key = event.charactersIgnoringModifiers
+        if modifiers == .shift && (key == "\t" || key == "\u{19}") {
+            window?.selectPreviousKeyView(self)
+            return
+        }
+        guard modifiers.isEmpty, let tabBar else { super.keyDown(with: event); return }
+        switch key {
+        case "\t": window?.selectNextKeyView(self)
+        case "\r", "\u{3}", " ": tabBar.activate(session: session)
+        case "\u{1b}": window?.makeFirstResponder(tabBar.activeSession?.activeSurface)
+        case "\u{f735}": showTabMenu(nil) // Menu key
+        case "\u{f700}" where tabBar.isVertical, "\u{f702}" where !tabBar.isVertical:
+            tabBar.focusNeighbor(of: session, offset: -1)
+        case "\u{f701}" where tabBar.isVertical, "\u{f703}" where !tabBar.isVertical:
+            tabBar.focusNeighbor(of: session, offset: 1)
+        default: super.keyDown(with: event)
+        }
     }
 
     // MARK: - Mouse handling (single mouseDown consumes the whole sequence)
@@ -255,6 +295,8 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func beginEdit(_ sender: Any?) {
+        renaming = true
+        titleField.setAccessibilityElement(true)
         titleField.isEditable = true
         titleField.isSelectable = true
         titleField.drawsBackground = true
@@ -264,9 +306,23 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         titleField.currentEditor()?.selectAll(nil)
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { commitRename() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    func commitRename() {
+        endEdit(commit: true)
+    }
+
     private func endEdit(commit: Bool) {
+        guard renaming else { return }
+        renaming = false
+        // The shared field editor may still hold edits the cell hasn't seen.
+        let text = titleField.currentEditor()?.string ?? titleField.stringValue
+        if titleField.currentEditor() != nil { titleField.abortEditing() }
         if commit {
-            let new = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let new = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !new.isEmpty {
                 session.title = new
                 session.titleLocked = true
@@ -303,7 +359,19 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         refreshIndicators()
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
+    override func menu(for event: NSEvent) -> NSMenu? { tabMenu() }
+
+    @objc func showTabMenu(_ sender: Any?) {
+        scrollToVisible(bounds)
+        tabMenu().popUp(positioning: nil, at: NSPoint(x: 8, y: 0), in: self)
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        showTabMenu(nil)
+        return true
+    }
+
+    private func tabMenu() -> NSMenu {
         let menu = NSMenu()
         let pin = menu.addItem(withTitle: "Pin Tab", action: #selector(togglePin(_:)), keyEquivalent: "")
         pin.target = self

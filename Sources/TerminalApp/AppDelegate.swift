@@ -569,6 +569,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func snapshotState() -> PersistedAppState {
         let windowStates = controllers.compactMap { controller -> PersistedWindowState? in
+            controller.tabBar.commitRename()
             let sessions = controller.tabBar.sessions
             guard !sessions.isEmpty else { return nil }
             let activeIdx = controller.tabBar.activeSession.flatMap { active in
@@ -866,6 +867,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
         addRegistryItem(to: viewMenu, id: "toggleTabLayout", action: #selector(toggleTabLayout(_:)))
+        addRegistryItem(to: viewMenu, id: "focusTabs", action: #selector(TerminalWindowController.focusTabs(_:)))
+        addRegistryItem(to: viewMenu, id: "tabContextMenu", action: #selector(TabItemView.showTabMenu(_:)))
         addRegistryItem(to: viewMenu, id: "toggleSidebar",
                         action: #selector(toggleConnectionsSidebar(_:)))
         viewMenu.addItem(.separator())

@@ -262,6 +262,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         updateWindowLayout()
     }
 
+    @objc func focusTabs(_ sender: Any?) {
+        if railCollapsed { toggleTabRail() }
+        tabBar.focusActiveTab()
+    }
+
     @objc func toggleTabRail() {
         guard preference == .sidebar else { return }
         railCollapsed.toggle()
@@ -644,6 +649,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func windowWillClose(_ notification: Notification) {
+        tabBar.commitRename()
         stopSSHServices()
         // AppKit can still report a key window and a live first responder here.
         for session in tabBar.sessions {
@@ -679,7 +685,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// inline tab renaming. A non-key window can still have a first responder.
     func refreshSurfaceFocus() {
         if let window, window.isKeyWindow, let active = tabBar.activeSession,
-           (window.firstResponder as? NSTextView)?.isFieldEditor != true {
+           (window.firstResponder as? NSTextView)?.isFieldEditor != true,
+           (window.firstResponder as? NSView)?.isDescendant(of: tabBar) != true {
             window.makeFirstResponder(active.activeSurface)
         }
         syncAfterOrdering()

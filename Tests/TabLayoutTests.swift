@@ -181,6 +181,32 @@ extension TabLayoutTests {
         XCTAssertEqual(item.toolTip, "Pinned")
     }
 
+    @MainActor func testTabRowFocusAndSelectionAreIndependent() throws {
+        let session = Session(runtime: GhosttyRuntime(), title: "Production")
+        session.pinned = true
+        let bar = TabBarView()
+        let row = TabItemView(session: session, tabBar: bar)
+        XCTAssertTrue(row.acceptsFirstResponder)
+        XCTAssertEqual(row.focusRingType, .exterior)
+        XCTAssertEqual(row.accessibilityRole(), .row)
+        XCTAssertEqual(row.accessibilityLabel(), "Production")
+        XCTAssertFalse(row.isAccessibilitySelected())
+        row.isActive = true
+        XCTAssertTrue(row.isAccessibilitySelected())
+        XCTAssertEqual(row.indicators.accessibilityLabel(), "Pinned")
+        let title = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertFalse(title.isAccessibilityElement())
+    }
+
+    func testTabContextMenuUsesRebindableFunctionKey() {
+        let registry = ShortcutRegistry(overrides: [:])
+        let shortcut = registry.binding(for: "tabContextMenu")
+        XCTAssertEqual(shortcut.displayString, "⇧F10")
+        XCTAssertEqual(registry.conflict(for: shortcut, excluding: "focusTabs")?.id, "tabContextMenu")
+        XCTAssertTrue(registry.entry(for: "tabContextMenu")?.usesResponderChain == true)
+        XCTAssertFalse(ShortcutRegistry(overrides: ["tabContextMenu": .unbound]).binding(for: "tabContextMenu").isBound)
+    }
+
     func testHeaderIncludesExitStatusAndOtherActiveStates() {
         let state = TerminalHeaderState(zoomed: true, disconnected: true, exitStatus: 255)
         XCTAssertEqual(state.title, "Disconnected (exit 255)  ·  Zoomed")

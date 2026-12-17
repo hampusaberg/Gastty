@@ -308,6 +308,32 @@ struct Smoke {
             [view] + view.subviews.flatMap(descendants)
         }
 
+        // Navigate without selecting, then collapse while the field editor has
+        // text the title cell has not yet committed.
+        do {
+            let focus = menu.first { $0.title == "Focus Tabs" }!
+            precondition(app.sendAction(focus.action!, to: focus.target, from: focus))
+            let first = window.firstResponder as! TabItemView
+            precondition(first.session === session && first.isAccessibilitySelected())
+            bar.focusNeighbor(of: session, offset: 1)
+            let neighbor = window.firstResponder as! TabItemView
+            precondition(neighbor.session === bar.sessions[1] && !neighbor.isAccessibilitySelected())
+            precondition(bar.activeSession === session)
+            wc.applyLayout(.sidebar, density: .rich)
+            window.contentView!.layoutSubtreeIfNeeded()
+            precondition(window.firstResponder === neighbor)
+            precondition(app.sendAction(NSSelectorFromString("beginEdit:"), to: neighbor, from: nil))
+            let editor = window.firstResponder as! NSTextView
+            precondition(editor.isFieldEditor)
+            editor.string = "Renamed during collapse"
+            wc.toggleTabRail()
+            precondition(window.firstResponder === host && neighbor.session.title == "Renamed during collapse")
+            precondition(neighbor.session.titleLocked)
+            wc.applyLayout(.top, density: .rich)
+            window.contentView!.layoutSubtreeIfNeeded()
+        }
+        print("Tab keyboard focus and inline rename survived layout changes")
+
         // Exercise the real PTY, read-only binding and shell integration in a
         // separate window. Everything runs in the smoke script's private home.
         do {
@@ -611,6 +637,9 @@ struct Smoke {
         precondition(!retained.validateMenuItem(menu.first { $0.title == "Paste" }!))
         precondition(descendants(retained).allSatisfy { !($0 is TerminalHeader) })
         let header = descendants(window.contentView!).compactMap { $0 as? TerminalHeader }.first!
+        precondition(header.accessibilityRole() == .group && header.accessibilityLabel() == "Pane status: Disconnected (exit 255)")
+        let actions = header.subviews.compactMap { ($0 as? NSButton)?.accessibilityLabel() }
+        precondition(actions.contains("Close pane") && actions.contains("Reconnect"))
         let messages = descendants(header).compactMap { ($0 as? NSTextField)?.stringValue }
         precondition(messages.contains("Disconnected (exit 255)"), "Unexpected status: \(messages)")
         retained.flagsChanged(with: flags)
@@ -787,6 +816,7 @@ struct Smoke {
         precondition(second.broadcastPeers == [host] && host.showsBroadcast)
         let stops = descendants(window.contentView!).compactMap { $0 as? NSButton }.filter { $0.title == "Stop Broadcasting" }
         precondition(stops.count == 1 && stops[0].superview is TerminalHeader)
+        precondition(stops[0].accessibilityLabel() == "Stop broadcasting")
         second.toggleSplitZoom(nil)
         precondition(session.isZoomed && !session.broadcasting && !session.canBroadcast)
         precondition(!host.showsBroadcast && !second.showsBroadcast && host.window == nil)

@@ -49,6 +49,7 @@ final class SurfaceHostView: NSView {
     func close(session: Session) {}
     func duplicate(session: Session) {}
     func activate(session: Session) {}
+    func focusNeighbor(of session: Session, offset: Int) {}
     func togglePin(_ session: Session) {}
     func beginDrag(_ item: TabItemView, mouseLocationInWindow: NSPoint) {}
     func updateDrag(mouseLocationInWindow: NSPoint) {}

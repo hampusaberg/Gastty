@@ -88,6 +88,7 @@ struct ShortcutBinding: Codable, Hashable {
     /// Human-readable form, e.g. "⌘K", "⇧⌘D", or "—" when unbound.
     var displayString: String {
         guard isBound else { return "—" }
+        if key == "\u{f70d}" { return mods.displayString + "F10" }
         let symbols = ["\r": "↩", "\u{f700}": "↑", "\u{f701}": "↓", "\u{f702}": "←", "\u{f703}": "→"]
         return mods.displayString + (symbols[key] ?? key.uppercased())
     }
@@ -129,6 +130,9 @@ final class ShortcutRegistry {
     /// via `binding(for:)` when building the menu.
     let entries: [ShortcutEntry] = [
         .init(id: "settings", menuTitle: "Settings…", default: .init(key: ",", mods: .command), category: "Gastty"),
+        .init(id: "focusTabs", menuTitle: "Focus Tabs", default: .unbound, category: "View", usesResponderChain: true),
+        .init(id: "tabContextMenu", menuTitle: "Show Tab Context Menu",
+              default: .init(key: "\u{f70d}", mods: .shift), category: "View", usesResponderChain: true),
         .init(id: "toggleTabLayout", menuTitle: "Use Tab Sidebar",
               default: .init(key: "s", mods: [.command, .option]), category: "View"),
         .init(id: "openConfig", menuTitle: "Open Ghostty Config…", default: .unbound, category: "Gastty"),

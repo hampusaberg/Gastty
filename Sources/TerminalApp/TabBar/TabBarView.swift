@@ -40,6 +40,9 @@ final class TabBarView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        stack.setAccessibilityElement(true)
+        stack.setAccessibilityRole(.list)
+        stack.setAccessibilityLabel("Tabs")
         scrollView.documentView = stack
         addSubview(scrollView)
         addSubview(newTabButton)
@@ -72,7 +75,13 @@ final class TabBarView: NSView {
     func configure(layout: LayoutPreference, collapsed: Bool, density: SidebarRowDensity, connectionsHeight: CGFloat) {
         let vertical = layout == .sidebar && !collapsed
         let changeRows = vertical != isVertical || (vertical && self.density != density)
-        if let drag = dragSession, changeRows || collapsed { finishDrag(drag) }
+        if changeRows || self.collapsed != collapsed {
+            commitRename()
+            if let drag = dragSession { finishDrag(drag) }
+            if collapsed, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self) {
+                window?.makeFirstResponder(activeSession?.activeSurface)
+            }
+        }
         self.density = density
         self.connectionsHeight = connectionsHeight
         if layout == .sidebar {
@@ -176,9 +185,11 @@ final class TabBarView: NSView {
         if oldSize != documentSize { stack.setFrameSize(documentSize) }
         positionItems()
         if oldSize != stack.frame.size { stack.needsDisplay = true }
-        if dragSession == nil, revealActive || oldSize != stack.frame.size,
-           let activeSession, let item = items[activeSession.id] {
-            stack.scrollToVisible(item.frame)
+        if dragSession == nil, revealActive || oldSize != stack.frame.size {
+            let focused = window?.firstResponder as? TabItemView
+            if let item = focused ?? activeSession.flatMap({ items[$0.id] }) {
+                stack.scrollToVisible(item.frame)
+            }
             revealActive = false
         }
         updateScrollArrows()
@@ -269,6 +280,22 @@ final class TabBarView: NSView {
         needsLayout = true
     }
 
+    func commitRename() {
+        for item in items.values { item.commitRename() }
+    }
+
+    func focusActiveTab() {
+        guard let activeSession, let item = items[activeSession.id] else { return }
+        window?.makeFirstResponder(item)
+    }
+
+    func focusNeighbor(of session: Session, offset: Int) {
+        guard let index = sessions.firstIndex(where: { $0 === session }),
+              sessions.indices.contains(index + offset),
+              let item = items[sessions[index + offset].id] else { return }
+        window?.makeFirstResponder(item)
+    }
+
     // MARK: - Sessions
 
     func add(session: Session, activate: Bool = true) {
@@ -301,6 +328,10 @@ final class TabBarView: NSView {
 
     func remove(session: Session) {
         guard let item = items[session.id] else { return }
+        item.commitRename()
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: item) {
+            window?.makeFirstResponder(activeSession?.activeSurface)
+        }
         session.rootNode.allLeaves().forEach { $0.prepareForClose() }
         if let drag = dragSession { finishDrag(drag) }
         item.removeFromSuperview()

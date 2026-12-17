@@ -12,6 +12,9 @@ final class TerminalHeader: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        label.setAccessibilityElement(false)
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.lineBreakMode = .byTruncatingTail
         addSubview(label)
@@ -30,13 +33,17 @@ final class TerminalHeader: NSView {
         close = nil
         stop = nil
         label.stringValue = state.title
+        setAccessibilityLabel("Pane status: " + label.stringValue)
         if state.disconnected {
             reconnect = button("Reconnect", action: #selector(pane.reconnectSSH(_:)))
             close = button("Close", action: #selector(pane.closeDisconnected))
+            reconnect?.setAccessibilityLabel("Reconnect")
+            close?.setAccessibilityLabel("Close pane")
             refreshShortcut()
         }
         if state.broadcasting {
             stop = button("Stop Broadcasting", action: #selector(pane.toggleBroadcast(_:)))
+            stop?.setAccessibilityLabel("Stop broadcasting")
             stop?.bezelColor = .systemRed
         }
         label.toolTip = state.title
