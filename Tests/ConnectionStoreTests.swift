@@ -376,3 +376,36 @@ extension ConnectionStoreTests {
         XCTAssertEqual(try fm.attributesOfItem(atPath: target.path)[.posixPermissions] as? Int, 0o644)
     }
 }
+
+extension ConnectionStoreTests {
+    func testAddWithFolderPersistsOnlyInActiveWorkspace() {
+        let other = UUID()
+        let store = load([other])
+        let folder = store.addFolder(name: "Work")
+        let connection = SavedConnection(name: "Dev", host: "dev", user: "alex")
+        store.add(connection, toWorkspaces: [workspace, other], activeFolderID: folder.id)
+        let reloaded = load([other])
+        XCTAssertEqual(reloaded.connections(in: folder.id), [connection])
+        XCTAssertEqual(reloaded.folderID(for: connection.id), folder.id)
+        XCTAssertNil(reloaded.allConnections.first?.folderID)
+        let second = ConnectionStore(directory: directory, workspaceIDs: [workspace, other]) { other }
+        XCTAssertEqual(second.rootConnections, [connection])
+    }
+
+    func testEditChangesFolderAndCanReturnToRootAfterReload() {
+        let other = UUID()
+        let store = load([other])
+        let first = store.addFolder(name: "First")
+        let second = store.addFolder(name: "Second", parentID: first.id)
+        var connection = SavedConnection(name: "Dev", host: "dev", user: "alex")
+        store.add(connection, activeFolderID: first.id)
+        connection.name = "New"
+        store.update(connection, workspaces: [workspace, other], activeFolderID: second.id)
+        let edited = load([other])
+        XCTAssertTrue(edited.connections(in: first.id).isEmpty)
+        XCTAssertEqual(edited.connections(in: second.id), [connection])
+        XCTAssertEqual(edited.workspaces(for: connection.id), [workspace, other])
+        edited.update(connection, workspaces: [workspace], activeFolderID: nil)
+        XCTAssertEqual(load([other]).rootConnections, [connection])
+    }
+}

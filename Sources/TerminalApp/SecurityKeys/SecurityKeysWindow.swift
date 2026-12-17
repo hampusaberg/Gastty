@@ -110,13 +110,14 @@ final class SecurityKeysWindow: NSWindowController {
         let id = UUID()
         request = id
         message = status
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: timeout * 1_000_000_000)
+        let watchdog = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: timeout * 1_000_000_000) } catch { return }
             guard let self, self.busy, self.request == id else { return }
             self.cancel()
         }
         let previous = operation
         operation = Task {
+            defer { watchdog.cancel() }
             await previous?.value
             guard request == id else { return }
             do {
@@ -131,7 +132,8 @@ final class SecurityKeysWindow: NSWindowController {
                 busy = false
                 operation = nil
                 if invalidateOnFailure { devices = []; residents = nil }
-                message = (error as? KeyFailure)?.message ?? "Operation failed. Refresh to check the device and attempts before trying again."
+                message = (error as? KeyFailure)?.message
+                    ?? "Operation failed. Refresh to check the device and attempts before trying again."
             }
         }
     }
@@ -210,7 +212,8 @@ final class SecurityKeysWindow: NSWindowController {
 
     func reset(_ device: KeyDevice, app: String) {
         let detail = app == "PIV" ? "All smart card keys and certificates, including any used for Mac login, will be lost."
-            : "All FIDO2 passkeys and U2F registrations will be lost. Reinsert this key just before confirming, then touch it when it flashes."
+            : "All FIDO2 passkeys and U2F registrations will be lost. "
+                + "Reinsert this key just before confirming, then touch it when it flashes."
         guard confirm("Erase \(app) on \(device.model)?", detail + " This cannot be undone. Check your recovery options first.",
                       button: "Erase \(app)", typed: "ERASE \(app) \(device.serial)") else { return }
         change(app == "PIV" ? .resetPIV : .resetFIDO, device: device)
@@ -241,11 +244,8 @@ final class SecurityKeysWindow: NSWindowController {
             var servers = [InstallTarget]()
             for connection in targets {
                 do {
-                    let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
                     let jump = connections.first { $0.id == connection.jumphostConnectionID }
-                    var target = try InstallTarget(user: credential?.user ?? connection.user, host: connection.host,
-                                                   port: connection.port, bootstrapFile: credential?.identityFile ?? connection.identityFile)
-                    target.route = try connection.jumpArguments(jump, identities: identities)
+                    var target = try InstallTarget(connection: connection, jump: jump, identities: identities)
                     if let id = connection.securityKeyID {
                         guard let key = identities.first(where: { $0.id == id }), let tool = key.ssh else {
                             throw KeyFailure("Missing bootstrap key.")
@@ -255,25 +255,8 @@ final class SecurityKeysWindow: NSWindowController {
                         target.bootstrapArgs = key.args
                         target.bootstrapSSH = tool
                     }
-                    target.name = connection.displayName
-                    if !target.route.isEmpty, let host = jump?.host ?? connection.jumpHost {
-                        let user = jump?.credentialID.flatMap { CredentialStore.shared.credential(id: $0)?.user }
-                        let hop = try InstallTarget(user: user ?? jump?.user ?? connection.jumpUser ?? "",
-                                                    host: host, port: jump?.port ?? connection.jumpPort ?? 22)
-                        target.hop = " via " + hop.label
-                        if let id = jump?.securityKeyID, let identity = identities.first(where: { $0.id == id }) {
-                            target.jumpCard = cardSerial(for: identity.key)
-                        }
-                    }
-                    if connection.securityKeyID == nil, jump?.securityKeyID == nil,
-                       connection.host != (jump?.host ?? connection.jumpHost) {
-                        if let credential, CredentialStore.shared.hasPassword(for: credential.id) {
-                            target.accounts["\(credential.user)@\(connection.host)"] = credential.id
-                        }
-                        if let jump, let id = jump.credentialID, let credential = CredentialStore.shared.credential(id: id),
-                           CredentialStore.shared.hasPassword(for: id) {
-                            target.accounts["\(credential.user)@\(jump.host)"] = id
-                        }
+                    if let id = jump?.securityKeyID, let identity = identities.first(where: { $0.id == id }) {
+                        target.jumpCard = cardSerial(for: identity.key)
                     }
                     servers.append(target)
                 } catch { results.append(connection.displayName + " — " + error.localizedDescription) }
@@ -334,11 +317,12 @@ final class SecurityKeysWindow: NSWindowController {
         let attempts = try remaining(destination)
         let jumpAttempts = try remaining(server.jumpCard)
         try Task.checkCancellation()
+        let process = SSHTargetProcess()
         guard let session = AskpassSession(target: server.label + server.hop,
                                             accounts: verifying ? [:] : server.accounts,
                                             attempts: attempts, jumpAttempts: jumpAttempts,
-                                            hopCount: server.route.isEmpty && server.jump == nil ? 1 : 2,
-                                            window: window) else {
+                                            hopCount: server.hopCount, targetProcess: process,
+                                            timeoutInterval: KeyInstaller.sshTimeout, window: window) else {
             throw KeyFailure("Native prompts unavailable. Use a terminal tab for this account.")
         }
         promptSession = session
@@ -348,7 +332,9 @@ final class SecurityKeysWindow: NSWindowController {
             environment["KEYCHAIN_CERTIFICATES"] = selector
         }
         let result = try await KeyCommandRunner().run(args[0], Array(args.dropFirst()), input: input,
-                                                       timeout: 115, environment: environment) { session.targetPID = $0 }
+                                                       timeout: session.timeoutInterval, environment: environment) { pid in
+            process.started(pid)
+        }
         if session.cancelled { throw CancellationError() }
         return result
     }
@@ -364,5 +350,21 @@ final class SecurityKeysWindow: NSWindowController {
                 .map { String(result.error[$0]) } ?? "exit \(result.status)"
             self.message = result.status == 0 ? "Imported into EC2." : "Import failed (\(code)). Check your AWS profile and region."
         })
+    }
+}
+
+extension InstallTarget {
+    init(connection: SavedConnection, jump: SavedConnection?, identities: [KeyIdentity],
+         account: (UUID) -> String? = CredentialStore.passwordAccount) throws {
+        let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+        try self.init(user: credential?.user ?? connection.user, host: connection.host, port: connection.port,
+                      bootstrapFile: credential?.identityFile ?? connection.identityFile)
+        let jumpRoute = try connection.jumpRoute(jump, identities: identities)
+        route = jumpRoute.arguments
+        name = connection.displayName
+        hop = route.isEmpty ? "" : " via " + jumpRoute.label
+        let prompts = CredentialStore.promptRoute(for: connection, jump: jump, account: account)
+        accounts = prompts.accounts
+        hopCount = prompts.hopCount
     }
 }

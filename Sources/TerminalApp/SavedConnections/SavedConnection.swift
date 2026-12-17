@@ -121,14 +121,18 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     }
 
     func jumpArguments(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> [String] {
+        try jumpRoute(jump, identities: identities).arguments
+    }
+
+    func jumpRoute(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> (arguments: [String], label: String) {
         guard let jump else {
             guard jumphostConnectionID == nil else { throw KeyFailure("Missing saved jump host.") }
-            guard let spec = jumpSpec else { return [] }
+            guard let spec = jumpSpec else { return ([], "") }
             guard let jumpUser, SSHFields.validComponent(jumpUser),
                   spec.components(separatedBy: ",").allSatisfy(SSHFields.validHop) else {
                 throw KeyFailure("Check each jump host. Use [user@]host[:port] and bracket IPv6 addresses.")
             }
-            return ["-J", spec]
+            return (["-J", spec], spec)
         }
 
         let credential = jump.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
@@ -152,11 +156,18 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         } else if let file = effective.identityFile, !file.isEmpty {
             options = ["-o", "IdentitiesOnly=yes", "-i", expandedIdentity(file)]
         }
-        if options.isEmpty { return ["-J", spec] }
+        if options.isEmpty { return (["-J", spec], spec) }
         if port != 22 { options += ["-p", String(port)] }
+        // Resolve the jump host's own host-key policy at execution time.
+        // The helper skips terminfo negotiation for this forwarding process.
+        var launch = [ssh]
+        if let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) {
+            launch = ["/bin/bash", helper, "jump", ssh]
+        }
         // OpenSSH expands percent tokens even within quoted ProxyCommand values.
-        let prefix = KeyTools.command([ssh] + options).replacingOccurrences(of: "%", with: "%%")
-        return ["-o", "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + Self.shellQuote("\(user)@\(target.host)")]
+        let prefix = KeyTools.command(launch + options).replacingOccurrences(of: "%", with: "%%")
+        let command = "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + Self.shellQuote("\(user)@\(target.host)")
+        return (["-o", command], spec)
     }
 
     private static func shellQuote(_ value: String) -> String {
@@ -182,7 +193,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
 
     // Legacy records can contain empty strings or a stale port. Only
     // validate a route that will actually be passed to OpenSSH.
-    private var jumpSpec: String? {
+    var jumpSpec: String? {
         guard let jumpHost, !jumpHost.isEmpty, let jumpUser, !jumpUser.isEmpty else { return nil }
         var hops = jumpHost.components(separatedBy: ",")
         for index in hops.indices where SSHFields.isIPv6(hops[index]) {
@@ -269,7 +280,7 @@ struct ConnectionFolder: Identifiable, Codable, Hashable {
     var name: String
     /// `nil` = top-level folder; otherwise the id of the parent folder.
     /// Defaults to `nil` so existing stored JSON deserialises cleanly.
-    var parentID: UUID? = nil
+    var parentID: UUID?
 }
 
 /// Per-workspace placement record for one connection. A connection that

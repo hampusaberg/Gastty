@@ -1,5 +1,7 @@
 """Run from the repository root with python3 scripts/test-appcast.py."""
 import base64
+import json
+import os
 from pathlib import Path
 import plistlib
 import runpy
@@ -7,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 generator = Path(__file__).with_name("append-appcast-entry.py")
@@ -28,6 +31,28 @@ class AppcastTests(unittest.TestCase):
             appcast["https_url"](attributes["url"])
             self.assertEqual(len(base64.b64decode(attributes[namespace + "edSignature"], validate=True)), 64)
             self.assertGreater(int(attributes["length"]), 0)
+
+    def test_combined_changelog_escapes_metadata_and_flattens_pages(self):
+        changelog = runpy.run_path(str(generator.with_name("generate-combined-changelog-html.py")))
+        pages = [[{"tag_name": "v1", "body": "before][after"}],
+                 [{"tag_name": 'v2.0"&', "name": "<title>'", "published_at": "2026-01-02"},
+                  {"tag_name": "private", "draft": True}]]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "index.html"
+            render = mock.Mock(return_value="<p>Rendered</p>")
+            args = ["generate", "--repo", "owner/repo", "--output", str(output)]
+            with mock.patch.object(sys, "argv", args), mock.patch.dict(os.environ, GH_TOKEN="fixture"), \
+                    mock.patch.object(subprocess, "run") as api, \
+                    mock.patch.dict(changelog["main"].__globals__, render_markdown=render):
+                api.return_value.stdout = json.dumps(pages)
+                changelog["main"]()
+            self.assertIn("--slurp", api.call_args.args[0])
+            render.assert_called_once_with("before][after", "fixture")
+            page = output.read_text()
+            self.assertIn('id="2-0&quot;&amp;"', page)
+            self.assertIn("&lt;title&gt;&#x27;", page)
+            self.assertLess(page.index("v2.0&quot;&amp;"), page.index(">v1<"))
+            self.assertNotIn("private", page)
 
     def test_append_and_retry(self):
         with tempfile.TemporaryDirectory() as directory:

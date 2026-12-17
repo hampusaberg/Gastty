@@ -1,4 +1,5 @@
 import CryptoKit
+import Security
 import XCTest
 
 final class CredentialStoreTests: XCTestCase {
@@ -122,5 +123,66 @@ extension CredentialStoreTests {
         let completed = try await KeyCommandRunner().run(helper, ["--gastty", "authenticated"], environment: session.environment)
         XCTAssertTrue(completed.output.isEmpty)
         XCTAssertTrue(session.environment.isEmpty)
+    }
+}
+
+extension CredentialStoreTests {
+    func testInstallerUsesValidatedMultiHopRoute() throws {
+        let id = UUID()
+        var connection = SavedConnection(name: "", host: "dest", user: "alex", jumpHost: "gate,sam@[::1]:2222",
+                                         jumpUser: "j", credentialID: id)
+        let target = try InstallTarget(connection: connection, jump: nil, identities: [], account: { _ in "alex" })
+        XCTAssertEqual(target.route, ["-J", "j@gate,sam@[::1]:2222"])
+        XCTAssertEqual(target.hop, " via j@gate,sam@[::1]:2222")
+        XCTAssertEqual(target.hopCount, 3)
+        XCTAssertEqual(target.accounts, ["alex@dest": id])
+        connection.jumpHost = "gate,-invalid"
+        XCTAssertThrowsError(try InstallTarget(connection: connection, jump: nil, identities: []))
+    }
+
+    func testInstallerRefusesAmbiguousSavedAndManualHops() throws {
+        for (host, hop) in [("prod.example", "PROD.example"), ("::1", "[::1]"), ("[::1]", "::1")] {
+            var connection = SavedConnection(name: "", host: host, user: "alex", jumpHost: "gate," + hop,
+                                             jumpUser: "sam", credentialID: UUID())
+            let manual = try InstallTarget(connection: connection, jump: nil, identities: [], account: { _ in "alex" })
+            XCTAssertTrue(manual.accounts.isEmpty)
+            XCTAssertEqual(manual.hopCount, 3)
+            let saved = SavedConnection(name: "", host: hop, user: "alex", credentialID: UUID())
+            connection.jumphostConnectionID = saved.id
+            let target = try InstallTarget(connection: connection, jump: saved, identities: [], account: { _ in "alex" })
+            XCTAssertTrue(target.accounts.isEmpty)
+            XCTAssertEqual(target.hopCount, 2)
+        }
+    }
+}
+
+extension CredentialStoreTests {
+    func testEarlyPromptWaitsForTargetPIDAndUnknownFailsClosed() {
+        let process = SSHTargetProcess()
+        XCTAssertNil(process.isDestination(42, until: .distantPast))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { process.started(42) }
+        XCTAssertEqual(process.isDestination(42), true)
+        XCTAssertEqual(process.isDestination(43), false)
+    }
+
+    @MainActor func testInstallerPromptTimeoutReachesHelperAndRunner() throws {
+        let session = try XCTUnwrap(AskpassSession(target: "target", accounts: [:], timeoutInterval: KeyInstaller.sshTimeout,
+                                                   helper: "/usr/bin/true"))
+        defer { session.close() }
+        XCTAssertEqual(session.timeoutInterval, 115)
+        XCTAssertEqual(session.environment["GASTTY_PROMPT_TIMEOUT"].flatMap(TimeInterval.init), session.timeoutInterval)
+    }
+}
+
+extension CredentialStoreTests {
+    func testPasswordWriteAccessibilityAndPresenceQuery() {
+        let attributes = CredentialStore.passwordAttributes("fixture")
+        XCTAssertEqual(attributes[kSecAttrAccessible] as? String, kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+        let id = UUID()
+        let query = CredentialStore.presenceQuery(for: id)
+        XCTAssertEqual(query[kSecAttrAccount] as? String, "credential:\(id.uuidString)")
+        XCTAssertEqual(query[kSecReturnAttributes] as? Bool, true)
+        XCTAssertNil(query[kSecReturnData])
+        XCTAssertNil(query[kSecValueData])
     }
 }

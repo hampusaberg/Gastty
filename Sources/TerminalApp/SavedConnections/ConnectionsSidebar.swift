@@ -255,9 +255,8 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     @objc private func editConnection(_ sender: NSMenuItem) {
         guard let connection = sender.representedObject as? SavedConnection,
               let window = hostWindow ?? self.window else { return }
-        ConnectionEditor.present(over: window, editing: connection) { conn, workspaces in
-            ConnectionStore.shared.update(conn)
-            ConnectionStore.shared.setWorkspaces(workspaces, for: conn.id)
+        ConnectionEditor.present(over: window, editing: connection) { conn, workspaces, folderID in
+            ConnectionStore.shared.update(conn, workspaces: workspaces, activeFolderID: folderID)
         }
     }
 

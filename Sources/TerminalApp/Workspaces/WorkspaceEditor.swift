@@ -101,7 +101,7 @@ final class WorkspaceEditor: NSObject {
         gridStack.alignment = .leading
         gridStack.spacing = 6
 
-        var currentRow: NSStackView? = nil
+        var currentRow: NSStackView?
         for (idx, symbol) in WorkspaceIconCatalog.all.enumerated() {
             if idx % cols == 0 {
                 let r = NSStackView()

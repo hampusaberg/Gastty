@@ -26,6 +26,7 @@ Requires:
 """
 
 import argparse
+import html
 import json
 import os
 import subprocess
@@ -159,16 +160,12 @@ def fetch_releases(repo: str) -> list[dict]:
     cmd = [
         "gh", "api",
         f"/repos/{repo}/releases",
-        "--paginate",
+        "--paginate", "--slurp",
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    # `gh api --paginate` concatenates JSON arrays back-to-back as `][`
-    # rather than producing one valid array. Normalise that.
-    stdout = result.stdout.strip()
-    if "][" in stdout:
-        stdout = stdout.replace("][", ",")
-    releases = json.loads(stdout)
-    releases = [r for r in releases if not r.get("draft") and not r.get("prerelease")]
+    pages = json.loads(result.stdout)
+    releases = [release for page in pages for release in page
+                if not release.get("draft") and not release.get("prerelease")]
     releases.sort(key=lambda r: r.get("published_at") or "", reverse=True)
     return releases
 
@@ -210,19 +207,19 @@ def main() -> None:
         body_html = render_markdown(body, token) if body.strip() \
             else "<p><em>No release notes available for this version.</em></p>"
         sections.append(SECTION_TEMPLATE.format(
-            anchor=tag.lstrip("v").replace(".", "-") or "release",
-            tag=tag,
+            anchor=html.escape(tag.lstrip("v").replace(".", "-") or "release", quote=True),
+            tag=html.escape(tag, quote=True),
             pub_date=format_pub_date(rel.get("published_at")),
-            name=name,
+            name=html.escape(name, quote=True),
             body_html=body_html,
         ))
 
-    html = HTML_TEMPLATE.replace("{{SECTIONS}}", "\n".join(sections))
+    document = HTML_TEMPLATE.replace("{{SECTIONS}}", "\n".join(sections))
 
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(html, encoding="utf-8")
-    print(f"Wrote {output_path} ({len(html)} bytes, {len(releases)} releases)")
+    output_path.write_text(document, encoding="utf-8")
+    print(f"Wrote {output_path} ({len(document)} bytes, {len(releases)} releases)")
 
 
 if __name__ == "__main__":

@@ -43,17 +43,40 @@ enum OnboardingUpdateCheck {
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
-        let task = URLSession.shared.dataTask(with: request) { data, _, _ in
+        Task {
             let result: Result
-            if let data, let latest = parseLatestVersion(from: data),
+            if let data = try? await download(request), let latest = parseLatestVersion(from: data),
                versionIsNewer(latest, than: currentVersion) {
                 result = .updateAvailable(latest: latest)
             } else {
                 result = .upToDate
             }
-            DispatchQueue.main.async { completion(result) }
+            await MainActor.run { completion(result) }
         }
-        task.resume()
+    }
+
+    private static let bodyLimit = 256 * 1024
+
+    private final class HTTPSRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(request.url?.scheme?.lowercased() == "https" ? request : nil)
+        }
+    }
+
+    private static func download(_ request: URLRequest) async throws -> Data? {
+        guard request.url?.scheme?.lowercased() == "https" else { return nil }
+        let (bytes, response) = try await URLSession.shared.bytes(for: request, delegate: HTTPSRedirects())
+        defer { bytes.task.cancel() }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              response.expectedContentLength <= bodyLimit else { return nil }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < bodyLimit else { return nil }
+            data.append(byte)
+        }
+        return data
     }
 
     /// Extract the newest `<sparkle:shortVersionString>` from an
@@ -62,13 +85,12 @@ enum OnboardingUpdateCheck {
     /// take the first item we find rather than walking the whole list
     /// and sorting.
     static func parseLatestVersion(from data: Data) -> String? {
-        let doc: XMLDocument
-        do {
-            doc = try XMLDocument(data: data)
-        } catch {
-            return nil
-        }
-        guard let root = doc.rootElement(),
+        // Our feed is UTF-8. Reject DTDs before parsing, including internal
+        // entity declarations. Parse the same decoded text we inspected.
+        guard data.count <= bodyLimit, !data.contains(0),
+              data.range(of: Data("<!DOCTYPE".utf8)) == nil, let xml = String(data: data, encoding: .utf8),
+              let doc = try? XMLDocument(xmlString: xml, options: .nodeLoadExternalEntitiesNever),
+              let root = doc.rootElement(),
               let channel = root.elements(forName: "channel").first,
               let firstItem = channel.elements(forName: "item").first else {
             return nil
@@ -78,7 +100,10 @@ enum OnboardingUpdateCheck {
         // prefix on the element name, so `elements(forName:)` matches
         // by the full QName.
         let versionEl = firstItem.elements(forName: "sparkle:shortVersionString").first
-        return versionEl?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let version = versionEl?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              version.utf8.count <= 64,
+              version.wholeMatch(of: #/[0-9]+(\.[0-9]+){1,3}/#) != nil else { return nil }
+        return version
     }
 
     /// Semantic-ish version compare. Splits on `.`, treats each part as

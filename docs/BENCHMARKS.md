@@ -1,6 +1,8 @@
 # Terminal benchmarks
 
-With **ten separate processes**, Gastty used 8.83% of one core and Ghostty used 1.33% at the same 111 × 31 grid. With one process they used 1.05% and 1.18%. The clearest profiling opportunity is idle work when windows overlap.
+This historical baseline predates the idle rendering fix and the upgrade to Ghostty 1.4.0. See [Gastty performance](PERFORMANCE.md) for measurements after both changes.
+
+With **ten separate processes**, Gastty used 8.83% of one core and Ghostty used 1.33% at the same 111 × 31 grid. With one process they used 1.05% and 1.18%. These results prompted an investigation into idle work when windows overlap.
 
 ## Release baseline
 

@@ -349,12 +349,20 @@ struct Smoke {
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
         print("Invalid connection rejected before opening a tab")
 
+        let store = ConnectionStore.shared
+        let firstFolder = store.addFolder(name: "First")
+        let secondFolder = store.addFolder(name: "Second")
         for isConnection in [true, false] {
             var savedUser: String?
             if isConnection {
                 let fixture = SavedConnection(name: "Dev", host: "dev", user: "-bad", jumpHost: "gate,second",
                                               jumpUser: "sam", securityKeyID: "fixture.pub")
-                ConnectionEditor.present(over: window, editing: fixture) { connection, _ in
+                store.add(fixture, activeFolderID: firstFolder.id)
+                ConnectionEditor.present(over: window, editing: fixture) { connection, memberships, folderID in
+                    precondition(folderID == secondFolder.id)
+                    store.update(connection, workspaces: memberships, activeFolderID: folderID)
+                    precondition(store.folderID(for: connection.id) == secondFolder.id)
+                    store.remove(connection)
                     precondition(connection.securityKeyID == fixture.securityKeyID && connection.jumpHost == fixture.jumpHost)
                     savedUser = connection.user
                 }
@@ -373,6 +381,8 @@ struct Smoke {
             if isConnection {
                 sheet.contentView!.layoutSubtreeIfNeeded()
                 let picker = views.compactMap { $0 as? NSPopUpButton }.first { $0.selectedItem?.representedObject as? String == "fixture.pub" }!
+                let folder = views.compactMap { $0 as? NSPopUpButton }.first { $0.titleOfSelectedItem == "First" }!
+                folder.selectItem(withTitle: "Second")
                 let jump = fields.first { $0.stringValue == "gate,second" }!
                 for view in [picker, jump, error] as [NSView] {
                     precondition(!view.isHiddenOrHasHiddenAncestor && view.visibleRect.height >= view.bounds.height - 1)
@@ -398,9 +408,7 @@ struct Smoke {
         for inactive in bar.sessions.dropFirst() { bar.remove(session: inactive) }
         print("Restored tab ownership and scrolled re-grab passed")
 
-        let store = ConnectionStore.shared
-        store.addFolder(name: "First")
-        store.addFolder(name: "Second")
+        print("Connection editor read and changed workspace folder")
         let manager = ConnectionsWindowController()
         let outline = descendants(manager.window!.contentView!).compactMap { $0 as? NSOutlineView }.first!
         outline.selectRowIndexes([0], byExtendingSelection: false)
@@ -546,7 +554,7 @@ struct Smoke {
         let fresh = app.orderedWindows.first { $0 !== window && $0.windowController is TerminalWindowController }!
         let controller = fresh.windowController as! TerminalWindowController
         let initial = controller.tabBar.activeSession!.activeSurface
-        let commandPane = controller.addNewSession(command: "env /bin/sleep 10").activeSurface
+        let commandPane = controller.addNewSession(command: "env /bin/sleep 30").activeSurface
         waitForWindow(controller) { commandPane.presentation?.isFocused == true }
         precondition(commandPane.presentationCalls == (1, 0))
         precondition(initial.presentation?.isVisible == false && initial.presentation?.isFocused == false)
@@ -557,5 +565,27 @@ struct Smoke {
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         precondition(AppPersistence.load()?.windows.count == 2)
         print("Hidden window snapshot and closed window removal passed")
+
+        controller.activateTab(at: 0)
+        waitForWindow(controller) { ghostty_surface_needs_confirm_quit(commandPane.surface!) }
+        func requestClose(choosing action: String) {
+            fresh.makeKeyAndOrderFront(nil)
+            fresh.performClose(nil)
+            waitForWindow(controller) { fresh.attachedSheet?.isKeyWindow == true }
+            let buttons = descendants(fresh.attachedSheet!.contentView!).compactMap { $0 as? NSButton }
+            buttons.first { $0.title == action }!.performClick(nil)
+        }
+        requestClose(choosing: "Cancel")
+        waitForWindow(controller) { fresh.attachedSheet == nil }
+        precondition(fresh.isVisible && controller.sessionCount == 2)
+        requestClose(choosing: "Close")
+        waitForWindow(controller) { !fresh.isVisible && fresh.attachedSheet == nil }
+        print("Window close checked a background process and honored cancel and confirm")
+
+        window.close()
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        let saved = AppPersistence.load()!
+        precondition(saved.windows.count == 1 && saved.windows[0].sessions.count == 1)
+        print("Closing the last window preserved the layout through termination")
     }
 }

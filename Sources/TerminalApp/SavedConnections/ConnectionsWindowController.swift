@@ -223,8 +223,8 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
 
     @objc private func add(_ sender: Any?) {
         guard let window else { return }
-        ConnectionEditor.present(over: window, editing: nil) { conn, workspaces in
-            ConnectionStore.shared.add(conn, toWorkspaces: workspaces)
+        ConnectionEditor.present(over: window, editing: nil) { conn, workspaces, folderID in
+            ConnectionStore.shared.add(conn, toWorkspaces: workspaces, activeFolderID: folderID)
         }
     }
 
@@ -276,9 +276,8 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         guard let item = clicked ?? (outline.item(atRow: outline.selectedRow) as? RowItem) else { return }
         switch item.row {
         case .connection(let existing):
-            ConnectionEditor.present(over: window, editing: existing) { conn, workspaces in
-                ConnectionStore.shared.update(conn)
-                ConnectionStore.shared.setWorkspaces(workspaces, for: conn.id)
+            ConnectionEditor.present(over: window, editing: existing) { conn, workspaces, folderID in
+                ConnectionStore.shared.update(conn, workspaces: workspaces, activeFolderID: folderID)
             }
         case .folder(let folder):
             FolderNameEditor.present(over: window, existingName: folder.name) { name in
@@ -478,7 +477,7 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
             return []
         }
         let parts = payload.split(separator: ":", maxSplits: 1).map(String.init)
-        guard parts.count == 2, let _ = UUID(uuidString: parts[1]) else { return [] }
+        guard parts.count == 2, UUID(uuidString: parts[1]) != nil else { return [] }
         let kind = parts[0]
 
         // Folders can be reordered at root OR nested inside another folder.
@@ -598,14 +597,11 @@ final class ConnectionEditor: NSObject {
     private let credentialPicker = NSPopUpButton(frame: .zero, pullsDown: false)
 
     private let existing: SavedConnection?
-    /// Completion gets the edited connection plus the new set of
-    /// workspaces the user wants it to belong to. Caller handles the
-    /// store mutations — add vs update + setWorkspaces is the caller's
-    /// concern.
-    private let completion: (SavedConnection, Set<UUID>) -> Void
+    /// Returns the record, workspace memberships and active workspace folder.
+    private let completion: (SavedConnection, Set<UUID>, UUID?) -> Void
 
     private init(existing: SavedConnection?,
-                 completion: @escaping (SavedConnection, Set<UUID>) -> Void) {
+                 completion: @escaping (SavedConnection, Set<UUID>, UUID?) -> Void) {
         self.existing = existing
         self.completion = completion
         super.init()
@@ -614,7 +610,7 @@ final class ConnectionEditor: NSObject {
     /// Show a sheet to add (when `editing == nil`) or edit a connection.
     static func present(over parent: NSWindow,
                         editing existing: SavedConnection?,
-                        completion: @escaping (SavedConnection, Set<UUID>) -> Void) {
+                        completion: @escaping (SavedConnection, Set<UUID>, UUID?) -> Void) {
         let editor = ConnectionEditor(existing: existing, completion: completion)
         editor.show(over: parent)
     }
@@ -664,7 +660,7 @@ final class ConnectionEditor: NSObject {
         }
         compatibilityPicker.selectItem(withTitle: (existing?.compatibility ?? .auto).title)
         Self.popupRow(stack, label: "Compatibility", popup: compatibilityPicker)
-        configureFolderPopup(currentID: existing?.folderID)
+        configureFolderPopup(currentID: existing.flatMap { ConnectionStore.shared.folderID(for: $0.id) })
         Self.popupRow(stack, label: "Folder", popup: folderPopup)
 
         // "Jumphost" checkbox — marks THIS connection as available to be
@@ -756,7 +752,7 @@ final class ConnectionEditor: NSObject {
         connection.compatibility = compatibilityPicker.selectedItem?.representedObject as? SavedConnection.Compatibility
         connection.securityKeyID = securityKeyPicker.selectedItem?.representedObject as? String
         connection.credentialID = credentialPicker.selectedItem?.representedObject as? UUID
-        connection.folderID = folderPopup.selectedItem?.representedObject as? UUID
+        let folderID = folderPopup.selectedItem?.representedObject as? UUID
         connection.isJumphost = isJumphostCheckbox.state == .on
 
         if jumphostCheckbox.state == .on {
@@ -809,7 +805,7 @@ final class ConnectionEditor: NSObject {
             ? [WorkspaceStore.shared.activeID]
             : pickedWorkspaces
         parent.endSheet(sheet)
-        completion(connection, final)
+        completion(connection, final, folderID)
     }
 
     /// Build the "Workspaces" picker row — left-aligned label plus a
@@ -1020,7 +1016,6 @@ enum FolderNameEditor {
     }
 }
 
-
 // MARK: - Workspace badges cell
 
 /// Custom outline-view cell that renders a horizontal row of small SF
@@ -1069,4 +1064,3 @@ final class WorkspaceBadgesCellView: NSTableCellView {
         }
     }
 }
-

@@ -274,14 +274,22 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         informativeText: String,
         proceed: @escaping () -> Void
     ) {
-        let hasRunning = scope.contains { host in
-            guard let surface = host.surface else { return false }
-            return ghostty_surface_needs_confirm_quit(surface)
-        }
-        guard hasRunning, let window else {
+        guard needsCloseConfirmation(scope), let window else {
             proceed()
             return
         }
+        showCloseConfirmation(on: window, messageText: messageText, informativeText: informativeText, proceed: proceed)
+    }
+
+    private func needsCloseConfirmation(_ scope: [SurfaceHostView]) -> Bool {
+        scope.contains { host in
+            guard let surface = host.surface else { return false }
+            return ghostty_surface_needs_confirm_quit(surface)
+        }
+    }
+
+    private func showCloseConfirmation(on window: NSWindow, messageText: String, informativeText: String,
+                                       proceed: @escaping () -> Void) {
         let alert = NSAlert()
         alert.messageText = messageText
         alert.informativeText = informativeText
@@ -543,6 +551,20 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func windowDidDeminiaturize(_ notification: Notification) {
         syncSurfacePresentation()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // Closing the last tab has already confirmed its panes. Workspace
+        // changes and a confirmed window close use close() directly.
+        guard !tabBar.isEmpty else { return true }
+        guard sender.attachedSheet == nil else { return false }
+        let panes = tabBar.sessions.flatMap { $0.rootNode.allLeaves() }
+        guard needsCloseConfirmation(panes) else { return true }
+        showCloseConfirmation(on: sender, messageText: "Close Window?",
+                              informativeText: "Closing this window will stop running processes in all its tabs and panes.") {
+            sender.close()
+        }
+        return false
     }
 
     func windowWillClose(_ notification: Notification) {

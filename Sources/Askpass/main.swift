@@ -32,7 +32,9 @@ guard let name = env["GASTTY_PROMPT_PORT"], let secret = env["GASTTY_PROMPT_KEY"
 let key = SymmetricKey(data: data)
 guard let payload = try? request.encode(with: key) else { exit(1) }
 var answer: Unmanaged<CFData>?
-let status = CFMessagePortSendRequest(port, 1, payload as CFData, 3, 65, CFRunLoopMode.defaultMode.rawValue, &answer)
+let timeout = env["GASTTY_PROMPT_TIMEOUT"].flatMap(TimeInterval.init) ?? 60
+guard timeout > 0, timeout <= 120 else { exit(1) }
+let status = CFMessagePortSendRequest(port, 1, payload as CFData, 3, timeout + 5, CFRunLoopMode.defaultMode.rawValue, &answer)
 guard status == kCFMessagePortSuccess, let bytes = answer?.takeRetainedValue(),
       let reply = try? AskpassMessage.decode(bytes as Data, with: key, reply: true),
       reply.id == request.id, !reply.cancelled, !reply.text.contains(where: \.isNewline) else { exit(1) }

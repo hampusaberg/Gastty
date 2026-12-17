@@ -31,7 +31,7 @@ for shell in ash bash dash tcsh fish; do
         -p 127.0.0.1::22 -e PUBLIC_KEY="$(cat bootstrap.pub)" "gastty-key-test-$base:$network" "$shell")
     port=$(docker port "$container" 22/tcp | cut -d: -f2)
     for ((i=0;i<80;i++)); do
-        if docker logs "$container" 2>&1 | grep -q 'Server listening'; then break; fi
+        if docker logs "$container" 2>&1 | grep 'Server listening' >/dev/null; then break; fi
         sleep 0.1
     done
     echo "[127.0.0.1]:$port $(docker exec "$container" cat /etc/ssh/ssh_host_ed25519_key.pub)" > known_hosts
@@ -48,7 +48,7 @@ for shell in ash bash dash tcsh fish; do
         grep -q "different comment" .ssh/authorized_keys'
     docker exec "$container" sh -ec 'cd /home/tester/.ssh
         sed -i "s/^ssh-ed25519/restrict ssh-ed25519/" authorized_keys'
-    ./install "$port" bootstrap primary | grep -q 'Already present'
+    ./install "$port" bootstrap primary | grep 'Already present' >/dev/null
     docker exec "$container" sh -ec 'cd /home/tester/.ssh
         test "$(grep -c ssh-ed25519 authorized_keys)" -eq 2
         mv authorized_keys original; ln -s original authorized_keys'

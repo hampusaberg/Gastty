@@ -5,6 +5,10 @@ ssh_bin=${GASTTY_SSH_BIN:-ssh}
 unset GASTTY_SSH_BIN
 mode=$1
 shift
+if [[ $mode == jump ]]; then
+    ssh_bin=$1
+    shift
+fi
 features=,${GHOSTTY_SHELL_FEATURES-},
 if [[ $mode == shell && $features != *,ssh-env,* && $features != *,ssh-terminfo,* ]]; then
     exec "$ssh_bin" "$@"
@@ -23,11 +27,11 @@ if [[ -n ${GASTTY_PROMPT_PORT-} && -n ${GASTTY_PROMPT_KEY-} && -n ${SSH_ASKPASS-
     esac
     native_askpass=$SSH_ASKPASS
 fi
-if [[ $mode != shell || $features == *,ssh-env,* ]]; then
+if [[ $mode != jump && ( $mode != shell || $features == *,ssh-env,* ) ]]; then
     export COLORTERM=truecolor
     options+=(-o 'SendEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION')
 fi
-if [[ $mode == xterm || ( $mode == shell && $features != *,ssh-terminfo,* ) || ! -t 0 ]]; then
+if [[ $mode == jump || $mode == xterm || ( $mode == shell && $features != *,ssh-terminfo,* ) || ! -t 0 ]]; then
     exec "$ssh_bin" "${options[@]}" "$@"
 fi
 
@@ -103,7 +107,7 @@ if [[ $mode != install && ! -L $cache && -f $entry && ! -L $entry ]] &&
     [[ $term == xterm-ghostty ]] && export TERM=xterm-ghostty
     exec "$ssh_bin" "${options[@]}" "$@"
 fi
-if [[ $OPTIND != $# ]]; then
+if (( OPTIND != $# )); then
     exec "$ssh_bin" "${options[@]}" "$@"
 fi
 
@@ -126,7 +130,7 @@ default_control_path() {
 Host *
 Include /etc/ssh/ssh_config" ;;
         *)  [[ $config == /* ]] || config="$PWD/$config"
-            [[ $config != *$'\n'* && $config != *'"'* && $config != *'\'* ]] || return 1
+            [[ $config != *$'\n'* && $config != *'"'* && $config != *\\* ]] || return 1
             include="Include \"$config\"" ;;
     esac
     # OpenSSH rereads the file for Match final and canonicalization.
@@ -179,7 +183,10 @@ fi
 # Keep this on one line for csh. Some older tic versions return success
 # despite a write error, so confirm the result when infocmp is available.
 setup='exec 2>/dev/null; infocmp xterm-ghostty >/dev/null || '
+# The remote shell expands HOME.
+# shellcheck disable=SC2016
 setup+='{ command -v tic >/dev/null && mkdir -p "$HOME/.terminfo" && '
+# shellcheck disable=SC2016
 setup+='tic -x -o "$HOME/.terminfo" - >/dev/null && '
 setup+='if command -v infocmp >/dev/null; then infocmp xterm-ghostty >/dev/null; fi; }'
 setup+=' && printf %s%s gastty-terminfo- ok'

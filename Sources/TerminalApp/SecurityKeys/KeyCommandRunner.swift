@@ -10,7 +10,7 @@ struct KeyToolResult {
 /// even an inherited pipe in a grandchild cannot strand the window on cancellation.
 struct KeyCommandRunner {
     func run(_ executable: String, _ args: [String], input: String = "", timeout: TimeInterval = 10,
-             environment: [String: String] = [:], onStart: (@MainActor (Int32) -> Void)? = nil) async throws -> KeyToolResult {
+             environment: [String: String] = [:], onStart: (@Sendable (Int32) -> Void)? = nil) async throws -> KeyToolResult {
         let task = Process(), stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         task.executableURL = URL(fileURLWithPath: executable)
         task.arguments = args
@@ -36,7 +36,7 @@ struct KeyCommandRunner {
         }
         try Task.checkCancellation()
         try task.run()
-        await onStart?(task.processIdentifier)
+        onStart?(task.processIdentifier)
         defer {
             try? writer.close()
             if task.isRunning {
@@ -55,8 +55,9 @@ struct KeyCommandRunner {
             guard ProcessInfo.processInfo.systemUptime < deadline else { throw KeyFailure("Command timed out.") }
             if !pending.isEmpty {
                 let sent = pending.withUnsafeBytes { write(writer.fileDescriptor, $0.baseAddress, $0.count) }
-                if sent > 0 { pending.removeFirst(sent) }
-                else if errno != EAGAIN && errno != EINTR { pending.removeAll() }
+                if sent > 0 {
+                    pending.removeFirst(sent)
+                } else if errno != EAGAIN && errno != EINTR { pending.removeAll() }
             }
             if pending.isEmpty && !closed { try writer.close(); closed = true }
             let outDone = try drain(stdout, &output), errDone = try drain(stderr, &error)
