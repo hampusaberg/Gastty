@@ -84,7 +84,12 @@ struct KeyIdentity: Identifiable, Hashable {
     }
     var label: String { (id as NSString).deletingPathExtension.replacingOccurrences(of: "/", with: "-") }
     var file: String { key.isFIDO ? url.deletingPathExtension().path : url.path }
-    var usesYubicoProvider: Bool { id.hasPrefix("YKCS11-") }
+    var usesYubicoProvider: Bool { url.lastPathComponent.hasPrefix("YKCS11-") }
+    var pivSlot: String? {
+        let parts = url.lastPathComponent.split(separator: "-", maxSplits: 2)
+        guard !key.isFIDO, parts.count == 3, ["PIV", "YKCS11"].contains(parts[0]) else { return nil }
+        return parts[1].lowercased()
+    }
     var ssh: String? {
         if key.isFIDO {
             guard FileManager.default.fileExists(atPath: file) else { return nil }
@@ -95,7 +100,7 @@ struct KeyIdentity: Identifiable, Hashable {
     }
     var args: [String] {
         let library = usesYubicoProvider ? KeyTools.yubicoProvider : KeyTools.appleProvider
-        let provider = key.isFIDO ? [] : ["-o", "PKCS11Provider=" + (library ?? KeyTools.appleProvider)]
+        let provider = key.isFIDO ? [] : ["-o", "PKCS11Provider=" + (library ?? "none")]
         return provider + ["-i", file, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]
     }
 
@@ -109,28 +114,34 @@ struct KeyIdentity: Identifiable, Hashable {
             .appendingPathComponent("Security Keys")
     }
 
-    static func prepare() throws {
+    static func remember(_ key: SSHPublicKey, slot: String, selector: String?, yubico: Bool = false,
+                         in directory: URL = directory) throws {
+        guard ["9a", "9c", "9d", "9e"].contains(slot) else { throw KeyFailure("Invalid PIV slot.") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-    }
-
-    static func remember(_ key: SSHPublicKey, slot: String, selector: String?) throws {
-        try prepare()
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { throw KeyFailure("Cannot open the Security Keys directory safely.") }
+        defer { close(fd) }
         let suffix = key.fingerprint.prefix(12).replacingOccurrences(of: "/", with: "_")
-        let prefix = "PIV"
+        let prefix = yubico ? "YKCS11" : "PIV"
         let url = directory.appendingPathComponent("\(prefix)-\(slot)-\(suffix).pub")
-        let comment = selector.map { " CTK-" + $0 } ?? ""
-        try (key.line + comment + "\n").write(to: url, atomically: true, encoding: .utf8)
+        let comment = yubico ? "" : selector.map { " CTK-" + $0 } ?? ""
+        try PrivateStorage.write(Data((key.line + comment + "\n").utf8), to: url)
     }
 
-    static func load() -> [KeyIdentity] {
+    static func load(from directory: URL = directory) -> [KeyIdentity] {
         let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         let contents = (files ?? []).flatMap { item -> [URL] in
             guard item.lastPathComponent.hasPrefix("Resident-") else { return [item] }
             return (try? FileManager.default.contentsOfDirectory(at: item, includingPropertiesForKeys: nil)) ?? []
         }
         return contents.compactMap { url -> KeyIdentity? in
-            guard url.pathExtension == "pub", let text = try? String(contentsOf: url, encoding: .utf8),
+            guard url.pathExtension == "pub" else { return nil }
+            if url.deletingLastPathComponent().path == directory.path,
+               url.lastPathComponent.hasPrefix("PIV-") || url.lastPathComponent.hasPrefix("YKCS11-") {
+                PrivateStorage.restrict(url, privateReference: true)
+            }
+            guard let text = try? String(contentsOf: url, encoding: .utf8),
                   let key = SSHPublicKey(text) else { return nil }
             let last = text.split(whereSeparator: \.isWhitespace).last ?? ""
             let selector = last.hasPrefix("CTK-") && last.count == 44 && last.dropFirst(4).allSatisfy(\.isHexDigit)

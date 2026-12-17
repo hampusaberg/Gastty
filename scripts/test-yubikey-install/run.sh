@@ -16,7 +16,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 docker network create "$network" >/dev/null
-swiftc ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$tmp/install"
+swiftc ../../Sources/TerminalApp/Persistence/PrivateStorage.swift \
+    ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$tmp/install"
 for base in alpine:3.21 debian:bookworm-slim; do
     docker build -q --build-arg BASE="$base" -t "gastty-key-test-${base%%:*}:$network" .
 done

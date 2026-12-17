@@ -26,8 +26,9 @@ enum PrivateStorage {
     }
 
     /// Best effort for existing state. A read-only file should still load.
-    static func restrict(_ url: URL, directory: Bool = false) {
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+    static func restrict(_ url: URL, directory: Bool = false, privateReference: Bool = false) {
+        let noFollow = privateReference ? O_NOFOLLOW_ANY : O_NOFOLLOW
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | noFollow | O_NONBLOCK)
         guard fd >= 0 else { return }
         defer { close(fd) }
         var info = stat()
@@ -35,7 +36,9 @@ enum PrivateStorage {
         let type = info.st_mode & S_IFMT
         guard directory ? type == S_IFDIR : (type == S_IFREG && info.st_nlink == 1) else { return }
         let mode: mode_t = directory ? 0o700 : 0o600
-        if info.st_mode & 0o077 != 0 { fchmod(fd, info.st_mode & mode) }
+        if privateReference {
+            if info.st_mode & 0o7777 != mode { fchmod(fd, mode) }
+        } else if info.st_mode & 0o077 != 0 { fchmod(fd, info.st_mode & mode) }
     }
 
     static func read(_ url: URL) throws -> Data {
