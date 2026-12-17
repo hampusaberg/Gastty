@@ -326,7 +326,7 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         titleField.isSelectable = false
         titleField.drawsBackground = false
         titleField.isBordered = false
-        window?.makeFirstResponder(tabBar?.activeSession?.surfaceView)
+        window?.makeFirstResponder(tabBar?.activeSession?.activeSurface)
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {

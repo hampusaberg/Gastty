@@ -240,6 +240,24 @@ final class SecurityKeyTests: XCTestCase {
         XCTAssertEqual(try target.jumpArguments(nil, identities: []), [])
     }
 
+    func testRunnerDrainsBothPipesAndWaitsForExitAfterEOF() async throws {
+        let input = String(repeating: "abc", count: 100_000)
+        let result = try await KeyCommandRunner().run("/bin/sh", ["-c", "cat; printf err >&2; exec 1>&- 2>&-; sleep 0.05; exit 7"],
+                                                      input: input)
+        XCTAssertEqual(result.status, 7)
+        XCTAssertEqual(result.output, input)
+        XCTAssertEqual(result.error, "err")
+    }
+
+    func testRunnerEnforcesOutputLimit() async throws {
+        do {
+            _ = try await KeyCommandRunner().run("/usr/bin/yes", [])
+            XCTFail()
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("exceeded"))
+        }
+    }
+
     func testProcessSafety() async throws {
         let result = try await KeyCommandRunner().run("/bin/sh", ["-c", "exec 0<&-; echo out; echo err >&2"], input: String(repeating: "a", count: 200000))
         XCTAssertEqual(result.output, "out\n")

@@ -119,8 +119,6 @@ final class Session {
         }
     }
 
-    var surfaceView: SurfaceHostView { activeSurface }
-
     func renderTreeView() -> NSView {
         rootNode.displayedRoot(zooming: isZoomed ? activeSurface : nil).render()
     }

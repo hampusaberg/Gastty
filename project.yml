@@ -105,17 +105,11 @@ targets:
           - "-framework"
           - Metal
           - "-framework"
-          - MetalKit
-          - "-framework"
-          - MetalPerformanceShaders
-          - "-framework"
           - QuartzCore
           - "-framework"
           - AppKit
           - "-framework"
           - CoreText
-          - "-framework"
-          - UniformTypeIdentifiers
           - "-framework"
           - UserNotifications
         FRAMEWORK_SEARCH_PATHS:

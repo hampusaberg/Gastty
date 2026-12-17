@@ -32,6 +32,8 @@ struct KeyCommandRunner {
             } else if count < 0 && errno != EAGAIN && errno != EINTR { throw POSIXError(.EIO) }
             return count == 0
         }
+        let wake = Pipe()
+        task.terminationHandler = { _ in try? wake.fileHandleForWriting.write(contentsOf: Data([1])) }
         try Task.checkCancellation()
         try task.run()
         onStart?(task.processIdentifier)
@@ -58,9 +60,35 @@ struct KeyCommandRunner {
             if pending.isEmpty && !closed { try writer.close(); closed = true }
             let outDone = try drain(stdout, &output), errDone = try drain(stderr, &error)
             if outDone && errDone && !task.isRunning { break }
-            try await Task.sleep(nanoseconds: 5_000_000)
+            var descriptors = [pollfd(fd: wake.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)]
+            if !outDone { descriptors.append(pollfd(fd: stdout.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)) }
+            if !errDone { descriptors.append(pollfd(fd: stderr.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)) }
+            if !closed { descriptors.append(pollfd(fd: writer.fileDescriptor, events: Int16(POLLOUT), revents: 0)) }
+            try await wait(for: descriptors, wake: wake, until: deadline)
         }
         return KeyToolResult(status: task.terminationStatus, output: String(decoding: output, as: UTF8.self),
                              error: String(decoding: error, as: UTF8.self))
+    }
+
+    private func wait(for descriptors: [pollfd], wake: Pipe, until deadline: TimeInterval) async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                DispatchQueue.global().async {
+                    var fds = descriptors
+                    let remaining = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+                    let timeout = Int32(min(Double(Int32.max), ceil(remaining * 1000)))
+                    if poll(&fds, nfds_t(fds.count), timeout) < 0 && errno != EINTR {
+                        continuation.resume(throwing: POSIXError(.EIO))
+                        return
+                    }
+                    if fds[0].revents & Int16(POLLIN) != 0 {
+                        _ = try? wake.fileHandleForReading.read(upToCount: 1)
+                    }
+                    continuation.resume()
+                }
+            }
+        } onCancel: {
+            try? wake.fileHandleForWriting.write(contentsOf: Data([1]))
+        }
     }
 }

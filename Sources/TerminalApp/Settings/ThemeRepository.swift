@@ -15,14 +15,14 @@ enum ThemeRepository {
                                      accent: nil)
     }
 
-    static func allThemes() -> [String] {
+    static let allThemes: [String] = {
         guard let dir = themesDirectoryPath else { return [] }
         let fm = FileManager.default
         let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
         return names
             .filter { !$0.hasPrefix(".") }
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    }
+    }()
 
     static func colors(for theme: String) -> Colors {
         if let cached = cache[theme] { return cached }

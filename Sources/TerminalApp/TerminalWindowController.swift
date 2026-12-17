@@ -217,7 +217,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func activateTab(at index: Int) { tabBar.activate(index: index) }
-    func activateLastTab() { tabBar.activate(index: tabBar.count - 1) }
     var sessionCount: Int { tabBar.count }
 
     func applyLayout(_ layout: LayoutPreference, density: SidebarRowDensity) {
@@ -504,7 +503,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         window.backgroundColor = chromeColor
         window.hasShadow = true
 
-        window.appearance = NSAppearance(named: isLight(themeBg) ? .aqua : .darkAqua)
+        let appearance: NSAppearance.Name = isLight(themeBg) ? .aqua : .darkAqua
+        if window.appearance?.name != appearance { window.appearance = NSAppearance(named: appearance) }
 
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             tintNavigation()

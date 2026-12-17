@@ -35,9 +35,9 @@ done < "$objects/Gastty.LinkFileList"
 archive=$(plutil -extract AvailableLibraries.0.LibraryPath raw -o - Frameworks/GhosttyKit.xcframework/Info.plist)
 swiftc -parse-as-library -module-name Smoke -target "$arch-apple-macosx13.0" \
   -I "$products" -I "$products/include" -F "$products" \
-  -framework Sparkle -framework Carbon -framework Metal -framework MetalKit \
-  -framework MetalPerformanceShaders -framework QuartzCore -framework AppKit \
-  -framework CoreText -framework UniformTypeIdentifiers -framework UserNotifications \
+  -framework Sparkle -framework Carbon -framework Metal \
+  -framework QuartzCore -framework AppKit \
+  -framework CoreText -framework UserNotifications \
   -lc++ -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   scripts/AppKitSmoke.swift "${inputs[@]}" "$products/$archive" \
   -o "$app/MacOS/Gastty"

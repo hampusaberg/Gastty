@@ -113,7 +113,7 @@ final class ThemeBrowserController: NSWindowController,
 
     private func loadData(allowDefault: Bool) {
         var rows = allowDefault ? [Self.defaultThemeRow] : []
-        rows.append(contentsOf: ThemeRepository.allThemes())
+        rows.append(contentsOf: ThemeRepository.allThemes)
         allRows = rows
         filteredRows = rows
         tableView.reloadData()
