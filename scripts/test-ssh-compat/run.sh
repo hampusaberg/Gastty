@@ -24,7 +24,8 @@ mkdir "$TEST_HOME/.ssh"
 ln -s "$RESOURCES/terminfo" "$TEST_HOME/terminfo"
 ssh-keygen -q -t ed25519 -N '' -f "$TEST_HOME/test user's key"
 cp "$RESOURCES/gastty-ssh" "$TEST_HOME/"
-swiftc ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$TEST_HOME/saved"
+swiftc ../../Sources/TerminalApp/SSHModels/{DropPaths,PortForward,SFTPUpload,SSHService}.swift ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift \
+    ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$TEST_HOME/saved"
 # Isolate the user's SSH config and log setup attempts separately from logins.
 cat > "$TEST_HOME/ssh" <<'SH'
 #!/bin/bash
@@ -144,6 +145,8 @@ start password debian bash password
 start password-separate debian bash password
 start local-command alpine ash
 cat >> "$TEST_HOME/.ssh/config" <<CONFIG
+Host debian
+  ClearAllForwardings yes
 Host master
   ControlMaster yes
 Host shared
@@ -213,6 +216,10 @@ docker exec -i -e TERM=xterm -e GHOSTTY_SHELL_FEATURES=ssh-env,ssh-terminfo \
         source -; and __ghostty_setup; and functions -q ssh; and ssh -V
     ' < "$RESOURCES/ghostty/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish" >/dev/null 2>&1
 echo "PASS fish used system ssh without launcher"
+"$TEST_HOME/saved" fish drop "$TEST_HOME/expected" |
+    docker exec -i "$(cat "$TEST_HOME/fish.id")" fish --no-config > "$TEST_HOME/actual"
+cmp "$TEST_HOME/expected" "$TEST_HOME/actual"
+echo "PASS quoted paths in fish"
 
 # An explicit remote command must run exactly once and keep its stdin.
 result=$(printf 'input\n' | HOME="$TEST_HOME" PATH="$TEST_HOME:$PATH" \
@@ -220,13 +227,19 @@ result=$(printf 'input\n' | HOME="$TEST_HOME" PATH="$TEST_HOME:$PATH" \
     shell debian 'cat; echo once >> count; wc -l < count')
 [[ $result == $'input\n1' && ! -s $TEST_HOME/probes ]]
 echo "PASS remote command and stdin"
+/usr/bin/python3 tunnel.py "$TEST_HOME/saved"
+"$TEST_HOME/saved" debian exercise
+docker exec "$(cat "$TEST_HOME/debian.id")" sh -c 'test "$(cat "/home/tester/quote '\'' [*] 雪")" = replacement'
+echo "PASS SFTP literal name, refused overwrite and atomic replacement"
 /usr/bin/expect regressions.exp "${stale_hosts[@]}"
 login alpine xterm xterm-256color 0
 for host in alpine debian bash3 old oldzsh dash tcsh; do
     login "$host" auto xterm-ghostty 1
     login "$host" shell xterm-ghostty 0
 done
-login fish shell xterm-ghostty 1 -L 10211:localhost:22 -o ClearAllForwardings=yes
+login fish shell xterm-ghostty 1 -L 127.0.0.1:10211:localhost:22 -o ClearAllForwardings=no
+grep -q 'ClearAllForwardings=yes .*ClearAllForwardings=no .*fish .*gastty-terminfo-' "$TEST_HOME/calls"
+echo "PASS terminfo probe disables forwarding before login options"
 login fish auto xterm-ghostty 0
 login debian shell xterm-ghostty 0 -D 1080 -R 10210:localhost:22 -o ClearAllForwardings=yes -t
 login debian command xterm-ghostty 0

@@ -175,7 +175,7 @@ struct Smoke {
 
         // Type the test script's filename through the isolated surface.
         let surface = host.surface!
-        func viewport() -> String {
+        func viewport(_ surface: ghostty_surface_t = surface) -> String {
             var selection = ghostty_selection_s()
             selection.top_left.tag = GHOSTTY_POINT_VIEWPORT
             selection.top_left.coord = GHOSTTY_POINT_COORD_TOP_LEFT
@@ -263,7 +263,9 @@ struct Smoke {
             if !app.isActive { app.activate(ignoringOtherApps: true) }
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(host)
+            // AppKit may restore key status on a later turn after sheet dismissal.
             waitForWindow { window.isKeyWindow && window.firstResponder === host }
+            precondition(window.isKeyWindow && window.firstResponder === host, "No focused surface for \(operation)")
             var decision: Bool?
             GhosttyRuntime.confirmClipboard(on: host, operation: operation) { decision = $0 }
             guard let sheet = window.attachedSheet else { fatalError("Missing sheet for \(operation)") }
@@ -511,6 +513,40 @@ struct Smoke {
         print("Invalid connection rejected before opening a tab")
 
         let store = ConnectionStore.shared
+        var fixture = SavedConnection(name: "Fixture", host: "lost.invalid", user: "fixture")
+        fixture.tabColor = .purple
+        store.add(fixture)
+        wc.openConnection(fixture)
+        let lost = bar.activeSession!
+        let retained = lost.activeSurface
+        waitForWindow { retained.disconnected || bar.activeSession !== lost }
+        precondition(retained.disconnected && retained.surface != nil)
+        let lostTab = descendants(bar).compactMap { $0 as? TabItemView }.first { $0.session === lost }!
+        precondition(lost.tabColor == .purple && lostTab.indicators.toolTip?.contains("SSH disconnected") == true)
+        precondition(!retained.validateMenuItem(menu.first { $0.title == "Paste" }!))
+        let messages = descendants(retained).compactMap { ($0 as? NSTextField)?.stringValue }
+        precondition(messages.contains("Disconnected (exit 255)"), "Unexpected status: \(messages)")
+        retained.flagsChanged(with: flags)
+        lost.title = "someone@other.invalid"
+        fixture.host = "clean.invalid"
+        store.update(fixture)
+        retained.reconnectSSH(nil)
+        precondition(lost.activeSurface !== retained && lost.activeSurface.launch?.connection.host == "clean.invalid")
+        precondition(lost.tabColor == .purple && lostTab.indicators.toolTip?.contains("SSH disconnected") != true)
+        waitForWindow { bar.activeSession !== lost }
+        store.removeFromAllWorkspaces(fixture)
+        print("SSH retained exit 255, resolved a fresh UUID target and closed on exit 0")
+        wc.activateTab(at: 0)
+        window.makeFirstResponder(host)
+        host.showSnippets(nil)
+        waitForWindow { window.attachedSheet?.isKeyWindow == true }
+        let snippetViews = descendants(window.attachedSheet!.contentView!)
+        let snippetFields = snippetViews.compactMap { $0 as? NSTextField }.filter(\.isEditable)
+        snippetFields.first { $0.placeholderString == "Name" }!.stringValue = "Fixture"
+        snippetFields.first { $0.placeholderString?.contains("Single-line") == true }!.stringValue = "echo SNIPPET-INSERTED"
+        snippetViews.compactMap { $0 as? NSButton }.first { $0.title == "Insert" }!.performClick(nil)
+        waitForWindow { window.attachedSheet == nil && viewport().contains("SNIPPET-INSERTED") }
+        print("Snippet picker inserted into the original pane")
         let firstFolder = store.addFolder(name: "First")
         let secondFolder = store.addFolder(name: "Second")
         for isConnection in [true, false] {
@@ -521,6 +557,7 @@ struct Smoke {
                 store.add(fixture, activeFolderID: firstFolder.id)
                 ConnectionEditor.present(over: window, editing: fixture) { connection, memberships, folderID in
                     precondition(folderID == secondFolder.id && connection.tabColor == .red)
+                    precondition(connection.forwards == [PortForward(kind: .dynamic, port: 1080)])
                     store.update(connection, workspaces: memberships, activeFolderID: folderID)
                     precondition(store.folderID(for: connection.id) == secondFolder.id)
                     store.remove(connection)
@@ -532,6 +569,24 @@ struct Smoke {
             }
             let sheet = window.attachedSheet!
             let views = descendants(sheet.contentView!)
+            if isConnection {
+                let showForwards = views.compactMap { $0 as? NSButton }.first { $0.title.hasPrefix("Port Forwards") }!
+                showForwards.performClick(nil)
+                waitForWindow { sheet.attachedSheet?.isKeyWindow == true }
+                let editor = sheet.attachedSheet!
+                let controls = descendants(editor.contentView!)
+                let popup = controls.compactMap { $0 as? NSPopUpButton }.first { $0.titleOfSelectedItem == PortForward.Kind.local.title }!
+                popup.selectItem(withTitle: PortForward.Kind.dynamic.title)
+                app.sendAction(popup.action!, to: popup.target, from: popup)
+                let listen = controls.compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == "Listen port" }!
+                listen.stringValue = "1080"
+                let buttons = controls.compactMap { $0 as? NSButton }
+                buttons.first { $0.title == "Add or Update" }!.performClick(nil)
+                precondition(showForwards.title.contains("(1)"))
+                buttons.first { $0.title == "Done" }!.performClick(nil)
+                waitForWindow { sheet.attachedSheet == nil }
+                print("Port forward editor added a loopback SOCKS listener to the draft")
+            }
             let fields = views.compactMap { $0 as? NSTextField }
             let user = fields.first { $0.isEditable && $0.stringValue == (isConnection ? "-bad" : NSUserName()) }!
             let save = views.compactMap { $0 as? NSButton }.first { $0.title == (isConnection ? "Save" : "Add") }!
@@ -604,7 +659,78 @@ struct Smoke {
         precondition(window.firstResponder === second)
         precondition(host.presentation?.isVisible == true && host.presentation?.isFocused == false)
         precondition(second.presentation?.isFocused == true)
+        waitForWindow { !viewport(second.surface!).isEmpty && session.canBroadcast }
+        second.toggleBroadcast(nil)
+        precondition(second.broadcastPeers == [host] && host.broadcastBadge != nil)
+        host.toggleReadOnly(nil)
+        waitForWindow { host.isReadOnly }
+        precondition(!host.acceptsInput && !session.broadcasting && !session.canBroadcast)
+        precondition(second.broadcastPeers.isEmpty && host.broadcastBadge == nil && second.broadcastBadge == nil)
+        host.toggleReadOnly(nil)
+        waitForWindow { !host.isReadOnly && session.canBroadcast }
+        second.toggleBroadcast(nil)
+        precondition(session.broadcasting)
+        // Exercise libghostty's actual PTY password detection and action callback.
+        try! second.insert(Snippet(name: "No echo", command: "stty icanon -echo; sleep 1; stty echo; echo ECHO-$((7*7))", run: true))
+        waitForWindow { second.requestsSecureInput }
+        precondition(!session.broadcasting && host.broadcastBadge == nil && second.broadcastBadge == nil)
+        second.toggleBroadcast(nil)
+        precondition(!session.broadcasting && second.broadcastPeers.isEmpty)
+        waitForWindow { !second.requestsSecureInput && viewport(second.surface!).contains("ECHO-49") }
+        precondition(!session.broadcasting)
+        print("PTY secure input stopped broadcast and blocked re-enabling until echo returned")
+        // Change the peer's TTY after blur, when Ghostty can suspend password polling.
+        let delayed = "sleep 0.5; stty icanon -echo; sleep 1; stty echo; echo PEER-$((7*8))"
+        try! second.insert(Snippet(name: "Delayed password", command: delayed, run: true))
+        window.makeFirstResponder(host)
+        waitForWindow { host.presentation?.isFocused == true && !second.safeToMirror }
+        let broadcastItem = menu.first { $0.title == "Broadcast Input to Tab" }!
+        precondition(!host.validateMenuItem(broadcastItem) && !session.canBroadcast)
+        host.toggleBroadcast(nil)
+        precondition(!session.broadcasting)
+        window.makeFirstResponder(second)
+        waitForWindow { viewport(second.surface!).contains("PEER-56") && session.canBroadcast }
+        print("Read-only and unfocused password panes blocked broadcasting")
+        for (index, text) in ["blockedLF\n", "blockedESC\u{1b}"].enumerated() {
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(second)
+            waitForWindow { window.isKeyWindow && window.firstResponder === second }
+            second.toggleBroadcast(nil)
+            board.clearContents()
+            precondition(board.setString(text, forType: .string))
+            second.paste(nil)
+            waitForWindow { window.attachedSheet?.isKeyWindow == true }
+            let prompt = window.attachedSheet!
+            precondition(descendants(prompt.contentView!).compactMap { $0 as? NSTextField }
+                .contains { $0.stringValue == "Paste into all 2 terminals?" })
+            if index == 0 {
+                window.endSheet(prompt, returnCode: .alertFirstButtonReturn)
+                second.toggleBroadcast(nil)
+            } else {
+                host.requestsSecureInput = true
+                precondition(!session.broadcasting && !session.canBroadcast)
+                window.endSheet(prompt, returnCode: .alertSecondButtonReturn)
+                host.requestsSecureInput = false
+            }
+            waitForWindow { window.attachedSheet == nil }
+        }
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { window.isKeyWindow }
+        precondition(!viewport().contains("blocked") && !viewport(second.surface!).contains("blocked"))
+        print("Broadcast confirmed newline and escape pastes and invalidated approval after a secure peer")
+        window.makeFirstResponder(second)
+        second.toggleBroadcast(nil)
+        board.clearContents()
+        precondition(board.setString("mirrortest", forType: .string))
+        second.paste(nil)
+        second.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                              timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                              characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7)!)
+        waitForWindow { viewport().contains("mirrortestx") && viewport(second.surface!).contains("mirrortestx") }
+        print("Broadcast mirrored text paste and a physical key")
         let other = wc.addNewSession(title: "Other")
+        precondition(!session.broadcasting && host.broadcastBadge == nil && second.broadcastBadge == nil)
+        print("Tab change disabled broadcast and removed both indicators")
         precondition(other.activeSurface.presentationCalls == (1, 0), "New tab should register focus once")
         precondition(host.window == nil)
         precondition([host, second].allSatisfy { $0.presentation?.isVisible == false && $0.presentation?.isFocused == false })
@@ -727,8 +853,22 @@ struct Smoke {
         print("Immediate command tab received focus once and left the initial pane hidden")
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         precondition(AppPersistence.load()?.windows.count == 3)
+        let tunnels = TunnelRegistry.shared
+        var route = SavedConnection(name: "Fixture", host: "tunnel.invalid", user: "fixture")
+        route.forwards = [PortForward(kind: .dynamic, port: 1080)]
+        try! tunnels.start(route, window: owned)
+        try! tunnels.start(route, window: window)
+        let pidFile = NSHomeDirectory() + "/tunnel-pids"
+        waitForWindow { (try? String(contentsOfFile: pidFile, encoding: .utf8).hasSuffix("\n")) == true }
+        let pids = try! String(contentsOfFile: pidFile, encoding: .utf8).split(whereSeparator: { $0.isWhitespace })
+            .compactMap { Int32($0) }
+        precondition(pids.count == 2 && getpgid(pids[1]) == pids[0])
         owned.close()
+        precondition(tunnels.isRunning(route.id))
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        waitForWindow { kill(-pids[0], 0) == -1 && errno == ESRCH }
+        precondition(tunnels.isEmpty)
+        print("Shared tunnel survived owner window close and quit killed its TERM-resistant group")
         precondition(AppPersistence.load()?.windows.count == 2)
         print("Hidden window snapshot and closed window removal passed")
 

@@ -18,7 +18,7 @@ enum TerminalContent {
         return url
     }
 
-    static func pastePreview(_ text: String) -> String {
+    static func pastePreview(_ text: String, limit: Int = 160) -> String {
         var preview = ""
         for scalar in text.unicodeScalars {
             let visible: String
@@ -28,13 +28,14 @@ enum TerminalContent {
             case "\t": visible = "\\t"
             case "\\": visible = "\\\\"
             default:
-                if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) {
+                if scalar.properties.isBidiControl || CharacterSet.controlCharacters.contains(scalar)
+                    || CharacterSet.newlines.contains(scalar) {
                     visible = "\\u{\(String(scalar.value, radix: 16))}"
                 } else {
                     visible = String(scalar)
                 }
             }
-            if preview.utf8.count + visible.utf8.count > 160 { return preview + "…" }
+            if preview.utf8.count + visible.utf8.count > limit { return preview + "…" }
             preview += visible
         }
         return preview

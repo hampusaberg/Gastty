@@ -209,18 +209,41 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     // MARK: - Sessions
 
-    func openConnection(_ connection: SavedConnection) {
+    func openConnection(_ connection: SavedConnection, replacing host: SurfaceHostView? = nil, inSplit: Bool = false) {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         guard connection.canLaunch(with: credential, in: window) else { return }
-        let prompts = CredentialStore.promptSession(for: connection, window: window)
-        addNewSession(title: connection.displayName, command: connection.sshCommand(with: credential),
-                      prompts: prompts, tabColor: connection.tabColor)
+        do {
+            let launch = try SSHLaunch(connection, credential: credential)
+            let prompts = CredentialStore.promptSession(for: connection, window: window)
+            if let host, let session = tabBar.activeSession, host.session === session,
+               let node = session.rootNode.nodeContaining(host), host.disconnected {
+                session.broadcasting = false
+                host.prepareForClose()
+                let replacement = SurfaceHostView(runtime: runtime, prompts: prompts, launch: launch)
+                replacement.session = session
+                node.kind = .leaf(replacement)
+                session.activeSurface = replacement
+                host.session = nil
+                if !session.titleLocked { session.title = connection.displayName }
+                refreshSessionTitle(session)
+                refreshActiveSessionTree()
+            } else if inSplit, let session = tabBar.activeSession {
+                let pane = SurfaceHostView(runtime: runtime, prompts: prompts, launch: launch)
+                _ = session.split(activeFrom: session.activeSurface, direction: .horizontal,
+                                  placeNewAfter: true, runtime: runtime, adding: pane)
+                refreshActiveSessionTree()
+            } else {
+                addNewSession(title: connection.displayName, prompts: prompts, launch: launch, tabColor: connection.tabColor)
+            }
+        } catch {
+            if let window { NSAlert(error: error).beginSheetModal(for: window) }
+        }
     }
 
     @discardableResult
-    func addNewSession(title: String = "Gastty", command: String? = nil, prompts: AskpassSession? = nil,
-                       tabColor: TabColor? = nil) -> Session {
-        let session = Session(runtime: runtime, title: title, command: command, prompts: prompts)
+    func addNewSession(title: String = "Gastty", command: String? = nil,
+                       prompts: AskpassSession? = nil, launch: SSHLaunch? = nil, tabColor: TabColor? = nil) -> Session {
+        let session = Session(runtime: runtime, title: title, command: command, prompts: prompts, launch: launch)
         session.owner = self
         session.tabColor = tabColor
         tabBar.add(session: session, activate: true)
@@ -339,6 +362,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - TabBarDelegate
 
     func tabBar(_ bar: TabBarView, didActivate session: Session) {
+        for other in bar.sessions where other !== session && other.broadcasting { other.broadcasting = false }
         installSurfaceView(for: session)
         window?.title = session.title
     }
@@ -571,7 +595,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         return false
     }
 
+    func stopSSHServices() {
+        for session in tabBar.sessions {
+            session.rootNode.allLeaves().forEach { $0.upload?.stop(immediately: true) }
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        stopSSHServices()
         // AppKit can still report a key window and a live first responder here.
         for session in tabBar.sessions {
             session.rootNode.allLeaves().forEach { $0.prepareForClose() }

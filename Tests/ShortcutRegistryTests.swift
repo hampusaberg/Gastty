@@ -2,6 +2,18 @@ import AppKit
 import XCTest
 
 final class ShortcutRegistryTests: XCTestCase {
+    func testSSHAndInputCommandsHaveDistinctDefaults() {
+        let registry = ShortcutRegistry(overrides: [:])
+        let ids = Set(registry.entries.map(\.id))
+        XCTAssertEqual(ids.count, registry.entries.count)
+        for id in ["secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast"] {
+            XCTAssertTrue(ids.contains(id), id)
+        }
+        for entry in registry.entries {
+            XCTAssertNil(registry.conflict(for: entry.default, excluding: entry.id), entry.id)
+        }
+    }
+
     func testConflictFollowsOverridesAndResetDestination() throws {
         let reload = ShortcutBinding(key: ",", mods: [.command, .shift])
         let registry = ShortcutRegistry(overrides: ["reloadConfig": .unbound, "openConfig": reload])

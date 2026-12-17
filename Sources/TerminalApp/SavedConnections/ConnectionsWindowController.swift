@@ -593,6 +593,7 @@ final class ConnectionEditor: NSObject {
                                               target: nil, action: nil)
     private let jumphostPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private var jumphostPickerRow: NSStackView?
+    private lazy var forwardEditor = ForwardEditor(existing?.forwards ?? [])
     private let colorPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let compatibilityPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let credentialPicker = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -669,6 +670,7 @@ final class ConnectionEditor: NSObject {
         }
         compatibilityPicker.selectItem(withTitle: (existing?.compatibility ?? .auto).title)
         Self.popupRow(stack, label: "Compatibility", popup: compatibilityPicker)
+        stack.addArrangedSubview(forwardEditor.button)
         configureFolderPopup(currentID: existing.flatMap { ConnectionStore.shared.folderID(for: $0.id) })
         Self.popupRow(stack, label: "Folder", popup: folderPopup)
 
@@ -758,6 +760,7 @@ final class ConnectionEditor: NSObject {
         connection.port = port.isEmpty ? 22 : Int(port) ?? 0
         let identity = identityField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         connection.identityFile = identity.isEmpty ? nil : identity
+        connection.forwards = forwardEditor.entries
         connection.tabColor = colorPicker.selectedItem?.representedObject as? TabColor
         connection.compatibility = compatibilityPicker.selectedItem?.representedObject as? SavedConnection.Compatibility
         connection.securityKeyID = securityKeyPicker.selectedItem?.representedObject as? String

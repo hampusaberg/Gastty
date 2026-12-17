@@ -92,24 +92,33 @@ final class GhosttyRuntime: ObservableObject {
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
 
             switch action.tag {
-            case GHOSTTY_ACTION_SECURE_INPUT:
-                let mode = action.action.secure_input
-                DispatchQueue.main.async {
-                    if mode == GHOSTTY_SECURE_INPUT_TOGGLE {
-                        if !SecureKeyboard.shared.toggle() { NSSound.beep() }
-                    } else {
-                        host.requestsSecureInput = mode == GHOSTTY_SECURE_INPUT_ON
-                    }
+            case GHOSTTY_ACTION_READONLY:
+                let locked = action.action.readonly == GHOSTTY_READONLY_ON
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { host.isReadOnly = locked }
+                } else {
+                    DispatchQueue.main.async { host.isReadOnly = locked }
                 }
                 return true
 
-            case GHOSTTY_ACTION_READONLY:
-                let locked = action.action.readonly == GHOSTTY_READONLY_ON
-                DispatchQueue.main.async { host.isReadOnly = locked }
-                return true
-
             case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
-                DispatchQueue.main.async { host.prompts?.close() }
+                let status = action.action.child_exited.exit_code
+                DispatchQueue.main.async { host.childExited(status) }
+                return host.connectionID != nil
+
+            case GHOSTTY_ACTION_SECURE_INPUT:
+                let mode = action.action.secure_input
+                if mode == GHOSTTY_SECURE_INPUT_TOGGLE {
+                    DispatchQueue.main.async { if !SecureKeyboard.shared.toggle() { NSSound.beep() } }
+                    return true
+                }
+                guard mode == GHOSTTY_SECURE_INPUT_ON || mode == GHOSTTY_SECURE_INPUT_OFF else { return false }
+                let on = mode == GHOSTTY_SECURE_INPUT_ON
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { host.requestsSecureInput = on }
+                } else {
+                    DispatchQueue.main.async { host.requestsSecureInput = on }
+                }
                 return true
 
             case GHOSTTY_ACTION_NEW_SPLIT:
@@ -263,7 +272,11 @@ final class GhosttyRuntime: ObservableObject {
             guard let userdata else { return }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
             DispatchQueue.main.async {
-                GhosttyRuntime.shared.handleSurfaceClose(host)
+                // A config reload can reset wait-after-command. The exit
+                // action owns SSH shutdown, even if a close follows it.
+                if host.connectionID == nil || !host.disconnected {
+                    GhosttyRuntime.shared.handleSurfaceClose(host)
+                }
             }
         }
 
@@ -368,7 +381,7 @@ extension GhosttyRuntime {
     enum ClipboardOperation { case paste, read, write, clear }
 
     static func confirmClipboard(on host: SurfaceHostView, operation: ClipboardOperation, pasteText: String = "",
-                                 completion: @escaping (Bool) -> Void) {
+                                 recipientCount: Int = 1, completion: @escaping (Bool) -> Void) {
         guard let window = host.window, window.isKeyWindow, window.firstResponder === host,
               window.attachedSheet == nil else {
             completion(false)
@@ -377,7 +390,7 @@ extension GhosttyRuntime {
         let alert = NSAlert()
         switch operation {
         case .paste:
-            alert.messageText = "Paste into this terminal?"
+            alert.messageText = recipientCount == 1 ? "Paste into this terminal?" : "Paste into all \(recipientCount) terminals?"
             alert.informativeText = "The clipboard contains text that could run commands immediately."
                 + "\n\n" + TerminalContent.pastePreview(pasteText)
         case .read:

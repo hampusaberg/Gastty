@@ -16,4 +16,4 @@ chown -R tester /home/tester/.ssh
 echo GASTTY-READY > /etc/motd
 ssh-keygen -A
 exec /usr/sbin/sshd -D -e -f /dev/null -o PasswordAuthentication="$password" \
-    -o KbdInteractiveAuthentication=no -o 'AcceptEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION'
+    -o 'Subsystem sftp internal-sftp' -o KbdInteractiveAuthentication=no -o 'AcceptEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION'

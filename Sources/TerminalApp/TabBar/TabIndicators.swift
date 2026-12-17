@@ -38,6 +38,7 @@ final class TabIndicators: NSView {
         var tag: TabColor?
         var agent: CodingAgent?
         var locked = false
+        var disconnected = false
         var status: CommandStatus?
     }
 
@@ -58,7 +59,8 @@ final class TabIndicators: NSView {
 
     func update(_ session: Session) {
         let pane = session.activeSurface
-        let next = State(tag: session.tabColor, agent: pane.agent, locked: pane.isReadOnly, status: pane.commandStatus)
+        let next = State(tag: session.tabColor, agent: pane.agent, locked: pane.isReadOnly,
+                         disconnected: pane.disconnected, status: pane.commandStatus)
         guard next != state else { return }
         state = next
         refresh()
@@ -67,13 +69,13 @@ final class TabIndicators: NSView {
     private func refresh() {
         guard let state else { return }
         icon = state.agent?.icon
-        dot = TabStatusDot(attention: attention, status: state.status)
+        dot = TabStatusDot(attention: attention || state.disconnected, status: state.status)
         var labels: [String] = []
         if let tag = state.tag { labels.append(tag.rawValue.capitalized + " tag") }
         if let agent = state.agent { labels.append(agent.name) }
         if state.locked { labels.append("Read-only pane") }
         switch dot {
-        case .attention: labels.append("Needs attention")
+        case .attention: labels.append(state.disconnected ? "SSH disconnected" : "Needs attention")
         case .success: labels.append("Last command succeeded")
         case .failure(let code): labels.append("Last command failed with exit code \(code)")
         case nil: break
