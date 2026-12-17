@@ -114,17 +114,19 @@ jobs:
             vendor/ghostty/zig-pkg
           key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-zig.sh', 'vendor/ghostty/build.zig.zon') }}
 
-      - name: Build libghostty xcframework (universal)
-        # Release builds ship the universal slice (macos-arm64 + x86_64)
-        # so Intel Mac users can run the resulting .app.
+      - name: Build libghostty xcframework (arm64)
+        # Gastty supports Apple Silicon only, so the release ships the
+        # native macos-arm64 slice. macos-latest runners are arm64.
         env:
-          XCFRAMEWORK_TARGET: universal
-        run: ./scripts/build-libghostty.sh
+          XCFRAMEWORK_TARGET: native
+        run: |
+          [[ "$(uname -m)" == arm64 ]] || { echo "error: release runner must be arm64" >&2; exit 1; }
+          ./scripts/build-libghostty.sh
 
       - name: Generate Xcode project
         run: xcodegen
 
-      - name: Build universal Release app
+      - name: Build arm64 Release app
         run: |
           signing=(CODE_SIGN_IDENTITY=-)
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
@@ -138,8 +140,8 @@ jobs:
             -derivedDataPath build/ \
             -destination 'generic/platform=macOS' \
             ONLY_ACTIVE_ARCH=NO "${signing[@]}" build
-          lipo "$APP_PATH/Contents/MacOS/Gastty" -verify_arch arm64 x86_64
-          lipo "$APP_PATH/Contents/MacOS/GasttyAskpass" -verify_arch arm64 x86_64
+          lipo "$APP_PATH/Contents/MacOS/Gastty" -verify_arch arm64
+          lipo "$APP_PATH/Contents/MacOS/GasttyAskpass" -verify_arch arm64
 
       - name: Import Developer ID Application certificate
         if: github.event_name == 'push'

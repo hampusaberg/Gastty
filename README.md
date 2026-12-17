@@ -6,7 +6,7 @@
 
 A fast, GPU-accelerated macOS terminal built on [libghostty](https://github.com/ghostty-org/ghostty) with a native Swift/AppKit shell. Tabs, splits, a saved-connections sidebar with folders, SSH jumphost support, theme-aware chrome — all the daily-driver pieces, none of the Electron weight.
 
-**Download:** grab the latest DMG from [Releases](https://github.com/hampusaberg/Gastty/releases). Or build from source — see below.
+**Download (Apple Silicon only):** grab the latest DMG from [Releases](https://github.com/hampusaberg/Gastty/releases). Or build from source — see below.
 
 ## Run (Debug build)
 
@@ -22,7 +22,7 @@ For rapid iteration: open `Gastty.xcodeproj` in Xcode and hit `⌘R`. Xcode rebu
 
 ## Build
 
-Requires: macOS 13+, Homebrew, Xcode 15+.
+Requires: an Apple Silicon Mac, macOS 13+, Homebrew, Xcode 15+. Gastty does not support Intel Macs.
 
 ```sh
 brew install xcodegen
@@ -183,7 +183,7 @@ Sources/TerminalApp/
 
 ## Distribution
 
-Pushing a version tag such as `v0.7.11` starts the [release workflow](.github/workflows/release.yml). Published releases require Developer ID signing and Apple notarization. The workflow builds a universal app, signs Sparkle and its helpers before the hardened app with `Terminal.entitlements`, and verifies that library validation is enabled. It notarizes, staples and verifies the app and then the signed DMG. Sparkle signs the final DMG and the workflow verifies the signature against the app's public key before publishing.
+Pushing a version tag such as `v0.7.11` starts the [release workflow](.github/workflows/release.yml). Published releases require Developer ID signing and Apple notarization. The workflow builds an Apple Silicon (arm64) app, signs Sparkle and its helpers before the hardened app with `Terminal.entitlements`, and verifies that library validation is enabled. It notarizes, staples and verifies the app and then the signed DMG. Sparkle signs the final DMG and the workflow verifies the signature against the app's public key before publishing.
 
 Tag pushes on forks have the same requirements. With no signing secrets, use **Run workflow** to produce a `-unsigned-test.dmg` artifact. Manual runs never publish a release or update the appcast. A tag build fails before checkout if any of these secrets are missing.
 

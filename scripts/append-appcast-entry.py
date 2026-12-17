@@ -55,6 +55,9 @@ def make_item(args: argparse.Namespace, signature: str, length: str) -> ET.Eleme
     ET.SubElement(item, f"{{{SPARKLE_NS}}}version").text = args.build
     ET.SubElement(item, f"{{{SPARKLE_NS}}}shortVersionString").text = args.version
     ET.SubElement(item, f"{{{SPARKLE_NS}}}minimumSystemVersion").text = "13.0"
+    # Builds after 0.7.10 are Apple Silicon only. Keep Intel installs of the
+    # last universal release from downloading an update they cannot run.
+    ET.SubElement(item, f"{{{SPARKLE_NS}}}hardwareRequirements").text = "arm64"
     if args.release_url:
         # Optional: link to the GitHub release page so Sparkle's update
         # sheet can offer a "What's new" web link.

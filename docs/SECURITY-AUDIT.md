@@ -51,15 +51,15 @@ Debug skips the updater in `AppDelegate.swift:45`. For the four compatible Relea
 
 ## First Developer ID release
 
-1. Confirm the tag run selects the expected Developer ID Application team and builds both arm64 and x86_64. Check both Apple submissions for `Accepted` and both `stapler validate` results.
+1. Confirm the tag run selects the expected Developer ID Application team and builds arm64 only. Check both Apple submissions for `Accepted` and both `stapler validate` results.
 2. Download the final DMG to a clean Mac. Run `codesign --verify --deep --strict` and `xcrun stapler validate` on the DMG and the app copied from it. Check the DMG with `spctl -a -vv -t open --context context:primary-signature` and the app with `spctl -a -vv -t exec`.
 3. Inspect the app, Sparkle framework, XPC services, Autoupdate and Updater.app with `codesign -dv --verbose=4`. Confirm the same TeamIdentifier, timestamp and runtime flag on each. Use `codesign -d --entitlements - --xml` on Gastty to confirm the absence of `disable-library-validation` and `get-task-allow`.
-4. Launch the installed app on Apple Silicon and Intel, verify terminal input and Unicode rendering, then run **Check for Updates** and confirm Sparkle loads the feed. On a disposable previous installation, complete an update from the published appcast, relaunch and verify the installed version and signature.
+4. Launch the installed app on Apple Silicon, verify terminal input and Unicode rendering, then run **Check for Updates** and confirm Sparkle loads the feed. On a disposable previous installation, complete an update from the published appcast, relaunch and verify the installed version and signature.
 
 ## Remaining work
 
 - **Credential handling.** `SavedConnections/CredentialStore.swift` reads and writes credential metadata through `PrivateStorage`. Passwords stay in Keychain under the bundle identifier and credential UUID. Adds and password replacements specify `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. Existing items receive the setting on replacement. The credentials table caches the results of background attribute queries. Terminal launches and key installation share the same exact-account checks and withhold saved passwords on ambiguous or hardware routes. Test the signed app’s Keychain behavior and migration with disposable accounts before release.
-- **Dependencies, deferred.** Maintainers should record advisory coverage for the exact upstream revisions before release and repeat the compatibility suite on any dependency change. The local tests cover the Apple Silicon build. Intel and Developer ID distribution remain unverified.
+- **Dependencies, deferred.** Maintainers should record advisory coverage for the exact upstream revisions before release and repeat the compatibility suite on any dependency change. The local tests cover the Apple Silicon build. Developer ID distribution remains unverified. Intel Macs are not supported.
 
 ## Reproducing the checks
 

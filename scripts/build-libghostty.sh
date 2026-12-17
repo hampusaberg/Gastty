@@ -23,7 +23,8 @@ mkdir -p "$OUT"
 
 cd "$GHOSTTY"
 
-# Native for development, universal (arm64 and x86_64 macOS) for release.
+# Gastty supports Apple Silicon only, so development and release both use
+# the native arm64 slice.
 XCFRAMEWORK_TARGET="${XCFRAMEWORK_TARGET:-native}"
 
 echo "==> Building libghostty xcframework (target=$XCFRAMEWORK_TARGET, takes a few minutes)…"
