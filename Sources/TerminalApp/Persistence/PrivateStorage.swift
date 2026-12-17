@@ -46,7 +46,8 @@ enum PrivateStorage {
     static func writeReference(_ data: Data, named name: String, in directory: URL) throws {
         guard !name.isEmpty, !name.contains("/"), !name.contains("\0"), name != ".", name != "..",
               directory.pathComponents.first == "/", directory.pathComponents.count > 1 else { throw POSIXError(.EINVAL) }
-        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        // Search-only, so a traverse-only (0711) ancestor still works.
+        let flags = O_SEARCH | O_NOFOLLOW | O_CLOEXEC
         var parent = open("/", flags)
         guard parent >= 0 else { throw lastError() }
         defer { close(parent) }

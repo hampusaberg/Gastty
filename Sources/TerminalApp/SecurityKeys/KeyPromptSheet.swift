@@ -55,7 +55,10 @@ struct KeyPromptSheet: View {
         let label = action.fido ? "FIDO2 PIN" : action == .puk ? "PUK" : "PIV PIN"
         let needsNew = [.pin, .puk, .fidoPIN].contains(action)
         let replacing = prompt.kind == .generate && prompt.request.operation == .replace
-        let heading = replacing ? "Replace PIV Key in " + prompt.request.id.uppercased() : prompt.kind.rawValue
+        let finishing = prompt.kind == .generate && prompt.request.operation == .finish
+        let slot = prompt.request.id.uppercased()
+        let heading = replacing ? "Replace PIV Key in " + slot :
+            finishing ? "Finish PIV Certificate in " + slot : prompt.kind.rawValue
         VStack(alignment: .leading, spacing: 12) {
             Text(heading).font(.title2.bold())
             Text("\(device.model)  ·  \(device.serial)").foregroundStyle(.secondary)
@@ -95,7 +98,8 @@ struct KeyPromptSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(replacing ? "Replace key in 9A" : prompt.kind.rawValue, role: replacing ? .destructive : nil) {
+                let submit = replacing ? "Replace key in " + slot : finishing ? "Finish Certificate" : prompt.kind.rawValue
+                Button(submit, role: replacing ? .destructive : nil) {
                     model.change(action, device: device, current: current, new: new, management: management)
                     current = ""; new = ""; repeatValue = ""; management = ""
                     dismiss()
