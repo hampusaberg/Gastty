@@ -137,30 +137,40 @@ final class CredentialStore {
                               lookup: (UUID) -> SavedConnection? = { id in
                                   ConnectionStore.shared.allConnections.first { $0.id == id }
                               },
-                              account: (UUID) -> String? = { id in
-                                  guard let user = shared.credential(id: id)?.user,
-                                        shared.hasPassword(for: id) else { return nil }
-                                  return user
-                              }) -> AskpassSession? {
+                              account: (UUID) -> String? = passwordAccount) -> AskpassSession? {
         let jump = connection.jumphostConnectionID.flatMap(lookup)
+        let route = promptRoute(for: connection, jump: jump, account: account)
+        guard !route.accounts.isEmpty else { return nil }
+        return AskpassSession(target: connection.displayName, accounts: route.accounts, hopCount: route.hopCount,
+                              window: window, helper: helper)
+    }
+
+    static func passwordAccount(_ id: UUID) -> String? {
+        guard let user = shared.credential(id: id)?.user, shared.hasPassword(for: id) else { return nil }
+        return user
+    }
+
+    /// Ambiguous prompts and hardware routes still need an accurate hop
+    /// count for the installer, but must never offer a saved password.
+    static func promptRoute(for connection: SavedConnection, jump: SavedConnection?,
+                            account: (UUID) -> String? = passwordAccount) -> (accounts: [String: UUID], hopCount: Int) {
+        let hops = jump.map { [$0.host] } ?? connection.jumpSpec?.components(separatedBy: ",") ?? []
+        let count = 1 + hops.count
+        let destination = hopHost(connection.host)
         guard connection.securityKeyID == nil, jump?.securityKeyID == nil,
-              connection.jumphostConnectionID == nil || jump != nil else { return nil }
+              connection.jumphostConnectionID == nil || jump != nil,
+              !hops.contains(where: { hopHost($0).caseInsensitiveCompare(destination) == .orderedSame })
+        else { return ([:], count) }
 
         var accounts = [String: UUID]()
         for server in [jump, connection].compactMap({ $0 }) {
             guard let id = server.credentialID, let user = account(id),
                   !user.isEmpty, !server.host.isEmpty else { continue }
             let name = "\(user)@\(server.host)"
-            guard accounts[name] == nil else { return nil }
+            guard accounts[name] == nil else { return ([:], count) }
             accounts[name] = id
         }
-        // A manual hop has no approved credential. An identical prompt is ambiguous.
-        let hops = jump.map { [$0.host] } ?? (connection.jumpHost ?? "").components(separatedBy: ",")
-        if hops.contains(where: { hopHost($0).caseInsensitiveCompare(connection.host) == .orderedSame }) { return nil }
-        guard !accounts.isEmpty else { return nil }
-        let viaJump = jump != nil || connection.jumpHost?.isEmpty == false
-        return AskpassSession(target: connection.displayName, accounts: accounts, hopCount: viaJump ? 2 : 1,
-                              window: window, helper: helper)
+        return (accounts, count)
     }
 
     /// The host of one manual hop: `[user@]host[:port]` or `[user@][v6]:port`.

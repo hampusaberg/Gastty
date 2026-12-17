@@ -124,3 +124,33 @@ extension CredentialStoreTests {
         XCTAssertTrue(session.environment.isEmpty)
     }
 }
+
+extension CredentialStoreTests {
+    func testInstallerUsesValidatedMultiHopRoute() throws {
+        let id = UUID()
+        var connection = SavedConnection(name: "", host: "dest", user: "alex", jumpHost: "gate,sam@[::1]:2222",
+                                         jumpUser: "j", credentialID: id)
+        let target = try InstallTarget(connection: connection, jump: nil, identities: [], account: { _ in "alex" })
+        XCTAssertEqual(target.route, ["-J", "j@gate,sam@[::1]:2222"])
+        XCTAssertEqual(target.hop, " via j@gate,sam@[::1]:2222")
+        XCTAssertEqual(target.hopCount, 3)
+        XCTAssertEqual(target.accounts, ["alex@dest": id])
+        connection.jumpHost = "gate,-invalid"
+        XCTAssertThrowsError(try InstallTarget(connection: connection, jump: nil, identities: []))
+    }
+
+    func testInstallerRefusesAmbiguousSavedAndManualHops() throws {
+        for (host, hop) in [("prod.example", "PROD.example"), ("::1", "[::1]"), ("[::1]", "::1")] {
+            var connection = SavedConnection(name: "", host: host, user: "alex", jumpHost: "gate," + hop,
+                                             jumpUser: "sam", credentialID: UUID())
+            let manual = try InstallTarget(connection: connection, jump: nil, identities: [], account: { _ in "alex" })
+            XCTAssertTrue(manual.accounts.isEmpty)
+            XCTAssertEqual(manual.hopCount, 3)
+            let saved = SavedConnection(name: "", host: hop, user: "alex", credentialID: UUID())
+            connection.jumphostConnectionID = saved.id
+            let target = try InstallTarget(connection: connection, jump: saved, identities: [], account: { _ in "alex" })
+            XCTAssertTrue(target.accounts.isEmpty)
+            XCTAssertEqual(target.hopCount, 2)
+        }
+    }
+}

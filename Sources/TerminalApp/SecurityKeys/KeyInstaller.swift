@@ -8,6 +8,7 @@ struct InstallTarget {
     var name = ""
     var accounts: [String: UUID] = [:]
     var hop = ""
+    var hopCount = 1
     var bootstrapSSH = "/usr/bin/ssh"
     var bootstrapArgs = [String]()
     var bootstrapCard: String?
@@ -27,6 +28,7 @@ struct InstallTarget {
         self.port = port
         self.bootstrapFile = bootstrapFile.flatMap { $0.isEmpty ? nil : $0 }
         self.jump = jump
+        hopCount = jump == nil ? 1 : 2
     }
 
     private static func valid(_ text: String, pattern: String) -> Bool {

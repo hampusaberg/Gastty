@@ -241,11 +241,8 @@ final class SecurityKeysWindow: NSWindowController {
             var servers = [InstallTarget]()
             for connection in targets {
                 do {
-                    let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
                     let jump = connections.first { $0.id == connection.jumphostConnectionID }
-                    var target = try InstallTarget(user: credential?.user ?? connection.user, host: connection.host,
-                                                   port: connection.port, bootstrapFile: credential?.identityFile ?? connection.identityFile)
-                    target.route = try connection.jumpArguments(jump, identities: identities)
+                    var target = try InstallTarget(connection: connection, jump: jump, identities: identities)
                     if let id = connection.securityKeyID {
                         guard let key = identities.first(where: { $0.id == id }), let tool = key.ssh else {
                             throw KeyFailure("Missing bootstrap key.")
@@ -255,25 +252,8 @@ final class SecurityKeysWindow: NSWindowController {
                         target.bootstrapArgs = key.args
                         target.bootstrapSSH = tool
                     }
-                    target.name = connection.displayName
-                    if !target.route.isEmpty, let host = jump?.host ?? connection.jumpHost {
-                        let user = jump?.credentialID.flatMap { CredentialStore.shared.credential(id: $0)?.user }
-                        let hop = try InstallTarget(user: user ?? jump?.user ?? connection.jumpUser ?? "",
-                                                    host: host, port: jump?.port ?? connection.jumpPort ?? 22)
-                        target.hop = " via " + hop.label
-                        if let id = jump?.securityKeyID, let identity = identities.first(where: { $0.id == id }) {
-                            target.jumpCard = cardSerial(for: identity.key)
-                        }
-                    }
-                    if connection.securityKeyID == nil, jump?.securityKeyID == nil,
-                       connection.host != (jump?.host ?? connection.jumpHost) {
-                        if let credential, CredentialStore.shared.hasPassword(for: credential.id) {
-                            target.accounts["\(credential.user)@\(connection.host)"] = credential.id
-                        }
-                        if let jump, let id = jump.credentialID, let credential = CredentialStore.shared.credential(id: id),
-                           CredentialStore.shared.hasPassword(for: id) {
-                            target.accounts["\(credential.user)@\(jump.host)"] = id
-                        }
+                    if let id = jump?.securityKeyID, let identity = identities.first(where: { $0.id == id }) {
+                        target.jumpCard = cardSerial(for: identity.key)
                     }
                     servers.append(target)
                 } catch { results.append(connection.displayName + " — " + error.localizedDescription) }
@@ -337,7 +317,7 @@ final class SecurityKeysWindow: NSWindowController {
         guard let session = AskpassSession(target: server.label + server.hop,
                                             accounts: verifying ? [:] : server.accounts,
                                             attempts: attempts, jumpAttempts: jumpAttempts,
-                                            hopCount: server.route.isEmpty && server.jump == nil ? 1 : 2,
+                                            hopCount: server.hopCount,
                                             window: window) else {
             throw KeyFailure("Native prompts unavailable. Use a terminal tab for this account.")
         }
@@ -364,5 +344,21 @@ final class SecurityKeysWindow: NSWindowController {
                 .map { String(result.error[$0]) } ?? "exit \(result.status)"
             self.message = result.status == 0 ? "Imported into EC2." : "Import failed (\(code)). Check your AWS profile and region."
         })
+    }
+}
+
+extension InstallTarget {
+    init(connection: SavedConnection, jump: SavedConnection?, identities: [KeyIdentity],
+         account: (UUID) -> String? = CredentialStore.passwordAccount) throws {
+        let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+        try self.init(user: credential?.user ?? connection.user, host: connection.host, port: connection.port,
+                      bootstrapFile: credential?.identityFile ?? connection.identityFile)
+        let jumpRoute = try connection.jumpRoute(jump, identities: identities)
+        route = jumpRoute.arguments
+        name = connection.displayName
+        hop = route.isEmpty ? "" : " via " + jumpRoute.label
+        let prompts = CredentialStore.promptRoute(for: connection, jump: jump, account: account)
+        accounts = prompts.accounts
+        hopCount = prompts.hopCount
     }
 }
