@@ -209,7 +209,7 @@ final class OnboardingFlowTests: XCTestCase {
         var settings = AppSettings()
         settings.hasCompletedOnboarding = true
         settings.matchesSystemAppearance = true
-        settings.backgroundOpacity = 0.76
+        settings.windowOpacity = 0.75
         settings.blurLevel = .strong
         let store = SettingsStore(inMemory: settings)
         var previews: [LayoutPreference] = []
@@ -240,7 +240,7 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(store.settings, AppSettings())
         flow.navigate(.next)
         XCTAssertTrue(store.settings.hasCompletedOnboarding)
-        XCTAssertEqual(store.settings.backgroundOpacity, 0.2)
+        XCTAssertEqual(store.settings.windowOpacity, 0.5)
         XCTAssertEqual(store.settings.blurLevel, .light)
     }
 
@@ -256,7 +256,7 @@ final class OnboardingFlowTests: XCTestCase {
             $0.tabLayout = .sidebar
             $0.sidebarRowDensity = .minimal
             $0.fontSize = 19
-            $0.backgroundOpacity = 0.67
+            $0.windowOpacity = 0.65
         }
         var expected = store.settings
         expected.darkTheme = "Nord"

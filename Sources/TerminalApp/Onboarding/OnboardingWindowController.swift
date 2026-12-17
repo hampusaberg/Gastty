@@ -619,14 +619,15 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         header.distribution = .fill
         header.translatesAutoresizingMaskIntoConstraints = false
 
-        let slider = NSSlider(value: flow.opacity, minValue: 0.2, maxValue: 1.0,
-                              target: nil, action: nil)
+        let slider = NSSlider(value: flow.opacity, minValue: AppSettings.opacityRange.lowerBound,
+                              maxValue: AppSettings.opacityRange.upperBound, target: nil, action: nil)
         slider.controlSize = .small
         slider.target = self
         slider.action = #selector(opacityChanged(_:))
         slider.identifier = NSUserInterfaceItemIdentifier("opacitySlider")
         slider.setAccessibilityLabel("Background opacity")
-        slider.numberOfTickMarks = 9
+        slider.numberOfTickMarks = 11
+        slider.allowsTickMarkValuesOnly = true
         opacityValueLabel = valueLabel
 
         box.addArrangedSubview(header)
@@ -644,7 +645,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private weak var opacityValueLabel: NSTextField?
 
     @objc private func opacityChanged(_ sender: NSSlider) {
-        flow.opacity = sender.doubleValue
+        flow.opacity = AppSettings.snappedOpacity(sender.doubleValue)
         opacityValueLabel?.stringValue = "\(Int((flow.opacity * 100).rounded()))%"
     }
 

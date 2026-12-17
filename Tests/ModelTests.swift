@@ -42,8 +42,40 @@ final class ModelTests: XCTestCase {
         let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
         XCTAssertEqual(settings.cursorStyle, .bar)
         XCTAssertTrue(settings.hasCompletedOnboarding)
-        XCTAssertEqual(settings.backgroundOpacity, 0.2)
+        XCTAssertEqual(settings.windowOpacity, 0.5)
         XCTAssertTrue(settings.renderConfigFile().contains("font-size = 32\n"))
+    }
+
+    func testLegacyOpacityMigratesToTheSameLookOnce() throws {
+        let expected: [(legacy: Double, migrated: Double)] = [
+            (1, 1), (0.9, 1), (0.8, 0.95), (0.7, 0.9), (0.5, 0.75), (0.3, 0.5), (0.2, 0.5), (-3, 0.5), (4, 1),
+        ]
+        for (legacy, migrated) in expected {
+            let json = #"{"backgroundOpacity":\#(legacy)}"#
+            let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+            XCTAssertEqual(settings.windowOpacity, migrated, accuracy: 1e-9, "legacy \(legacy)")
+            let saved = try JSONEncoder().encode(settings)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+            XCTAssertNil(object["backgroundOpacity"])
+            let reloaded = try JSONDecoder().decode(AppSettings.self, from: saved)
+            XCTAssertEqual(reloaded.windowOpacity, migrated, accuracy: 1e-9)
+        }
+        let both = #"{"backgroundOpacity":0.5,"windowOpacity":0.6}"#
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: Data(both.utf8)).windowOpacity, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(AppSettings().windowOpacity, 1)
+    }
+
+    func testOpacitySnapsToFivePercentStepsWithinRange() throws {
+        XCTAssertEqual(AppSettings.snappedOpacity(0.83), 0.85, accuracy: 1e-9)
+        XCTAssertEqual(AppSettings.snappedOpacity(0.81), 0.8, accuracy: 1e-9)
+        XCTAssertEqual(AppSettings.snappedOpacity(0.1), 0.5)
+        XCTAssertEqual(AppSettings.snappedOpacity(1.7), 1)
+        XCTAssertEqual(AppSettings.snappedOpacity(.nan), 1)
+        let json = #"{"windowOpacity":0.42}"#
+        var settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(settings.windowOpacity, 0.5)
+        settings.windowOpacity = 0.85
+        XCTAssertTrue(settings.renderConfigFile().contains("background-opacity = 0.85\n"))
     }
 
     func testConnectionRoundTrip() throws {

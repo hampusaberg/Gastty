@@ -25,7 +25,7 @@ struct AppSettings: Codable, Equatable {
     var agentIcons = true
     var tabLayout: LayoutPreference = .top
     var sidebarRowDensity: SidebarRowDensity = .rich
-    var backgroundOpacity: Double = 1.0
+    var windowOpacity: Double = 1.0
     var blurLevel: BlurLevel = .off
     var hasCompletedOnboarding: Bool = false
 
@@ -37,9 +37,26 @@ struct AppSettings: Codable, Equatable {
         case off, light, medium, strong
     }
 
+    static let opacityRange = 0.5...1.0
+
+    static func snappedOpacity(_ value: Double) -> Double {
+        guard value.isFinite else { return 1 }
+        return min(opacityRange.upperBound, max(opacityRange.lowerBound, (value * 20).rounded() / 20))
+    }
+
+    static func migratedOpacity(legacy value: Double) -> Double {
+        let clamped = value.isFinite ? min(1, max(0, value)) : 1
+        return snappedOpacity(1 - (1 - clamped) * (1 - clamped))
+    }
+
+    private enum LegacyKeys: String, CodingKey {
+        case backgroundOpacity
+    }
+
     init() {}
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         quickTerminalEnabled = (try? container.decode(Bool.self, forKey: .quickTerminalEnabled)) ?? quickTerminalEnabled
         quickTerminalAutoHide = (try? container.decode(Bool.self, forKey: .quickTerminalAutoHide)) ?? quickTerminalAutoHide
         let height = (try? container.decode(Int.self, forKey: .quickTerminalHeight)) ?? quickTerminalHeight
@@ -56,8 +73,11 @@ struct AppSettings: Codable, Equatable {
         agentIcons = (try? container.decode(Bool.self, forKey: .agentIcons)) ?? agentIcons
         tabLayout = (try? container.decode(LayoutPreference.self, forKey: .tabLayout)) ?? tabLayout
         sidebarRowDensity = (try? container.decode(SidebarRowDensity.self, forKey: .sidebarRowDensity)) ?? sidebarRowDensity
-        let opacity = (try? container.decode(Double.self, forKey: .backgroundOpacity)) ?? backgroundOpacity
-        backgroundOpacity = min(1, max(0.2, opacity))
+        if let opacity = try? container.decode(Double.self, forKey: .windowOpacity) {
+            windowOpacity = Self.snappedOpacity(opacity)
+        } else if let opacity = try? legacy.decode(Double.self, forKey: .backgroundOpacity) {
+            windowOpacity = Self.migratedOpacity(legacy: opacity)
+        }
         blurLevel = (try? container.decode(BlurLevel.self, forKey: .blurLevel)) ?? blurLevel
         hasCompletedOnboarding = (try? container.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? hasCompletedOnboarding
     }
@@ -82,7 +102,7 @@ struct AppSettings: Codable, Equatable {
         lines.append("font-size = \(Int(fontSize))")
         lines.append("cursor-style = \(cursorStyle.rawValue)")
         if !ligatures { lines.append("font-feature = -calt,-liga,-dlig") }
-        lines.append("background-opacity = \(String(format: "%.2f", backgroundOpacity))")
+        lines.append("background-opacity = \(String(format: "%.2f", windowOpacity))")
         lines.append("background-blur = \(blurLevel != .off)")
         return lines.joined(separator: "\n") + "\n"
     }

@@ -22,6 +22,11 @@ final class TerminalHeader: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    func applyChromeColor(_ color: NSColor) {
+        wantsLayer = true
+        layer?.backgroundColor = color.cgColor
+    }
+
     func show(_ state: TerminalHeaderState, for pane: SurfaceHostView) {
         guard self.state != state || self.pane !== pane else { return }
         self.state = state

@@ -154,13 +154,15 @@ struct Smoke {
         waitForWindow { window.isKeyWindow && host.presentation?.isFocused == true }
 
         var settings = AppSettings()
-        precondition(window.isOpaque)
-        settings.backgroundOpacity = 0.8
+        precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1)
+        settings.windowOpacity = 0.8
         wc.applySettings(settings)
-        precondition(!window.isOpaque)
-        settings.backgroundOpacity = 1
+        precondition(!window.isOpaque && window.backgroundColor.alphaComponent < 0.01)
+        precondition(abs(bar.layer!.backgroundColor!.alpha - 0.8) < 0.001)
+        settings.windowOpacity = 1
         wc.applySettings(settings)
-        precondition(window.isOpaque)
+        precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1)
+        precondition(bar.layer!.backgroundColor!.alpha == 1)
         precondition(!window.contentView!.subviews.contains { $0 is SearchBar })
         settings.blurLevel = .light
         wc.applySettings(settings)
@@ -701,6 +703,18 @@ struct Smoke {
                 closeSession(states)
                 tabs.setActive(session: previous)
                 precondition(tabs.activeSession === previous)
+                func captureOpacity(_ value: Double, name: String) {
+                    SettingsStore.shared.update { $0.windowOpacity = value }
+                    GhosttyRuntime.shared.reloadConfig()
+                    demo.applySettings(SettingsStore.shared.settings)
+                    demoWindow.contentView!.layoutSubtreeIfNeeded()
+                    screenshot(demoWindow, name: name)
+                }
+                GhosttyRuntime.shared.applyAppearance(NSAppearance(named: .darkAqua)!)
+                captureOpacity(0.85, name: "opacity-85-dark")
+                precondition(!demoWindow.isOpaque && abs(tabs.layer!.backgroundColor!.alpha - 0.85) < 0.001)
+                captureOpacity(1, name: "opacity-100-dark")
+                precondition(demoWindow.isOpaque)
                 for mode in [NSAppearance.Name.aqua, .darkAqua] {
                     GhosttyRuntime.shared.applyAppearance(NSAppearance(named: mode)!)
                     demo.applySettings(SettingsStore.shared.settings)

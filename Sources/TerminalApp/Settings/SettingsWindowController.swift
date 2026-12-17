@@ -140,10 +140,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hint.textColor = .secondaryLabelColor
         grid.addRow(with: [NSGridCell.emptyContentView, hint])
 
-        opacitySlider.minValue = 0.2
-        opacitySlider.maxValue = 1.0
-        opacitySlider.numberOfTickMarks = 9
-        opacitySlider.allowsTickMarkValuesOnly = false
+        opacitySlider.minValue = AppSettings.opacityRange.lowerBound
+        opacitySlider.maxValue = AppSettings.opacityRange.upperBound
+        opacitySlider.numberOfTickMarks = 11
+        opacitySlider.allowsTickMarkValuesOnly = true
+        opacitySlider.isContinuous = true
+        opacitySlider.setAccessibilityLabel("Opacity")
         opacitySlider.target = self
         opacitySlider.action = #selector(opacityChanged(_:))
         opacityLabel.alignment = .right
@@ -201,8 +203,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         themeButton.isEnabled = !s.matchesSystemAppearance
         lightButton.isEnabled = s.matchesSystemAppearance
         darkButton.isEnabled = s.matchesSystemAppearance
-        opacitySlider.doubleValue = s.backgroundOpacity
-        opacityLabel.stringValue = "\(Int(s.backgroundOpacity * 100))%"
+        opacitySlider.doubleValue = s.windowOpacity
+        opacityLabel.stringValue = Self.percent(s.windowOpacity)
         blurSegments.selectedSegment = Self.segmentIndex(for: s.blurLevel)
     }
 
@@ -275,10 +277,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    static func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
+
     @objc private func opacityChanged(_ sender: Any?) {
-        let value = opacitySlider.doubleValue
-        opacityLabel.stringValue = "\(Int(value * 100))%"
-        SettingsStore.shared.update { $0.backgroundOpacity = value }
+        let value = AppSettings.snappedOpacity(opacitySlider.doubleValue)
+        opacityLabel.stringValue = Self.percent(value)
+        let tracking = [.leftMouseDown, .leftMouseDragged].contains(NSApp.currentEvent?.type)
+        guard !tracking else { return }
+        SettingsStore.shared.update { $0.windowOpacity = value }
     }
 
     @objc private func blurChanged(_ sender: Any?) {

@@ -8,9 +8,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private let surfaceContainer = NSView()
     private var backgroundEffect: NSVisualEffectView?
     private let chromeSeparator = NSView()
+    private var chromeColor = NSColor.windowBackgroundColor
+    private var titleFill: NSView?
+    private var grip: QuickTerminalGrip?
     private var searchBar: SearchBar?
     private var sidebar: ConnectionsSidebar?
-    private var connectionsSeparator: NSBox?
+    private var connectionsSeparator: NSView?
     private var collapsedFolders = Set<UUID>()
     private var overlayDismiss: NSButton?
     private var terminalHeader: TerminalHeader?
@@ -48,12 +51,13 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         root.autoresizingMask = [.width, .height]
         if panel != nil {
             let content = NSView(frame: root.frame)
-            let grip = QuickTerminalGrip(frame: NSRect(x: 0, y: 0, width: content.bounds.width, height: 9))
-            grip.autoresizingMask = [.width, .maxYMargin]
-            root.frame = content.bounds.divided(atDistance: grip.frame.height, from: .minYEdge).remainder
+            let handle = QuickTerminalGrip(frame: NSRect(x: 0, y: 0, width: content.bounds.width, height: 9))
+            handle.autoresizingMask = [.width, .maxYMargin]
+            root.frame = content.bounds.divided(atDistance: handle.frame.height, from: .minYEdge).remainder
             content.addSubview(root)
-            content.addSubview(grip)
+            content.addSubview(handle)
             window.contentView = content
+            grip = handle
         } else {
             window.contentView = root
         }
@@ -302,6 +306,18 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             overlayDismiss?.removeFromSuperview()
             overlayDismiss = nil
         }
+        if layout.overlay {
+            let fill = titleFill ?? NSView()
+            if titleFill == nil {
+                fill.wantsLayer = true
+                root.addSubview(fill, positioned: .below, relativeTo: tabBar)
+                titleFill = fill
+            }
+            fill.frame = NSRect(x: rail + 1, y: height - strip - 1, width: max(0, width - rail - 1), height: strip + 1)
+        } else {
+            titleFill?.removeFromSuperview()
+            titleFill = nil
+        }
         if layout.connectionsHeight > 0 {
             let panel = sidebar ?? makeConnections()
             panel.frame = NSRect(x: 0, y: layout.expanded ? 32 : 0, width: rail, height: layout.connectionsHeight)
@@ -312,8 +328,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         }
         if let frame = layout.connectionsSeparator {
             if connectionsSeparator == nil {
-                let rule = NSBox(frame: frame)
-                rule.boxType = .separator
+                let rule = NSView(frame: frame)
+                rule.wantsLayer = true
                 root.addSubview(rule)
                 connectionsSeparator = rule
             }
@@ -323,6 +339,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             connectionsSeparator = nil
         }
         tintNavigation()
+        window.effectiveAppearance.performAsCurrentDrawingAppearance { tintSeparators() }
         let terminal = layout.terminal
         terminalHeader?.frame = NSRect(x: terminal.minX, y: terminal.maxY, width: terminal.width, height: 30)
         if surfaceContainer.frame != terminal { surfaceContainer.frame = terminal }
@@ -337,15 +354,30 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     private func tintNavigation() {
-        guard let window else { return }
-        let background = window.backgroundColor ?? .windowBackgroundColor
-        let tint = lastLayout?.overlay == true ? background.withAlphaComponent(1) : background
-        tabBar.layer?.backgroundColor = tint.cgColor
-        if let layout = lastLayout, layout.preference == .top, layout.leadingInset == 0 {
-            sidebar?.applyChromeColor(background.withAlphaComponent(1))
+        let solid = chromeColor.withAlphaComponent(1)
+        let overlay = lastLayout?.overlay == true
+        tabBar.layer?.backgroundColor = (overlay ? solid : chromeColor).cgColor
+        titleFill?.layer?.backgroundColor = chromeColor.cgColor
+        guard let sidebar, let layout = lastLayout else { return }
+        if layout.expanded {
+            sidebar.applyChromeColor(.clear)
+        } else if layout.preference == .top, layout.leadingInset == 0 {
+            sidebar.applyChromeColor(solid)
         } else {
-            sidebar?.applyChromeColor(tint)
+            sidebar.applyChromeColor(chromeColor)
         }
+    }
+
+    private func separatorColor(strength: CGFloat) -> NSColor {
+        let line = NSColor.separatorColor.usingColorSpace(.sRGB) ?? .gray
+        let solid = chromeColor.withAlphaComponent(1)
+        let mixed = solid.blended(withFraction: line.alphaComponent * strength, of: line.withAlphaComponent(1)) ?? solid
+        return mixed.withAlphaComponent(chromeColor.alphaComponent)
+    }
+
+    private func tintSeparators() {
+        chromeSeparator.layer?.backgroundColor = separatorColor(strength: 0.4).cgColor
+        connectionsSeparator?.layer?.backgroundColor = separatorColor(strength: 1).cgColor
     }
 
     func refreshTerminalHeader() {
@@ -357,6 +389,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         if state.isVisible {
             if terminalHeader == nil {
                 let header = TerminalHeader()
+                header.applyChromeColor(chromeColor)
                 root.addSubview(header, positioned: .below, relativeTo: overlayDismiss ?? tabBar)
                 terminalHeader = header
             }
@@ -509,11 +542,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         guard let window else { return }
         applyLayout(settings.tabLayout, density: settings.sidebarRowDensity)
         let themeBg = currentThemeBackground()
-        let chromeColor = themeBg.withAlphaComponent(CGFloat(settings.backgroundOpacity))
+        let translucent = settings.windowOpacity < 1
+        chromeColor = themeBg.withAlphaComponent(translucent ? CGFloat(settings.windowOpacity) : 1)
 
-        window.isOpaque = settings.backgroundOpacity >= 1 && settings.blurLevel == .off
-        window.backgroundColor = chromeColor
+        window.isOpaque = !translucent && settings.blurLevel == .off
+        window.backgroundColor = translucent || settings.blurLevel != .off ? NSColor.white.withAlphaComponent(0.001) : themeBg
         window.hasShadow = true
+        terminalHeader?.applyChromeColor(chromeColor)
+        grip?.applyChromeColor(chromeColor)
 
         let appearance: NSAppearance.Name = isLight(themeBg) ? .aqua : .darkAqua
         if window.appearance?.name != appearance { window.appearance = NSAppearance(named: appearance) }
@@ -522,8 +558,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             tintNavigation()
-            let separator = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
-            chromeSeparator.layer?.backgroundColor = separator
+            tintSeparators()
             tintSearchBar()
         }
 

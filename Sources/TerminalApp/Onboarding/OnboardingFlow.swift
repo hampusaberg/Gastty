@@ -35,7 +35,7 @@ final class OnboardingFlow {
         self.saved = saved
         themeKey = saved.matchesSystemAppearance ? (dark ? \.darkTheme : \.lightTheme) : \.theme
         theme = saved[keyPath: themeKey]
-        opacity = saved.hasCompletedOnboarding ? saved.backgroundOpacity : 0.2
+        opacity = saved.hasCompletedOnboarding ? saved.windowOpacity : 0.2
         blur = saved.hasCompletedOnboarding ? saved.blurLevel : .light
     }
 
@@ -70,7 +70,7 @@ final class OnboardingFlow {
                     $0.tabLayout = layout
                     $0.sidebarRowDensity = density
                     if theme != saved[keyPath: themeKey] { $0[keyPath: themeKey] = theme }
-                    if opacity != saved.backgroundOpacity { $0.backgroundOpacity = opacity }
+                    if opacity != saved.windowOpacity { $0.windowOpacity = AppSettings.snappedOpacity(opacity) }
                     if blur != saved.blurLevel { $0.blurLevel = blur }
                     $0.hasCompletedOnboarding = true
                 }
