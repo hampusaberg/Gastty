@@ -403,9 +403,8 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             cell.textField?.stringValue = folder.name.isEmpty ? "Untitled" : folder.name
             cell.textField?.font = .systemFont(ofSize: 12, weight: .medium)
         case .connection(let connection):
-            cell.imageView?.image = NSImage(systemSymbolName: "terminal",
-                                            accessibilityDescription: nil)
-            cell.imageView?.contentTintColor = .secondaryLabelColor
+            cell.imageView?.image = connection.tabColor?.swatch ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+            cell.imageView?.contentTintColor = connection.tabColor == nil ? .secondaryLabelColor : nil
             cell.textField?.stringValue = connection.displayName
             cell.textField?.font = .systemFont(ofSize: 12)
         }

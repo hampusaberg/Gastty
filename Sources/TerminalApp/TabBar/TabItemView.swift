@@ -2,7 +2,7 @@ import AppKit
 
 /// One tab in the custom tab bar.
 ///
-/// Layout: [title NSTextField | × NSButton]
+/// Layout: [agent | title NSTextField | lock | status | × NSButton]
 /// - Click anywhere to activate.
 /// - Double-click the title to rename (NSTextField becomes editable).
 /// - Click × to close.
@@ -20,6 +20,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     weak var tabBar: TabBarView?
     let session: Session
 
+    let indicators = TabIndicators()
     private let titleField = NSTextField(labelWithString: "")
     private let closeButton = NSButton()
     private let backgroundLayer = CALayer()
@@ -37,12 +38,16 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         backgroundLayer.cornerRadius = 6
         backgroundLayer.masksToBounds = true
 
+        indicators.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(indicators)
+
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleField.isBezeled = false
         titleField.drawsBackground = false
         titleField.isEditable = false
         titleField.isSelectable = false
         titleField.font = .systemFont(ofSize: 12)
-        titleField.alignment = .center
+        titleField.alignment = .left
         titleField.lineBreakMode = .byTruncatingTail
         titleField.stringValue = session.title
         titleField.delegate = self
@@ -59,10 +64,21 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(closeButton)
 
+        let leading = titleField.leadingAnchor.constraint(equalTo: leadingAnchor)
+        let trailing = titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor)
+        indicators.onLayoutChange = { inset, accessories in
+            leading.constant = inset
+            trailing.constant = -4 - accessories
+        }
+        refreshAccessibility()
+        refreshIndicators()
         NSLayoutConstraint.activate([
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -4),
+            indicators.leadingAnchor.constraint(equalTo: leadingAnchor),
+            indicators.trailingAnchor.constraint(equalTo: trailingAnchor),
+            indicators.topAnchor.constraint(equalTo: topAnchor),
+            indicators.bottomAnchor.constraint(equalTo: bottomAnchor),
+            leading, trailing,
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             closeButton.widthAnchor.constraint(equalToConstant: 16),
@@ -89,10 +105,29 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     func refreshTitle() {
         if !titleField.isEditable {
             titleField.stringValue = session.title
+            refreshAccessibility()
         }
     }
 
+    private func refreshAccessibility() {
+        titleField.setAccessibilityLabel(session.pinned ? session.title + ", Pinned" : session.title)
+    }
+
+    func refreshIndicators() {
+        indicators.update(session)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        indicators.needsDisplay = true
+        updateAppearance()
+    }
+
     private func updateAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { updateColors() }
+    }
+
+    private func updateColors() {
         backgroundLayer.backgroundColor = isActive
             ? NSColor.controlAccentColor.withAlphaComponent(0.25).cgColor
             : NSColor.controlBackgroundColor.withAlphaComponent(0.05).cgColor
@@ -179,6 +214,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
             }
         }
         titleField.stringValue = session.title
+        refreshAccessibility()
         titleField.isEditable = false
         titleField.isSelectable = false
         titleField.drawsBackground = false
@@ -200,8 +236,29 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
     // MARK: - Right-click context menu
 
+    @objc private func togglePin(_ sender: Any?) { tabBar?.togglePin(session) }
+
+    @objc private func chooseColor(_ sender: NSMenuItem) {
+        session.tabColor = sender.representedObject as? TabColor
+        refreshIndicators()
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
+        let pin = menu.addItem(withTitle: "Pin Tab", action: #selector(togglePin(_:)), keyEquivalent: "")
+        pin.target = self
+        pin.state = session.pinned ? .on : .off
+        let colors = NSMenu()
+        for color in [nil] + TabColor.allCases.map(Optional.some) {
+            let item = colors.addItem(withTitle: color?.rawValue.capitalized ?? "None",
+                                      action: #selector(chooseColor(_:)), keyEquivalent: "")
+            item.image = color?.swatch
+            item.target = self
+            item.representedObject = color
+            item.state = session.tabColor == color ? .on : .off
+        }
+        menu.addItem(withTitle: "Tab Color", action: nil, keyEquivalent: "").submenu = colors
+        menu.addItem(.separator())
         let rename = menu.addItem(withTitle: "Rename Tab", action: #selector(beginEdit(_:)), keyEquivalent: "")
         rename.target = self
         let dup = menu.addItem(withTitle: "Duplicate Tab", action: #selector(duplicate(_:)), keyEquivalent: "")

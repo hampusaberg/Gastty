@@ -1,0 +1,178 @@
+{
+  "baseline": "0234db1d1c18c7cda0c26be245cebb95aef2a988",
+  "candidate": "a58680ed59a3a81330c4c5cb67821d18236b2f15",
+  "measurement": "Release arm64. Both builds disable automatic updater startup and open nine extra tabs via the normal new-tab action. scripts/bench Session and idle, ten distinct shells per app. Hidden pairs sampled concurrently on a shared desktop with rotating launch order, five seconds to settle and ten seconds to sample. No completed focused pairs.",
+  "hidden": {
+    "apps": [
+      {
+        "name": "ParentTabs",
+        "id": "com.hampusaberg.Gastty",
+        "version": "0.7.10",
+        "build": "20",
+        "trials": [
+          {
+            "values": {
+              "tabs10_rss_MiB": 79.59375,
+              "tabs10_physical_MiB": 63.767250061035156,
+              "tabs10_threads": 56.0,
+              "tabs10_cpu_pct": 0.02807768574391765,
+              "tabs10_interrupt_wakeups_s": 5.597046904545109,
+              "tabs10_pkg_idle_wakeups_s": 0.09994726615259122
+            },
+            "errors": []
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 84.390625,
+              "tabs10_physical_MiB": 60.329750061035156,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.04658174110572995,
+              "tabs10_interrupt_wakeups_s": 10.798182081657469,
+              "tabs10_pkg_idle_wakeups_s": 2.899511855259876
+            },
+            "errors": []
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 80.703125,
+              "tabs10_physical_MiB": 61.26722717285156,
+              "tabs10_threads": 56.0,
+              "tabs10_cpu_pct": 0.04477624114854279,
+              "tabs10_interrupt_wakeups_s": 8.098491183979547,
+              "tabs10_pkg_idle_wakeups_s": 3.4993480424602983
+            },
+            "errors": []
+          }
+        ],
+        "summary": {
+          "tabs10_rss_MiB": {
+            "n": 3,
+            "median": 80.703125,
+            "p90": 84.390625,
+            "stddev": 2.511253966522502
+          },
+          "tabs10_physical_MiB": {
+            "n": 3,
+            "median": 61.26722717285156,
+            "p90": 63.767250061035156,
+            "stddev": 1.7769535740803448
+          },
+          "tabs10_threads": {
+            "n": 3,
+            "median": 56.0,
+            "p90": 57.0,
+            "stddev": 0.5773502691896257
+          },
+          "tabs10_cpu_pct": {
+            "n": 3,
+            "median": 0.04477624114854279,
+            "p90": 0.04658174110572995,
+            "stddev": 0.010202137419267858
+          },
+          "tabs10_interrupt_wakeups_s": {
+            "n": 3,
+            "median": 8.098491183979547,
+            "p90": 10.798182081657469,
+            "stddev": 2.601197210155224
+          },
+          "tabs10_pkg_idle_wakeups_s": {
+            "n": 3,
+            "median": 2.899511855259876,
+            "p90": 3.4993480424602983,
+            "stddev": 1.8144462414200475
+          }
+        }
+      },
+      {
+        "name": "FixedTabs",
+        "id": "com.hampusaberg.Gastty",
+        "version": "0.7.10",
+        "build": "20",
+        "trials": [
+          {
+            "values": {
+              "tabs10_rss_MiB": 80.234375,
+              "tabs10_physical_MiB": 62.37664794921875,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.02808478798925251,
+              "tabs10_interrupt_wakeups_s": 0.5996751883826203,
+              "tabs10_pkg_idle_wakeups_s": 0.0
+            },
+            "errors": []
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 79.46875,
+              "tabs10_physical_MiB": 56.65782928466797,
+              "tabs10_threads": 57.0,
+              "tabs10_cpu_pct": 0.03182488552340801,
+              "tabs10_interrupt_wakeups_s": 3.7990412960048303,
+              "tabs10_pkg_idle_wakeups_s": 0.8997729385274598
+            },
+            "errors": []
+          },
+          {
+            "values": {
+              "tabs10_rss_MiB": 93.8125,
+              "tabs10_physical_MiB": 64.17350006103516,
+              "tabs10_threads": 56.0,
+              "tabs10_cpu_pct": 0.05659246329899009,
+              "tabs10_interrupt_wakeups_s": 0.7995932735358532,
+              "tabs10_pkg_idle_wakeups_s": 0.299847477575945
+            },
+            "errors": []
+          }
+        ],
+        "summary": {
+          "tabs10_rss_MiB": {
+            "n": 3,
+            "median": 80.234375,
+            "p90": 93.8125,
+            "stddev": 8.069436413806006
+          },
+          "tabs10_physical_MiB": {
+            "n": 3,
+            "median": 62.37664794921875,
+            "p90": 64.17350006103516,
+            "stddev": 3.924684098720414
+          },
+          "tabs10_threads": {
+            "n": 3,
+            "median": 57.0,
+            "p90": 57.0,
+            "stddev": 0.5773502691896257
+          },
+          "tabs10_cpu_pct": {
+            "n": 3,
+            "median": 0.03182488552340801,
+            "p90": 0.05659246329899009,
+            "stddev": 0.015492518570802303
+          },
+          "tabs10_interrupt_wakeups_s": {
+            "n": 3,
+            "median": 0.7995932735358532,
+            "p90": 3.7990412960048303,
+            "stddev": 1.7922332051970842
+          },
+          "tabs10_pkg_idle_wakeups_s": {
+            "n": 3,
+            "median": 0.299847477575945,
+            "p90": 0.8997729385274598,
+            "stddev": 0.4581503409385912
+          }
+        }
+      }
+    ],
+    "layout": "hidden tabs",
+    "settle_s": 5,
+    "idle_s": 10,
+    "order": [
+      "ParentTabs",
+      "FixedTabs",
+      "FixedTabs",
+      "ParentTabs",
+      "ParentTabs",
+      "FixedTabs"
+    ]
+  }
+}

@@ -1,9 +1,7 @@
 import AppKit
 
-/// Settings panel — single page for now (Appearance). Every control writes
-/// directly to `SettingsStore.shared`, which generates `runtime.conf` and
-/// triggers `GhosttyRuntime.reloadConfig()` so changes appear immediately
-/// in every open tab.
+/// The Appearance pane writes through SettingsStore and the Keyboard
+/// pane uses ShortcutRegistry. Both take effect immediately.
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private let fontFamilyField = NSTextField()
@@ -14,6 +12,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// searchable `ThemeBrowserController` sheet for picking any of the
     /// 512 bundled themes.
     private let themeButton = NSButton()
+    private let lightButton = NSButton()
+    private let darkButton = NSButton()
+    private let matchSystem = NSButton(checkboxWithTitle: "Match system appearance", target: nil, action: nil)
+    private let ligatures = NSButton(checkboxWithTitle: "Use font ligatures", target: nil, action: nil)
+    private let agentIcons = NSButton(checkboxWithTitle: "Show coding agent icons in tabs", target: nil, action: nil)
     private let opacitySlider = NSSlider()
     private let opacityLabel = NSTextField(labelWithString: "100%")
     private let blurSegments = NSSegmentedControl(
@@ -25,7 +28,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 560),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false
         )
@@ -42,10 +45,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Layout
 
-    /// Wraps the existing Appearance grid inside an NSTabView and
-    /// adds the Keyboard pane alongside. The Appearance pane keeps
-    /// its existing layout exactly — `buildAppearanceLayout` is the
-    /// pre-tabs code, lifted verbatim into its own method.
     private func buildTabbedLayout() {
         guard let content = window?.contentView else { return }
 
@@ -117,19 +116,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         grid.addRow(with: [NSTextField(labelWithString: "Cursor:"), cursorPopup])
 
-        // Theme — opens the searchable browser. The button label is the
-        // current theme so users can see at a glance which one is active
-        // without having to open the sheet first.
-        themeButton.bezelStyle = .rounded
-        themeButton.target = self
-        themeButton.action = #selector(openThemeBrowser(_:))
-        themeButton.alignment = .left
-        themeButton.imagePosition = .imageRight
-        themeButton.image = NSImage(systemSymbolName: "chevron.down",
-                                    accessibilityDescription: nil)
-        themeButton.imageScaling = .scaleProportionallyDown
-        themeButton.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        grid.addRow(with: [NSTextField(labelWithString: "Theme:"), themeButton])
+        for checkbox in [ligatures, agentIcons, matchSystem] {
+            checkbox.target = self
+            checkbox.action = #selector(optionsChanged(_:))
+            grid.addRow(with: [NSGridCell.emptyContentView, checkbox])
+        }
+        for (label, button) in [("Theme", themeButton), ("Light", lightButton), ("Dark", darkButton)] {
+            button.bezelStyle = .rounded
+            button.target = self
+            button.action = #selector(openThemeBrowser(_:))
+            button.alignment = .left
+            button.imagePosition = .imageRight
+            button.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+            button.imageScaling = .scaleProportionallyDown
+            button.widthAnchor.constraint(equalToConstant: 280).isActive = true
+            button.setAccessibilityLabel(button === themeButton ? label : label + " theme")
+            grid.addRow(with: [NSTextField(labelWithString: label + ":"), button])
+        }
+        let hint = NSTextField(labelWithString: "A theme in your Ghostty config takes priority.")
+        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        hint.textColor = .secondaryLabelColor
+        grid.addRow(with: [NSGridCell.emptyContentView, hint])
 
         // Opacity — extended down to 20% so the user can really see through
         // when they want to. Lower than that and the text is hard to read.
@@ -174,6 +181,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         fontSizeField.stringValue = String(Int(s.fontSize))
         cursorPopup.selectItem(withTitle: s.cursorStyle.rawValue.capitalized)
         themeButton.title = s.theme.isEmpty ? "Default (no theme)" : s.theme
+        lightButton.title = s.lightTheme
+        darkButton.title = s.darkTheme
+        matchSystem.state = s.matchesSystemAppearance ? .on : .off
+        agentIcons.state = s.agentIcons ? .on : .off
+        ligatures.state = s.ligatures ? .on : .off
+        themeButton.isEnabled = !s.matchesSystemAppearance
+        lightButton.isEnabled = s.matchesSystemAppearance
+        darkButton.isEnabled = s.matchesSystemAppearance
         opacitySlider.doubleValue = s.backgroundOpacity
         opacityLabel.stringValue = "\(Int(s.backgroundOpacity * 100))%"
         blurSegments.selectedSegment = Self.segmentIndex(for: s.blurLevel)
@@ -228,13 +243,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    @objc private func openThemeBrowser(_ sender: Any?) {
+    @objc private func optionsChanged(_ sender: NSButton) {
+        SettingsStore.shared.update {
+            $0.matchesSystemAppearance = matchSystem.state == .on
+            $0.ligatures = ligatures.state == .on
+            $0.agentIcons = agentIcons.state == .on
+        }
+        loadFromStore()
+    }
+
+    @objc private func openThemeBrowser(_ sender: NSButton) {
         guard let parent = window else { return }
-        let current = SettingsStore.shared.settings.theme
-        ThemeBrowserController.present(over: parent, current: current) { [weak self] picked in
-            guard let self, let picked else { return }
-            SettingsStore.shared.update { $0.theme = picked }
-            self.themeButton.title = picked.isEmpty ? "Default (no theme)" : picked
+        let key = sender === lightButton ? \AppSettings.lightTheme : sender === darkButton ? \AppSettings.darkTheme : \AppSettings.theme
+        let current = SettingsStore.shared.settings[keyPath: key]
+        ThemeBrowserController.present(over: parent, current: current, allowDefault: sender === themeButton) { [weak self] picked in
+            guard let picked else { return }
+            SettingsStore.shared.update { $0[keyPath: key] = picked }
+            self?.loadFromStore()
         }
     }
 

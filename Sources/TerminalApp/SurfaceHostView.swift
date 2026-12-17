@@ -7,12 +7,52 @@ import QuartzCore
 /// libghostty drives the Metal renderer directly into this view's layer.
 /// The view forwards input events (keyboard, mouse, IME) to the surface
 /// via the libghostty C API.
-final class SurfaceHostView: NSView {
+final class SurfaceHostView: NSView, SecureInputHost {
 
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
     private(set) var presentation: SurfacePresentation?
     var defersPresentation = false
+    var requestsSecureInput = false {
+        didSet { SecureKeyboard.shared.update() }
+    }
+    private var closing = false
+
+    func prepareForClose() {
+        guard !closing else { return }
+        closing = true
+        detection.clear(on: self)
+        defersPresentation = false
+        syncPresentation()
+        SecureKeyboard.shared.focus(self, active: false)
+    }
+
+    var isReadOnly = false { didSet { refreshIndicators() } }
+    private(set) var commandStatus: CommandStatus?
+    var agent: CodingAgent? {
+        didSet { if agent != oldValue { refreshIndicators() } }
+    }
+    private let detection = AgentDetection()
+
+    func detectAgent() {
+        if !closing { detection.request(on: self) }
+    }
+
+    func sampleForegroundAfterTitle() {
+        if !closing { detection.titleChanged(on: self) }
+    }
+
+    func commandFinished(exitCode: Int16) {
+        commandStatus = CommandStatus(exitCode: exitCode)
+        detection.clear(on: self)
+        refreshIndicators()
+    }
+
+    func refreshIndicators() {
+        guard let session, session.activeSurface === self else { return }
+        session.owner?.tabBar.refreshIndicators(for: session)
+    }
+
     #if DEBUG
     // Count calls at the API boundary so smoke tests can detect transient changes.
     private(set) var presentationCalls = (focus: 0, visibility: 0)
@@ -55,6 +95,8 @@ final class SurfaceHostView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
+        // Reconcile after weak references to this view have been cleared.
+        DispatchQueue.main.async { SecureKeyboard.shared.update() }
         if let prompts { DispatchQueue.main.async { prompts.close() } }
         runtime.unregister(surface: self)
         if let surface { ghostty_surface_free(surface) }
@@ -117,7 +159,7 @@ final class SurfaceHostView: NSView {
         guard !defersPresentation, let surface else { return }
         let next = SurfacePresentation(occlusion: window?.occlusionState,
                                        isMiniaturized: window?.isMiniaturized == true,
-                                       isKeyWindow: window?.isKeyWindow == true,
+                                       isKeyWindow: !closing && window?.isKeyWindow == true,
                                        isFirstResponder: isFirstResponder ?? (window?.firstResponder === self))
         // The renderer starts visible (renderer/Thread.zig).
         if (presentation?.isVisible ?? true) != next.isVisible {
@@ -131,6 +173,8 @@ final class SurfaceHostView: NSView {
         // for working-directory inheritance without sending a renderer event.
         if presentation?.isFocused != next.isFocused {
             ghostty_surface_set_focus(surface, next.isFocused)
+            SecureKeyboard.shared.focus(self, active: next.isFocused)
+            if next.isFocused { detectAgent() }
             #if DEBUG
             presentationCalls.focus += 1
             #endif
@@ -171,6 +215,7 @@ final class SurfaceHostView: NSView {
         // When the user clicks on a different pane, update the session's
         // active surface so subsequent ⌘D / ⌘W / ⌘[ target this pane.
         session?.activeSurface = self
+        refreshIndicators()
         return super.becomeFirstResponder()
     }
 
@@ -205,6 +250,8 @@ final class SurfaceHostView: NSView {
         _ = ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8)))
     }
 
+    @objc func toggleReadOnly(_ sender: Any?) { perform(action: "toggle_readonly") }
+
     @objc func copy(_ sender: Any?) { perform(action: "copy_to_clipboard") }
     @objc func paste(_ sender: Any?) { perform(action: "paste_from_clipboard") }
     @objc override func selectAll(_ sender: Any?) { perform(action: "select_all") }
@@ -217,8 +264,12 @@ final class SurfaceHostView: NSView {
 extension SurfaceHostView: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleReadOnly(_:)):
+            item.state = isReadOnly ? .on : .off
+            return surface != nil
+        case #selector(paste(_:)):
+            return surface != nil && !isReadOnly
         case #selector(copy(_:)),
-             #selector(paste(_:)),
              #selector(selectAll(_:)),
              #selector(zoomIn(_:)),
              #selector(zoomOut(_:)),
