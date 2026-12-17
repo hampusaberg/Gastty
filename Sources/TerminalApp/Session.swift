@@ -18,6 +18,17 @@ final class Session {
 
     /// Root of the split tree. Single-pane sessions have a leaf root.
     var rootNode: SplitNode
+    var canBroadcast: Bool {
+        guard !isZoomed, activeSurface.acceptsInput else { return false }
+        let panes = rootNode.allLeaves().filter { $0.acceptsInput }
+        return panes.count > 1 && panes.allSatisfy { $0.safeToMirror }
+    }
+
+    var broadcasting = false {
+        didSet {
+            for host in rootNode.allLeaves() { host.showBroadcast(broadcasting && host.acceptsInput) }
+        }
+    }
 
     /// The pane currently focused inside this session.
     var activeSurface: SurfaceHostView
@@ -59,8 +70,9 @@ final class Session {
                                       execute: item)
     }
 
-    init(runtime: GhosttyRuntime, title: String = "Gastty", command: String? = nil, prompts: AskpassSession? = nil) {
-        let surface = SurfaceHostView(runtime: runtime, command: command, prompts: prompts)
+    init(runtime: GhosttyRuntime, title: String = "Gastty", command: String? = nil,
+         prompts: AskpassSession? = nil, launch: SSHLaunch? = nil) {
+        let surface = SurfaceHostView(runtime: runtime, command: command, prompts: prompts, launch: launch)
         self.rootNode = SplitNode(.leaf(surface))
         self.activeSurface = surface
         self.title = title
@@ -87,6 +99,9 @@ final class Session {
                                   runtime: GhosttyRuntime)
         -> (SplitNode, SurfaceHostView) {
         switch persisted {
+        case .ssh(let id):
+            let surface = SurfaceHostView(runtime: runtime, restoredID: id)
+            return (SplitNode(.leaf(surface)), surface)
         case .leaf(let cwd):
             let surface = SurfaceHostView(runtime: runtime, workingDirectory: cwd)
             return (SplitNode(.leaf(surface)), surface)
@@ -117,6 +132,7 @@ final class Session {
     private static func persistedTree(_ node: SplitNode) -> PersistedSplitNode {
         switch node.kind {
         case .leaf(let surface):
+            if let id = surface.connectionID { return .ssh(id) }
             // Prefer the live cwd reported by the shell; fall back to
             // whatever we were originally spawned with.
             let cwd = surface.workingDirectory ?? surface.initialWorkingDirectory
@@ -151,6 +167,7 @@ final class Session {
         if isZoomed, owner?.tabBar.activeSession === self, owner?.window?.isKeyWindow == true, NSApp.isActive {
             setAttention(false)
         }
+        if !isZoomed { broadcasting = false }
         isZoomed.toggle()
         owner?.refreshActiveSessionTree()
     }
@@ -167,10 +184,12 @@ final class Session {
     func split(activeFrom: SurfaceHostView,
                direction: NSUserInterfaceLayoutOrientation,
                placeNewAfter: Bool,
-               runtime: GhosttyRuntime) -> SurfaceHostView? {
+               runtime: GhosttyRuntime,
+               adding pane: SurfaceHostView? = nil) -> SurfaceHostView? {
         guard let node = rootNode.nodeContaining(activeFrom) else { return nil }
         if isZoomed { isZoomed = false }
-        let newSurface = SurfaceHostView(runtime: runtime)
+        broadcasting = false
+        let newSurface = pane ?? SurfaceHostView(runtime: runtime)
         newSurface.session = self
         node.splitLeaf(direction: direction,
                        newSurface: newSurface,
@@ -181,14 +200,16 @@ final class Session {
 
     /// Returns true if the session is now empty (caller should close the tab).
     func remove(surface: SurfaceHostView) -> Bool {
+        broadcasting = false
         if let newRoot = SplitNode.remove(surface, from: rootNode) {
             if isZoomed && (surface === activeSurface || newRoot.isLeaf) { isZoomed = false }
             rootNode = newRoot
             // Pick a new active surface: prefer first remaining leaf.
             if !rootNode.allLeaves().contains(where: { $0 === activeSurface }) {
                 activeSurface = rootNode.allLeaves().first ?? activeSurface
-                owner?.tabBar.refreshIndicators(for: self)
             }
+            // Background tabs won't receive a first-responder callback.
+            owner?.tabBar.refreshIndicators(for: self)
             return false
         } else {
             return true

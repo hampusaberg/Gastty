@@ -197,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openInitialWindows() {
+        TunnelRegistry.shared.onLastTunnelStopped = { [weak self] in self?.terminateIfIdle() }
         if let saved = AppPersistence.load(), !saved.windows.isEmpty {
             restoreWindows(from: saved)
         } else {
@@ -213,8 +214,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Gastty couldn’t write your saved connection changes."
-            alert.informativeText = "File: \(path)"
-            if let backup { alert.informativeText += "\nBackup: \(backup.path)" }
+            alert.informativeText = "File: \(TerminalContent.pastePreview(path, limit: .max))"
+            if let backup { alert.informativeText += "\nBackup: \(TerminalContent.pastePreview(backup.path, limit: .max))" }
             alert.informativeText += "\n\nGastty will retry on the next edit and when you quit. "
                 + "If saving still fails, you’ll lose unsaved changes when you quit."
             NSApp.activate(ignoringOtherApps: true)
@@ -240,6 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `didSwitch`.
     @objc private func workspaceWillSwitch(_ note: Notification) {
         AppPersistence.save(snapshotState())
+        TunnelRegistry.shared.stopAll()
         pendingSwitchFrames = controllers.compactMap { $0.window?.frame }
     }
 
@@ -526,13 +528,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if controllers.isEmpty && !flag { openNewWindow(nil) }
+        return true
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // The Connections window doesn't count — quit only when the user
-        // explicitly closes terminal windows.
-        return controllers.isEmpty
+        // A tunnel can keep Gastty running with no terminal windows.
+        return controllers.isEmpty && TunnelRegistry.shared.isEmpty
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !TunnelRegistry.shared.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Stop SSH tunnels and quit Gastty?"
+        alert.informativeText = "Quitting closes all tunnel connections and their forwarded ports."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Stop Tunnels and Quit")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        TunnelRegistry.shared.stopAll()
+        controllers.forEach { $0.stopSSHServices() }
         SecureKeyboard.shared.shutdown()
         ConnectionStore.shared.flushPending()
         // Snapshot tabs / splits / cwds so the next launch can rebuild
@@ -677,7 +696,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         conflictDetector.noteActionFired(for: "resetTerminal")
         guard let controller = currentTerminalController(),
               let host = controller.tabBar.activeSession?.activeSurface,
-              !host.isReadOnly, let surface = host.surface else { return }
+              host.acceptsInput, let surface = host.surface else { return }
         let bytes = "reset\n"
         bytes.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(strlen(ptr)))
@@ -700,9 +719,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let index = controllers.firstIndex(where: { $0.window === window }) else { return }
         if controllers.count == 1 { AppPersistence.save(snapshotState()) }
         controllers.remove(at: index)
+        terminateIfIdle()
+    }
+
+    private func terminateIfIdle() {
         guard controllers.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
-            guard self?.controllers.isEmpty == true else { return }
+            guard self?.controllers.isEmpty == true, TunnelRegistry.shared.isEmpty else { return }
             NSApp.terminate(nil)
         }
     }
@@ -795,6 +818,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileMenu.addItem(.separator())
         addRegistryItem(to: fileMenu, id: "quickConnect",
                         action: #selector(showQuickConnect(_:)))
+        addRegistryItem(to: fileMenu, id: "reconnectSSH", action: #selector(SurfaceHostView.reconnectSSH(_:)))
         addRegistryItem(to: fileMenu, id: "openConnections",
                         action: #selector(showConnectionsWindow(_:)))
         let keys = fileMenu.addItem(withTitle: "Security Keys…", action: #selector(showSecurityKeys(_:)), keyEquivalent: "")
@@ -813,6 +837,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)),
                          keyEquivalent: "a")
+
+        editMenu.addItem(.separator())
+        addRegistryItem(to: editMenu, id: "snippets", action: #selector(SurfaceHostView.showSnippets(_:)))
+        addRegistryItem(to: editMenu, id: "broadcast", action: #selector(SurfaceHostView.toggleBroadcast(_:)))
 
         // ---- View
         let viewItem = NSMenuItem(); main.addItem(viewItem)
@@ -913,7 +941,7 @@ extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(resetActiveTerminal(_:)) {
             guard let host = currentTerminalController()?.tabBar.activeSession?.activeSurface else { return false }
-            return host.surface != nil && !host.isReadOnly
+            return host.acceptsInput
         }
         if item.action == #selector(toggleSecureKeyboard(_:)) {
             let keyboard = SecureKeyboard.shared

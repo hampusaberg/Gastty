@@ -143,6 +143,12 @@ final class ShortcutRegistry {
               default: .init(key: "w", mods: [.command]),
               category: "Tabs & Windows"),
 
+        .init(id: "reconnectSSH", menuTitle: "Reconnect",
+              default: .init(key: "r", mods: [.command]), category: "Connections", usesResponderChain: true),
+        .init(id: "snippets", menuTitle: "Snippets…",
+              default: .init(key: "s", mods: [.command, .shift]), category: "Connections", usesResponderChain: true),
+        .init(id: "broadcast", menuTitle: "Broadcast Input to Tab",
+              default: .init(key: "b", mods: [.command, .shift]), category: "Tabs & Windows", usesResponderChain: true),
         .init(id: "quickConnect",     menuTitle: "Quick Connect…",
               default: .init(key: "k", mods: [.command]),
               category: "Connections"),

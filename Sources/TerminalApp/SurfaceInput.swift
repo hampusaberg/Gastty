@@ -43,7 +43,18 @@ extension SurfaceHostView {
     /// libghostty receives only the keycode and modifiers — no letter
     /// to encode.
     private func forwardKey(event: NSEvent, action: ghostty_input_action_e) {
-        guard let surface else { return }
+        guard !disconnected, let surface else { return }
+        func send(_ key: ghostty_input_key_s) {
+            // Bindings such as Split and Find belong to the source pane.
+            // Test before dispatch, while Ghostty's sequence state is unchanged.
+            let mirror = broadcastBadge != nil && !ghostty_surface_key_is_binding(surface, key, nil)
+            _ = ghostty_surface_key(surface, key)
+            if mirror {
+                for peer in broadcastPeers {
+                    if let target = peer.surface { _ = ghostty_surface_key(target, key) }
+                }
+            }
+        }
         var key = event.ghosttyKeyEvent(action)
 
         // Pick the text per Ghostty's `ghosttyText` convention. Then
@@ -55,10 +66,10 @@ extension SurfaceHostView {
            let first = text.utf8.first, first >= 0x20 {
             text.withCString { ptr in
                 key.text = ptr
-                _ = ghostty_surface_key(surface, key)
+                send(key)
             }
         } else {
-            _ = ghostty_surface_key(surface, key)
+            send(key)
         }
     }
 

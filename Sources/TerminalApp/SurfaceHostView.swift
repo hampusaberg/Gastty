@@ -14,7 +14,10 @@ final class SurfaceHostView: NSView, SecureInputHost {
     private(set) var presentation: SurfacePresentation?
     var defersPresentation = false
     var requestsSecureInput = false {
-        didSet { SecureKeyboard.shared.update() }
+        didSet {
+            if requestsSecureInput { stopForSecureInput() }
+            SecureKeyboard.shared.update()
+        }
     }
     private(set) var closing = false
 
@@ -23,13 +26,21 @@ final class SurfaceHostView: NSView, SecureInputHost {
         closing = true
         outputPicker = nil
         progressBar?.stop()
+        upload?.cancel()
         detection.clear(on: self)
         defersPresentation = false
         syncPresentation()
         SecureKeyboard.shared.focus(self, active: false)
     }
 
-    var isReadOnly = false { didSet { refreshIndicators() } }
+    var isReadOnly = false {
+        didSet {
+            guard isReadOnly != oldValue else { return }
+            // Never silently change the recipients of an active broadcast.
+            session?.broadcasting = false
+            refreshIndicators()
+        }
+    }
     private(set) var commandStatus: CommandStatus?
     var agent: CodingAgent? {
         didSet { if agent != oldValue { refreshIndicators() } }
@@ -83,6 +94,17 @@ final class SurfaceHostView: NSView, SecureInputHost {
     /// session directly from a Quick Connect entry. Read on surface creation.
     let initialCommand: String?
     weak var prompts: AskpassSession?
+    let connectionID: UUID?
+    let launch: SSHLaunch?
+    var disconnected = false
+    var upload: UploadIndicator? {
+        didSet {
+            for case let badge as PaneBadge in subviews { badge.position(in: self) }
+        }
+    }
+    var badgeBottom: CGFloat { upload.map { $0.height + 16 } ?? 8 }
+    var broadcastBadge: NSView?
+    var acceptsInput: Bool { surface != nil && !disconnected && !isReadOnly && !closing }
 
     /// Optional working directory the new shell should start in. Set when
     /// restoring a session so a fresh shell lands in the same folder as
@@ -93,9 +115,12 @@ final class SurfaceHostView: NSView, SecureInputHost {
     /// libghostty's PWD action). Captured so we can persist it on quit.
     var workingDirectory: String?
 
-    init(runtime: GhosttyRuntime, command: String? = nil, workingDirectory: String? = nil, prompts: AskpassSession? = nil) {
+    init(runtime: GhosttyRuntime, command: String? = nil, workingDirectory: String? = nil, prompts: AskpassSession? = nil,
+         launch: SSHLaunch? = nil, restoredID: UUID? = nil) {
         self.runtime = runtime
-        self.initialCommand = command
+        self.launch = launch
+        self.connectionID = launch?.connection.id ?? restoredID
+        self.initialCommand = launch?.command ?? command
         self.prompts = prompts
         self.initialWorkingDirectory = workingDirectory
         self.workingDirectory = workingDirectory
@@ -106,11 +131,18 @@ final class SurfaceHostView: NSView, SecureInputHost {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
                                                             .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
                                        owner: self, userInfo: nil))
+        registerForDraggedTypes([.fileURL])
+        if restoredID != nil {
+            wantsLayer = true
+            layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            showDisconnected(status: nil)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
+        if let upload { DispatchQueue.main.async { upload.cancel() } }
         // Reconcile after weak references to this view have been cleared.
         DispatchQueue.main.async { SecureKeyboard.shared.update() }
         if let prompts { DispatchQueue.main.async { prompts.close() } }
@@ -124,7 +156,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
         super.viewDidMoveToWindow()
         // Tab switches detach the entire split tree but keep its shells alive.
         if let window {
-            if surface == nil { createSurface(in: window) }
+            if surface == nil && !disconnected { createSurface(in: window) }
             syncDisplay()
         }
         syncPresentation()
@@ -148,6 +180,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
             strings.append(buffer)
             return UnsafePointer(buffer)
         }
+        cfg.wait_after_command = connectionID != nil
         cfg.command = initialCommand.map(copy)
         cfg.working_directory = initialWorkingDirectory.map(copy)
         var environment = (prompts?.environment ?? [:]).map { ghostty_env_var_s(key: copy($0.key), value: copy($0.value)) }
@@ -156,7 +189,11 @@ final class SurfaceHostView: NSView, SecureInputHost {
             cfg.env_var_count = variables.count
             return ghostty_surface_new(app, &cfg)
         }
-        guard surface != nil else { prompts?.close(); return }
+        guard surface != nil else {
+            prompts?.close()
+            if connectionID != nil { showDisconnected(status: nil) }
+            return
+        }
         runtime.register(surface: self)
     }
 
@@ -278,7 +315,27 @@ final class SurfaceHostView: NSView, SecureInputHost {
     @objc func toggleReadOnly(_ sender: Any?) { perform(action: "toggle_readonly") }
 
     @objc func copy(_ sender: Any?) { perform(action: "copy_to_clipboard") }
-    @objc func paste(_ sender: Any?) { perform(action: "paste_from_clipboard") }
+    @objc func paste(_ sender: Any?) {
+        guard acceptsInput else { return }
+        guard broadcastBadge != nil else { perform(action: "paste_from_clipboard"); return }
+        guard let text = runtime.pasteboard.string(forType: .string), !text.isEmpty else { return }
+        let peers = broadcastPeers
+        guard !peers.isEmpty else { return }
+        let send = { [weak self] in
+            guard let self, self.acceptsInput, self.broadcastBadge != nil, self.broadcastPeers == peers else { return }
+            for pane in [self] + peers {
+                if let surface = pane.surface { ghostty_surface_text(surface, text, UInt(text.utf8.count)) }
+            }
+        }
+        // Ghostty's normal confirmation requires the first responder. Confirm
+        // once for the captured group so peers never skip an unsafe paste.
+        if text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) != nil {
+            GhosttyRuntime.confirmClipboard(on: self, operation: .paste, pasteText: text,
+                                            recipientCount: peers.count + 1) { if $0 { send() } }
+        } else {
+            send()
+        }
+    }
     @objc override func selectAll(_ sender: Any?) { perform(action: "select_all") }
 
     @objc func toggleSplitZoom(_ sender: Any?) { session?.toggleZoom() }
@@ -310,11 +367,16 @@ extension SurfaceHostView: NSMenuItemValidation {
             return session?.rootNode.isLeaf == false
         case #selector(previousPrompt(_:)), #selector(nextPrompt(_:)), #selector(selectCommandOutput(_:)):
             return canNavigatePrompts
+        case #selector(showSnippets(_:)), #selector(paste(_:)):
+            return acceptsInput
+        case #selector(reconnectSSH(_:)):
+            return disconnected
+        case #selector(toggleBroadcast(_:)):
+            item.state = session?.broadcasting == true ? .on : .off
+            return session?.broadcasting == true || session?.canBroadcast == true
         case #selector(toggleReadOnly(_:)):
             item.state = isReadOnly ? .on : .off
-            return surface != nil
-        case #selector(paste(_:)):
-            return surface != nil && !isReadOnly
+            return surface != nil && !disconnected
         case #selector(copy(_:)),
              #selector(selectAll(_:)),
              #selector(zoomIn(_:)),

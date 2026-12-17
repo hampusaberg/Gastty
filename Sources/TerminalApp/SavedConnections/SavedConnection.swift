@@ -55,7 +55,12 @@ struct SavedConnection: Identifiable, Codable, Hashable {
 
     /// Missing in older records, which default to automatic negotiation.
     var compatibility: Compatibility?
+    var forwards: [PortForward] = []
     var tabColor: TabColor?
+
+    static func resolve(_ id: UUID, in connections: [SavedConnection]) -> SavedConnection? {
+        connections.first { $0.id == id }
+    }
 
     /// What we show in the Quick Connect palette and tab title.
     var displayName: String {
@@ -80,12 +85,36 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     }
 
     func command(jump: SavedConnection?, identities: [KeyIdentity]) -> String {
+        do {
+            let launch = try transport(jump: jump, identities: identities)
+            return try command(using: launch)
+        } catch {
+            return KeyInstaller.terminal("echo 'Check your saved SSH identity, jump host and port forwards.'")
+        }
+    }
+
+    func command(using launch: Transport, statusFile: String? = nil) throws -> String {
+        var parts = launch.options
+        if !launch.route.isEmpty { parts += ["-t"] + launch.route }
+        parts += try PortForward.arguments(forwards)
+        parts += ["--", launch.destination]
+        return terminalCommand(binary: launch.binary, parts: parts, statusFile: statusFile)
+    }
+
+    struct Transport: Equatable {
+        var binary: String?
+        var options: [String]
+        var route: [String]
+        var destination: String
+    }
+
+    func transport(jump: SavedConnection?, identities: [KeyIdentity]) throws -> Transport {
         var parts: [String] = []
         var binary: String?
         if let securityKeyID {
             guard let identity = identities.first(where: { $0.id == securityKeyID }),
                   let ssh = identity.ssh else {
-                return KeyInstaller.terminal("echo 'Missing YubiKey identity or OpenSSH. Check File → Security Keys.'")
+                throw KeyFailure("Missing YubiKey identity or OpenSSH. Check File → Security Keys.")
             }
             binary = ssh
             parts += identity.args
@@ -109,20 +138,21 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         if securityKeyID == nil, let identityFile, !identityFile.isEmpty {
             parts += ["-i", expandedIdentity(identityFile)]
         }
-        do {
-            let route = try jumpArguments(jump, identities: identities)
-            if !route.isEmpty { parts += ["-t"] + route }
-        } catch { return KeyInstaller.terminal("echo 'Check your saved jump host and its identity.'") }
-        parts += ["--", "\(user)@\(host)"]
+        return try Transport(binary: binary, options: parts, route: jumpArguments(jump, identities: identities),
+                             destination: "\(user)@\(host)")
+    }
+
+    private func terminalCommand(binary: String?, parts: [String], statusFile: String?) -> String {
         // libghostty passes a command string to bash. Keep paths with spaces,
         // quoted names and other user-entered values as single arguments.
         let arguments = parts.map(Self.shellQuote).joined(separator: " ")
         guard let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) else {
             return "env TERM=xterm-256color \(Self.shellQuote(binary ?? "ssh")) \(arguments)"
         }
+        let supervisor = statusFile.map { "pane " + Self.shellQuote($0) + " " } ?? ""
         let mode = (compatibility ?? .auto).rawValue
         let override = binary.map { "GASTTY_SSH_BIN=" + Self.shellQuote($0) + " " } ?? ""
-        return "env \(override)/bin/bash \(Self.shellQuote(helper)) \(mode) \(arguments)"
+        return "env \(override)/bin/bash \(Self.shellQuote(helper)) \(supervisor)\(mode) \(arguments)"
     }
 
     func jumpArguments(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> [String] {
@@ -186,7 +216,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         applying(credential).sshCommand
     }
 
-    private func applying(_ credential: SavedCredential?) -> SavedConnection {
+    func applying(_ credential: SavedCredential?) -> SavedConnection {
         guard let credential else { return self }
         var copy = self
         copy.user = credential.user
@@ -220,6 +250,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         if let issue = SSHFields.accountIssue(user: target.user, identityFile: target.identityFile) { return issue }
         let jump = jumphostConnectionID.flatMap(lookup)
         do {
+            _ = try PortForward.arguments(forwards)
             _ = try jumpArguments(jump, identities: jump?.securityKeyID == nil ? [] : KeyIdentity.load())
         } catch { return error.localizedDescription }
         return nil

@@ -104,10 +104,13 @@ struct AgentProcessCache {
     mutating func invalidate() { inspected = nil }
 }
 
+/// One dot per tab. Disconnection outranks attention, then command status.
+/// The tooltip and accessibility label retain both alerts.
 enum TabStatusDot: Equatable {
-    case attention, failure(Int16), success
+    case disconnected, attention, failure(Int16), success
 
-    init?(attention: Bool, status: CommandStatus?) {
+    init?(attention: Bool, disconnected: Bool = false, status: CommandStatus?) {
+        if disconnected { self = .disconnected; return }
         if attention { self = .attention; return }
         switch status {
         case .failure(let code): self = .failure(code)

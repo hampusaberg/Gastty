@@ -85,6 +85,22 @@ final class PaneOutputTests: XCTestCase {
 }
 
 extension PaneOutputTests {
+    @MainActor func testLinkBadgeClearsUploadAndReturnsWhenItFinishes() {
+        let host = SurfaceHostView(frame: NSRect(x: 0, y: 0, width: 240, height: 100))
+        let badge = PaneBadge("https://example.com", in: host, link: true)
+        host.badgeBottom = 54
+        badge.position(in: host)
+        XCTAssertEqual(badge.frame.minY, 54)
+        XCTAssertFalse(badge.isHidden)
+        host.badgeBottom = 84
+        badge.position(in: host)
+        XCTAssertTrue(badge.isHidden)
+        host.badgeBottom = 8
+        badge.position(in: host)
+        XCTAssertEqual(badge.frame.minY, 8)
+        XCTAssertFalse(badge.isHidden)
+    }
+
     @MainActor func testLinkBadgeTruncatesPathsAndBoundsWrappedAuthority() throws {
         let host = SurfaceHostView(frame: NSRect(x: 0, y: 0, width: 240, height: 48))
         let path = "https://docs.example/" + String(repeating: "manual/", count: 90)

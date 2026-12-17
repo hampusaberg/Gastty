@@ -2,6 +2,8 @@ import AppKit
 
 /// Passive, click-through label for transient information above the Metal layer.
 final class PaneBadge: NSVisualEffectView {
+    private let label = NSTextField(labelWithString: "")
+
     init(_ text: String, in host: SurfaceHostView, link: Bool = false) {
         super.init(frame: .zero)
         material = .popover
@@ -9,7 +11,6 @@ final class PaneBadge: NSVisualEffectView {
         wantsLayer = true
         layer?.cornerRadius = 7
         layer?.masksToBounds = true
-        let label = NSTextField(labelWithString: "")
         let available = max(1, host.bounds.width - 30)
         label.font = .systemFont(ofSize: 11, weight: .medium)
         label.usesSingleLineMode = true
@@ -40,11 +41,19 @@ final class PaneBadge: NSVisualEffectView {
         }
         // A terminal-supplied string must never influence window sizing.
         let size = label.intrinsicContentSize
-        let height = min(ceil(size.height), max(16, host.bounds.height - 22))
-        label.frame = NSRect(x: 7, y: 3, width: min(available, ceil(size.width)), height: height)
-        frame = NSRect(x: 8, y: 8, width: label.frame.width + 14, height: label.frame.height + 6)
+        label.frame = NSRect(x: 7, y: 3, width: min(available, ceil(size.width)), height: ceil(size.height))
+        position(in: host)
         addSubview(label)
         host.addSubview(self)
+    }
+
+    // Remain above the Cancel button even when a transfer starts mid-hover.
+    func position(in host: SurfaceHostView) {
+        let bottom = host.badgeBottom
+        let available = host.bounds.height - bottom - 14
+        isHidden = available < 16
+        label.frame.size.height = min(ceil(label.intrinsicContentSize.height), max(16, available))
+        frame = NSRect(x: 8, y: bottom, width: label.frame.width + 14, height: label.frame.height + 6)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

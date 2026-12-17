@@ -155,7 +155,7 @@ final class SecurityKeysWindow: NSWindowController {
     func remove(_ identity: KeyIdentity) {
         let detail = "Remove only the saved public file. Existing connections that use it will stop opening. "
             + "The card and server are unchanged."
-        guard confirm("Remove \(identity.label)?", detail, button: "Remove") else { return }
+        guard confirm("Remove \(TerminalContent.pastePreview(identity.label, limit: .max))?", detail, button: "Remove") else { return }
         attempt {
             try FileManager.default.removeItem(at: identity.url)
             reloadLibrary()
@@ -264,7 +264,8 @@ final class SecurityKeysWindow: NSWindowController {
             if let address { servers = [try InstallTarget(address: address)] }
             guard !servers.isEmpty else { return }
             let second = identities.first { $0.id == backup && $0.key != primary.key }
-            let names = [primary.label, second?.label].compactMap { $0 }.joined(separator: " and ")
+            let names = [primary.label, second?.label].compactMap { $0 }
+                .map { TerminalContent.pastePreview($0, limit: .max) }.joined(separator: " and ")
             let detail = "Add \(names) to authorized_keys for these accounts? SSH will ask for your existing login, "
                 + "then test the primary key. Keep your existing access until you test every key."
             let title = servers.count == 1 ? "Install on this server?" : "Install on \(servers.count) servers?"
@@ -341,7 +342,8 @@ final class SecurityKeysWindow: NSWindowController {
 
     func importAWS(_ identity: KeyIdentity) {
         guard let aws = KeyTools.find("aws"), identity.key.ec2Compatible,
-              confirm("Import \(identity.label) into EC2?", "Uses the AWS CLI’s current account and region.", button: "Import")
+              confirm("Import \(TerminalContent.pastePreview(identity.label, limit: .max)) into EC2?",
+                      "Uses the AWS CLI’s current account and region.", button: "Import")
         else { return }
         work("Importing public key…", run: {
             try await KeyCommandRunner().run(aws, identity.awsArguments + ["--no-cli-pager"])

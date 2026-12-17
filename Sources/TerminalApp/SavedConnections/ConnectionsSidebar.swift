@@ -8,6 +8,7 @@ import AppKit
 /// sidebar stays a fast "where do I want to go" surface.
 final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
 
+    private let tunnels = TunnelRegistry.shared
     var onPick: ((SavedConnection) -> Void)?
     var onManageConnections: (() -> Void)?
     weak var hostWindow: NSWindow?
@@ -50,6 +51,7 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             selector: #selector(reload),
             name: ConnectionStore.changedNotification,
             object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(reload), name: TunnelRegistry.changed, object: nil)
         reload()
     }
 
@@ -185,6 +187,16 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
         switch item.row {
         case .connection(let connection):
+            let split = menu.addItem(withTitle: "Open in Right Split", action: #selector(openSplit(_:)), keyEquivalent: "")
+            split.target = self
+            split.representedObject = connection
+            if !connection.forwards.isEmpty {
+                let title = tunnels.isRunning(connection.id) ? "Stop Tunnel" : "Start Tunnel Only"
+                let tunnel = menu.addItem(withTitle: title, action: #selector(toggleTunnel(_:)), keyEquivalent: "")
+                tunnel.representedObject = connection
+                tunnel.target = self
+            }
+            menu.addItem(.separator())
             let edit = menu.addItem(withTitle: "Edit…",
                                     action: #selector(editConnection(_:)),
                                     keyEquivalent: "")
@@ -217,6 +229,20 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         }
 
         return menu
+    }
+
+    @objc private func openSplit(_ sender: NSMenuItem) {
+        guard let connection = sender.representedObject as? SavedConnection else { return }
+        (window?.windowController as? TerminalWindowController)?.openConnection(connection, inSplit: true)
+    }
+
+    @objc private func toggleTunnel(_ sender: NSMenuItem) {
+        guard let connection = sender.representedObject as? SavedConnection, let window else { return }
+        if tunnels.isRunning(connection.id) {
+            tunnels.stop(connection.id)
+        } else {
+            do { try tunnels.start(connection, window: window) } catch { NSAlert(error: error).beginSheetModal(for: window) }
+        }
     }
 
     @objc private func addSubFolder(_ sender: NSMenuItem) {
@@ -403,9 +429,15 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             cell.textField?.stringValue = folder.name.isEmpty ? "Untitled" : folder.name
             cell.textField?.font = .systemFont(ofSize: 12, weight: .medium)
         case .connection(let connection):
-            cell.imageView?.image = connection.tabColor?.swatch ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-            cell.imageView?.contentTintColor = connection.tabColor == nil ? .secondaryLabelColor : nil
-            cell.textField?.stringValue = connection.displayName
+            let running = tunnels.isRunning(connection.id)
+            if running {
+                cell.imageView?.image = NSImage(systemSymbolName: "network", accessibilityDescription: "Tunnel process running")
+                cell.imageView?.contentTintColor = .systemGreen
+            } else {
+                cell.imageView?.image = connection.tabColor?.swatch ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+                cell.imageView?.contentTintColor = connection.tabColor == nil ? .secondaryLabelColor : nil
+            }
+            cell.textField?.stringValue = (running ? "Tunnel · " : "") + connection.displayName
             cell.textField?.font = .systemFont(ofSize: 12)
         }
         return cell

@@ -40,6 +40,7 @@ final class TabIndicators: NSView {
         var locked = false
         var zoomed: Bool
         var attention: Bool
+        var disconnected = false
         var status: CommandStatus?
     }
 
@@ -49,7 +50,7 @@ final class TabIndicators: NSView {
     private var dot: TabStatusDot?
     private static let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Read-only pane")?
         .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
-    private static let zoomLabel = "Zoomed pane (⇧⌘↩)"
+    private static let zoomLabel = "Zoomed pane"
     private static let zoom = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: zoomLabel)?
         .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
     var onLayoutChange: ((_ leading: CGFloat, _ trailing: CGFloat) -> Void)?
@@ -62,7 +63,8 @@ final class TabIndicators: NSView {
     func update(_ session: Session) {
         let pane = session.activeSurface
         let next = State(tag: session.tabColor, agent: pane.agent, locked: pane.isReadOnly,
-                         zoomed: session.isZoomed, attention: session.attention, status: pane.commandStatus)
+                         zoomed: session.isZoomed, attention: session.attention, disconnected: pane.disconnected,
+                         status: pane.commandStatus)
         guard next != state else { return }
         state = next
         refresh()
@@ -71,17 +73,18 @@ final class TabIndicators: NSView {
     private func refresh() {
         guard let state else { return }
         icon = state.agent?.icon
-        dot = TabStatusDot(attention: state.attention, status: state.status)
+        dot = TabStatusDot(attention: state.attention, disconnected: state.disconnected, status: state.status)
         var labels: [String] = []
         if let tag = state.tag { labels.append(tag.rawValue.capitalized + " tag") }
         if let agent = state.agent { labels.append(agent.name) }
         if state.locked { labels.append("Read-only pane") }
         if state.zoomed { labels.append(Self.zoomLabel) }
+        if state.disconnected { labels.append("SSH disconnected") }
+        if state.attention { labels.append("Needs attention") }
         switch dot {
-        case .attention: labels.append("Needs attention")
         case .success: labels.append("Last command succeeded")
         case .failure(let code): labels.append("Last command failed with exit code \(code)")
-        case nil: break
+        case .disconnected, .attention, nil: break
         }
         let description = labels.joined(separator: ", ")
         isHidden = labels.isEmpty
@@ -114,7 +117,8 @@ final class TabIndicators: NSView {
         if let dot {
             let color: NSColor
             switch dot {
-            case .attention: color = .systemOrange
+            case .disconnected: color = .systemOrange
+            case .attention: color = .systemBlue
             case .failure: color = .systemRed
             case .success: color = .systemGreen
             }

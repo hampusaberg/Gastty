@@ -249,6 +249,7 @@ extension ModelTests {
 
     func testPastePreviewEscapesAndBoundsDisplayedContent() {
         XCTAssertEqual(TerminalContent.pastePreview("ls\n\r\t\u{1b}\u{202e}"), #"ls\n\r\t\u{1b}\u{202e}"#)
+        XCTAssertEqual(TerminalContent.pastePreview("file\u{2067}txt\u{2069}.pdf"), #"file\u{2067}txt\u{2069}.pdf"#)
         let preview = TerminalContent.pastePreview(String(repeating: "\u{1b}", count: 100))
         XCTAssertTrue(preview.hasSuffix("…"))
         XCTAssertLessThanOrEqual(preview.count, 161)
