@@ -54,7 +54,7 @@ struct AppSettings: Codable, Equatable {
         lines.append("cursor-style = \(cursorStyle.rawValue)")
         if isSingleLine(theme) { lines.append("theme = \(theme)") }
         lines.append("background-opacity = \(String(format: "%.2f", backgroundOpacity))")
-        if blurLevel != .off { lines.append("background-blur = true") }
+        lines.append("background-blur = \(blurLevel != .off)")
         return lines.joined(separator: "\n") + "\n"
     }
 }

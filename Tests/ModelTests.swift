@@ -168,7 +168,16 @@ extension ModelTests {
         var settings = AppSettings()
         settings.fontFamily = "One\nTwo"
         settings.theme = "Three\rFour"
-        XCTAssertEqual(settings.renderConfigFile().split(separator: "\n").count, 4)
+        XCTAssertEqual(settings.renderConfigFile().split(separator: "\n").count, 5)
+    }
+
+    func testGeneratedSettingsOverrideInheritedBlur() {
+        var settings = AppSettings()
+        for level in AppSettings.BlurLevel.allCases {
+            settings.blurLevel = level
+            let expected = level == .off ? "false" : "true"
+            XCTAssertTrue(settings.renderConfigFile().contains("background-blur = \(expected)\n"))
+        }
     }
 }
 

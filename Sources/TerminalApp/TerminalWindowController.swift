@@ -436,7 +436,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let chromeColor = themeBg.withAlphaComponent(CGFloat(settings.backgroundOpacity))
 
         // WindowServer can only occlude windows behind opaque content.
-        window.isOpaque = settings.backgroundOpacity == 1 && settings.blurLevel == .off
+        window.isOpaque = settings.backgroundOpacity >= 1 && settings.blurLevel == .off
         window.backgroundColor = chromeColor
         window.hasShadow = true
 

@@ -57,6 +57,22 @@ struct Smoke {
         waitForWindow { app.keyWindow === window && host.presentation?.isFocused == true }
         precondition(window.firstResponder === host)
         precondition(host.presentation?.isVisible == true)
+        var settings = AppSettings()
+        precondition(window.isOpaque)
+        settings.backgroundOpacity = 0.8
+        wc.applySettings(settings)
+        precondition(!window.isOpaque)
+        settings.backgroundOpacity = 1
+        wc.applySettings(settings)
+        precondition(window.isOpaque)
+        settings.blurLevel = .light
+        wc.applySettings(settings)
+        precondition(!window.isOpaque)
+        settings.blurLevel = .off
+        wc.applySettings(settings)
+        precondition(window.isOpaque)
+        print("Window opacity follows opacity and blur reloads")
+
         window.miniaturize(nil)
         waitForWindow { window.isMiniaturized && host.presentation?.isVisible == false }
         precondition(host.presentation?.isFocused == false)
