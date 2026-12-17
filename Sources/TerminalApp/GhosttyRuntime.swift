@@ -575,7 +575,8 @@ extension GhosttyRuntime {
         // Attention belongs to a tab. Find, sibling panes and hidden zoom
         // siblings in the front tab never signal unread activity.
         guard let session = host.session, let owner = session.owner,
-              owner.tabBar.activeSession !== session || owner.window?.isKeyWindow != true || !NSApp.isActive else { return }
+              owner.tabBar.activeSession !== session || owner.window?.isKeyWindow != true
+                || !SecureKeyboard.shared.hasKeyboardFocus else { return }
         session.setAttention(true)
         guard let notification, notificationLimiter.allow(at: ProcessInfo.processInfo.systemUptime) else { return }
         postNotification(title: notification.title.isEmpty ? TerminalContent.title(session.title) : notification.title,
@@ -592,11 +593,9 @@ extension GhosttyRuntime {
     }
 
     /// Returns true when the surface is the focused pane of the active
-    /// tab of the key window AND the app itself is frontmost. Anything
-    /// less means the user is plausibly elsewhere and a notification adds
-    /// value.
+    /// tab of the key window, including a nonactivating Quick Terminal.
     private func isUserLookingAt(host: SurfaceHostView) -> Bool {
-        guard NSApp.isActive,
+        guard SecureKeyboard.shared.hasKeyboardFocus,
               let window = host.window,
               window.isKeyWindow, window.firstResponder === host,
               let session = host.session,

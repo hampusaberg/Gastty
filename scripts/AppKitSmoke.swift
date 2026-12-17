@@ -319,13 +319,16 @@ struct Smoke {
             delegate.toggleQuickTerminal(nil)
             let quick = delegate.quickTerminal!
             let panel = quick.window as! QuickTerminalPanel
+            precondition(panel.styleMask.contains(.nonactivatingPanel))
             let shell = quick.tabBar.activeSession!.activeSurface
             waitForWindow(quick) { panel.isKeyWindow && shell.presentation?.isFocused == true && panel.alphaValue == 1 }
+            precondition(SecureKeyboard.shared.panelFocused)
             let original = shell.surface!
             let calls = shell.presentationCalls.visibility
             delegate.toggleQuickTerminal(nil)
             waitForWindow(quick) { !panel.isVisible && shell.presentation?.isVisible == false }
             precondition(shell.presentation?.isFocused == false && shell.presentationCalls.visibility > calls)
+            precondition(!SecureKeyboard.shared.panelFocused)
             delegate.toggleQuickTerminal(nil)
             waitForWindow(quick) { shell.presentation?.isFocused == true }
             precondition(shell.surface == original && delegate.quickTerminal === quick)

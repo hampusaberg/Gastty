@@ -379,7 +379,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - TabBarDelegate
 
     func tabBar(_ bar: TabBarView, didActivate session: Session) {
-        if window?.isKeyWindow == true && NSApp.isActive { session.setAttention(false) }
+        if window?.isKeyWindow == true && SecureKeyboard.shared.hasKeyboardFocus { session.setAttention(false) }
         for other in bar.sessions where other !== session && other.broadcasting { other.broadcasting = false }
         installSurfaceView(for: session)
         window?.title = session.title

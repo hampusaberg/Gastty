@@ -13,7 +13,7 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
 
     init() {
         let size = NSRect(x: 0, y: 0, width: 580, height: 390)
-        super.init(contentRect: size, styleMask: [.borderless], backing: .buffered, defer: true)
+        super.init(contentRect: size, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         title = "Command Palette"
         isReleasedWhenClosed = false
         isRestorable = false

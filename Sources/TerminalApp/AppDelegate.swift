@@ -197,10 +197,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quickTerminal?.syncSurfacePresentation()
     }
 
+    private func observePanelFocus(_ panel: NSPanel) {
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(panelFocusChanged(_:)), name: name, object: panel)
+        }
+    }
+
+    @objc private func panelFocusChanged(_ note: Notification) { syncAppFocus() }
+
+    // NSApplication.keyWindow can be nil for a nonactivating panel.
+    private var focusedPanel: NSPanel? {
+        if let palette, palette.isKeyWindow { return palette }
+        if let panel = quickTerminal?.window as? QuickTerminalPanel, panel.isKeyWindow { return panel }
+        return nil
+    }
+
+    private var focusedWindow: NSWindow? { focusedPanel ?? NSApp.keyWindow }
+
     private func syncAppFocus() {
+        SecureKeyboard.shared.panelFocused = focusedPanel != nil
         SecureKeyboard.shared.update()
         if let app = GhosttyRuntime.shared.app {
-            ghostty_app_set_focus(app, NSApp.isActive)
+            ghostty_app_set_focus(app, SecureKeyboard.shared.hasKeyboardFocus)
         }
     }
 
@@ -306,7 +324,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleQuickTerminal(_ sender: Any?) {
         guard NSApp.modalWindow == nil else { return }
         if quickTerminal == nil {
-            quickTerminal = TerminalWindowController(runtime: .shared, panel: QuickTerminalPanel())
+            let panel = QuickTerminalPanel()
+            quickTerminal = TerminalWindowController(runtime: .shared, panel: panel)
+            observePanelFocus(panel)
         }
         if palette?.isVisible == true { palette?.dismiss() }
         (quickTerminal?.window as? QuickTerminalPanel)?.toggle()
@@ -529,11 +549,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             palette.dismiss()
             return
         }
-        guard let controller = NSApp.keyWindow?.windowController as? TerminalWindowController,
+        guard let controller = focusedWindow?.windowController as? TerminalWindowController,
               let host = controller.tabBar.activeSession?.activeSurface, let window = controller.window,
               window.attachedSheet == nil, host.window === window else { return }
         window.makeFirstResponder(host)
-        if palette == nil { palette = CommandPalette() }
+        if palette == nil {
+            let panel = CommandPalette()
+            observePanelFocus(panel)
+            palette = panel
+        }
         var windows = controllers
         if let quickTerminal { windows.append(quickTerminal) }
         palette?.present(over: host, items: PaletteSources.items(for: host, windows: windows))
@@ -728,7 +752,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showQuickConnect(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "quickConnect")
-        quickConnectOwner = NSApp.keyWindow?.windowController as? TerminalWindowController
+        quickConnectOwner = focusedWindow?.windowController as? TerminalWindowController
         if quickConnectPanel == nil {
             quickConnectPanel = QuickConnectPanel(
                 onPick: { [weak self] connection in
@@ -786,6 +810,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if palette?.parent === window { palette?.dismiss(restore: false) }
         if window === quickTerminal?.window {
             quickTerminal = nil
+            syncAppFocus()
             terminateIfIdle()
             return
         }
@@ -814,10 +839,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func currentTerminalController() -> TerminalWindowController? {
-        if let palette = NSApp.keyWindow as? CommandPalette {
+        if let palette = focusedWindow as? CommandPalette {
             return palette.parent?.windowController as? TerminalWindowController
         }
-        return NSApp.keyWindow?.windowController as? TerminalWindowController ?? controllers.last
+        return focusedWindow?.windowController as? TerminalWindowController ?? controllers.last
     }
 
     // MARK: - Menu construction
@@ -1035,7 +1060,7 @@ extension AppDelegate: NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(showCommandPalette(_:)) {
-            guard let window = NSApp.keyWindow, window.attachedSheet == nil, !window.isSheet else { return false }
+            guard let window = focusedWindow, window.attachedSheet == nil, !window.isSheet else { return false }
             return window.windowController is TerminalWindowController || window is CommandPalette
         }
         if item.action == #selector(resetActiveTerminal(_:)) {

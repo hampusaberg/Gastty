@@ -19,18 +19,20 @@ Gastty checks menu availability again after restoring pane focus. **Change Theme
 
 ## Quick Terminal
 
-Press **Control + backtick** while Gastty is running, even from another app. **View → Toggle Quick Terminal** also works. The panel opens under the pointer’s display menu bar, joins Spaces and supports tabs, splits, Find and the command palette. Gastty takes keyboard focus to support its menus and Secure Keyboard Entry. A second press hides the panel and keeps the shells running. Closing the final pane or typing `exit` in the last shell ends that panel. The next toggle starts fresh.
+Press **Control + backtick** while Gastty is running, even from another app. **View → Toggle Quick Terminal** also works. The panel opens under the pointer’s display menu bar, joins Spaces and supports tabs, splits, Find and the command palette. The panel and its command palette use AppKit’s nonactivating panel style. Gastty orders the panel on the current Space before giving it keyboard focus, so regular windows stay put even over another app’s full-screen Space. Terminal input and Secure Keyboard Entry follow the key panel while the other app remains active.
+
+A second press hides the panel and keeps the shells running. Closing the final pane or typing `exit` in the last shell ends that panel. The next toggle starts fresh.
 
 In **Settings → Keyboard → Quick Terminal** you can
 
 - Disable the global shortcut while keeping the menu command.
 - Click the recorder and press a combination with Control, Option or Command. Esc cancels and Delete clears it. The global shortcut follows the recorded physical key. If macOS refuses registration, a notice appears here. Choose another combination or free the shortcut and switch it off and on again.
 - Turn off **Hide when focus moves away**, enabled by default.
-- Set height from 15% to 100% of the usable display, initially 40%. Drag the bottom edge to save a new percentage. The panel recalculates its frame when displays change and each time it opens.
+- Set height from 15% to 100% of the usable display, initially 40%. Drag the bottom edge to save a new percentage. While visible, the panel stays on its display during resizing and Settings changes. Each new reveal uses the display under the pointer.
 
-The hotkey uses Carbon registration without Accessibility or Input Monitoring permission. The slide lasts about 170 ms. Reduce Motion makes the transition immediate.
+The hotkey requests exclusive Carbon registration without Accessibility or Input Monitoring permission. Holding the shortcut suppresses repeats. If macOS misses a key release, pause briefly before trying again. The slide lasts about 170 ms. Reduce Motion makes the transition immediate.
 
-Quick Terminal stays live across workspace changes and keeps Gastty running when the last regular window closes. Its tabs and splits are excluded from workspace and relaunch snapshots. Quitting checks for running processes in the panel even while hidden. The shortcut, visibility preferences and height survive relaunch.
+Quick Terminal stays live across workspace changes and keeps Gastty running when the last regular window closes. Its tabs and splits are excluded from workspace and relaunch snapshots. Switching workspaces with only Quick Terminal open preserves the layout saved when the last regular window closed. Quitting checks for running processes in the panel even while hidden. The shortcut, visibility preferences and height survive relaunch.
 
 ### Hidden surfaces
 
