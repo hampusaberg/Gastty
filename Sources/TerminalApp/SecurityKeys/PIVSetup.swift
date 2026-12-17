@@ -85,8 +85,7 @@ extension KeyDevice {
             try await session.putObject(Data([0x80, 3, 0x81, 1, 2]), objectId: PIV.ObjectId.pivman)
             try await session.setManagementKey(random, type: type, requiresTouch: false)
         case .generate(let request):
-            guard let target = slots.first(where: { $0.slot == request.slot }), canGenerate(request, in: target),
-                  request.provider.library != nil else {
+            guard let target = slots.first(where: { $0.slot == request.slot }), canGenerate(request, in: target) else {
                 throw YubiKeyProvider.changed
             }
             switch managementKeyState {
@@ -136,7 +135,7 @@ extension KeyDevice {
         let certificate = try await request.type.certificate(key: key) { data in
             // PIN Always requires VERIFY immediately before signing. Use only the
             // PIN already accepted during setup and never retry a rejected PIN.
-            if request.policy.pin == .always { try await card.checkPIN(pin) }
+            if request.policy.requiresPerSignaturePIN { try await card.checkPIN(pin) }
             return try await card.signature(data, slot, request.type)
         }
         let check = await card.inspect(slot)
@@ -173,7 +172,8 @@ protocol ProvisioningCard {
 
 extension PIVSession: ProvisioningCard {
     func create(_ request: PIVRequest) async throws -> PublicKey {
-        guard request.provider.library != nil, request.provider.supports(request.slot, policy: request.policy) else {
+        guard request.operation != .finish, request.provider.library != nil,
+              request.provider.supports(request.slot, type: request.type, policy: request.policy) else {
             throw YubiKeyProvider.changed
         }
         return try await generateKey(in: request.slot, type: request.type.keyType,

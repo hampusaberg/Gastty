@@ -186,6 +186,9 @@ struct YubiKeyProvider: SecurityKeyProvider {
 
     func perform(_ action: DeviceAction, on device: KeyDevice, current: String, new: String,
                  management: String) async throws -> [Resident] {
+        if case .generate(let request) = action, request.operation != .finish, request.provider.library == nil {
+            throw Self.changed
+        }
         var residents = [Resident]()
         let matches = try await scan(serial: device.serial, fido: action.fido) { fresh, piv, ctap in
             if let ctap { try await fresh.inspect(ctap) }

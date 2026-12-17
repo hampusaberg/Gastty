@@ -13,15 +13,22 @@ enum PIVProvider: String {
         return self == .yubico ? options + [.signature] : options
     }
 
-    func supports(_ slot: PIV.Slot, policy: PIVPolicy) -> Bool {
-        slots.contains(slot) && (policy.pin != .always || self == .yubico)
+    func supports(_ slot: PIV.Slot, type: Enrollment, policy: PIVPolicy) -> Bool {
+        slots.contains(slot) && (self == .yubico || (type == .rsa && !policy.requiresPerSignaturePIN))
+    }
+
+    func supports(_ entry: CardSlot) -> Bool {
+        guard let key = entry.publicKey, let policy = entry.policy else { return false }
+        // Existing RSA keys can have sizes outside the generation menu.
+        if case .rsa = key { return supports(entry.slot, type: .rsa, policy: policy) }
+        return self == .yubico && slots.contains(entry.slot)
     }
 }
 
 enum PIVPreset: String, CaseIterable {
-    case recommended = "Recommended (PIN once, touch each login)"
-    case convenient = "Convenient (no PIN, touch each login)"
-    case strict = "Strict (PIN always, touch each login)"
+    case recommended = "Recommended (PIN once, touch for each signature)"
+    case convenient = "Convenient (no PIN, touch for each signature)"
+    case strict = "Strict (PIN always, touch for each signature)"
     case custom = "Custom"
 
     var policy: PIVPolicy? {
@@ -38,6 +45,7 @@ struct PIVPolicy: Equatable {
     var pin: PIV.PinPolicy = .once
     var touch: PIV.TouchPolicy = .always
 
+    var requiresPerSignaturePIN: Bool { pin == .always || pin == .matchAlways }
     var requiresConfirmation: Bool { pin == .never && touch == .never }
     var warning: String? {
         if requiresConfirmation { return "Any app running as you can use this key silently while it’s plugged in." }
@@ -79,15 +87,17 @@ extension KeyDevice {
     func canGenerate(_ request: PIVRequest, in slot: CardSlot, defaults: UserDefaults = .standard) -> Bool {
         guard serial != "0", supportsMetadata, (pinAttemptsRemaining ?? 0) > 0, !isDefaultPIN,
               managementKeyState != .factory, managementKeyState != .unknown,
-              !slot.unknown, request.slot == slot.slot, request.provider.supports(slot.slot, policy: request.policy),
-              request.type != .ed || supportsEd, request.policy.touch != .cached || supportsCachedTouch,
-              request.policy.pin != .never || !pivFIPS else { return false }
-        switch request.operation {
-        case .create: return slot.empty
-        case .replace: return slot.slot == .authentication && !slot.empty
-        case .finish:
+              !slot.unknown, request.slot == slot.slot else { return false }
+        // Resuming only signs and stores a certificate via YubiKit. The key
+        // and its immutable policy must match the interrupted operation.
+        if request.operation == .finish {
             return isPending(slot, defaults: defaults) && slot.publicKey?.enrollment == request.type && slot.policy == request.policy
         }
+        guard request.provider.supports(slot.slot, type: request.type, policy: request.policy),
+              request.type != .ed || supportsEd, request.policy.touch != .cached || supportsCachedTouch,
+              request.policy.pin != .never || !pivFIPS else { return false }
+        if request.operation == .replace { return slot.slot == .authentication && !slot.empty }
+        return slot.empty
     }
 
     func isPending(_ slot: CardSlot, defaults: UserDefaults = .standard) -> Bool {

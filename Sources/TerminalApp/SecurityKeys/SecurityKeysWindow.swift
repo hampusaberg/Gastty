@@ -76,6 +76,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         residents = nil
         reloadLibrary()
         hasYubico = KeyTools.yubicoProvider != nil
+        if !hasYubico { sshProvider = .apple }
         let sshProvider = sshProvider
         let provider = provider, selected = chosen, availability = availability
         devices = []
@@ -88,7 +89,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
                 for i in keys.indices {
                     for j in keys[i].slots.indices {
                         let entry = keys[i].slots[j]
-                        keys[i].slots[j].available = sshProvider.supports(entry.slot, policy: entry.policy ?? PIVPolicy()) &&
+                        keys[i].slots[j].available = sshProvider.supports(entry) &&
                             entry.key.map(visible.contains) == true &&
                             entry.certificate?.publicKey == entry.publicKey
                     }
@@ -241,7 +242,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         let provider = provider
         var status = "Touch your YubiKey when it flashes."
         if case .generate(let request) = action {
-            guard request.provider == sshProvider else { return }
+            guard request.operation == .finish || request.provider == sshProvider else { return }
             status = request.policy.touch == .never ? "Setting up the key and signing its certificate…" :
                 "Signing the certificate may require another touch. Touch the key whenever it blinks."
         }
@@ -251,7 +252,11 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             switch action {
             case .list: self.residents = entries
             case .generate(let request):
-                self.refresh(message: "SSH sees the matching key. Choose Add to Gastty.", generated: request.id)
+                if !self.sshProvider.supports(request.slot, type: request.type, policy: request.policy) {
+                    self.refresh(message: "Certificate written. Select Yubico (libykcs11) to use this key for SSH.")
+                } else {
+                    self.refresh(message: "SSH sees the matching key. Choose Add to Gastty.", generated: request.id)
+                }
             case .resetPIV, .resetFIDO: self.refresh(message: "Application erased. Its previous credentials no longer work.")
             default: self.refresh(message: "YubiKey updated.")
             }

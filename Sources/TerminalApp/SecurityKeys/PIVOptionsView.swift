@@ -22,21 +22,43 @@ struct PIVOptionsView: View {
         if let target = device.slots.first(where: { $0.slot == slot }) {
             if target.unknown {
                 Text("Slot contents could not be verified. Refresh before continuing.")
-            } else if device.isPending(target), let existing = target.publicKey?.enrollment, let fixed = target.policy {
-                Text("Unfinished certificate  ·  \(existing.rawValue)  ·  \(fixed.summary)")
-                submit(target, PIVRequest(slot: slot, type: existing, provider: model.sshProvider, policy: fixed, operation: .finish))
-            } else if target.empty || slot == .authentication {
-                if !target.empty {
-                    Label("9A is occupied. " + target.ownership, systemImage: "exclamationmark.triangle")
-                    Text("Keep the existing key by choosing a free advanced slot.")
+            } else if device.isPending(target) {
+                finish(target)
+                if slot == .authentication {
+                    DisclosureGroup("Replace the unfinished key instead") { generation(target) }
                 }
-                options
-                submit(target, PIVRequest(slot: slot, type: type, provider: model.sshProvider, policy: policy,
-                                          operation: target.empty ? .create : .replace))
+            } else if target.empty || slot == .authentication {
+                generation(target)
             } else {
                 Text("Occupied  ·  \(target.ownership). Choose another slot.")
             }
         }
+        // A pending 9C certificate can be completed even when the generation
+        // picker excludes that slot because libykcs11 is unavailable.
+        if apple, let signature = device.slots.first(where: { $0.slot == .signature }),
+           !signature.unknown, device.isPending(signature) {
+            finish(signature)
+        }
+    }
+
+    @ViewBuilder private func finish(_ target: CardSlot) -> some View {
+        if let existing = target.publicKey?.enrollment, let fixed = target.policy {
+            Text("Unfinished certificate in \(target.id.uppercased())  ·  \(existing.rawValue)  ·  \(fixed.summary)")
+            if !model.sshProvider.supports(target) {
+                Text("You can finish the certificate here. SSH requires the Yubico provider for this key.")
+            }
+            submit(target, PIVRequest(slot: target.slot, type: existing, provider: model.sshProvider, policy: fixed, operation: .finish))
+        }
+    }
+
+    @ViewBuilder private func generation(_ target: CardSlot) -> some View {
+        if !target.empty {
+            Label("9A is occupied. " + target.ownership, systemImage: "exclamationmark.triangle")
+            Text("Keep the existing key by choosing a free advanced slot.")
+        }
+        options
+        submit(target, PIVRequest(slot: slot, type: type, provider: model.sshProvider, policy: policy,
+                                  operation: target.empty ? .create : .replace))
     }
 
     private func title(_ slot: PIV.Slot) -> String {
@@ -51,16 +73,18 @@ struct PIVOptionsView: View {
     @ViewBuilder private var options: some View {
         Picker("Key type", selection: $type) {
             Text(Enrollment.rsa.rawValue).tag(Enrollment.rsa)
-            Text("P-256 (advanced)").tag(Enrollment.ecc).disabled(apple)
-            if device.supportsEd { Text("Ed25519 (advanced)").tag(Enrollment.ed).disabled(apple) }
+            if !apple {
+                Text("P-256 (advanced)").tag(Enrollment.ecc)
+                if device.supportsEd { Text("Ed25519 (advanced)").tag(Enrollment.ed) }
+            }
         }
         Picker("Protection", selection: Binding(get: { preset }, set: { value in
             preset = value
             if let fixed = value.policy { custom = fixed }
         })) {
             ForEach(PIVPreset.allCases, id: \.self) { option in
-                if option != .convenient || !device.pivFIPS {
-                    Text(option.rawValue).tag(option).disabled(apple && option == .strict)
+                if (option != .convenient || !device.pivFIPS) && (option != .strict || !apple) {
+                    Text(option.rawValue).tag(option)
                 }
             }
         }
@@ -68,7 +92,7 @@ struct PIVOptionsView: View {
             Picker("PIN", selection: $custom.pin) {
                 if !device.pivFIPS { Text("Never").tag(PIV.PinPolicy.never) }
                 Text("Once per session").tag(PIV.PinPolicy.once)
-                Text("Always (Yubico only)").tag(PIV.PinPolicy.always).disabled(apple)
+                if !apple { Text("Always (Yubico only)").tag(PIV.PinPolicy.always) }
             }
             Picker("Touch", selection: $custom.touch) {
                 Text("Never").tag(PIV.TouchPolicy.never)
@@ -100,6 +124,6 @@ struct PIVOptionsView: View {
                 guard model.confirm("Replace key in 9A?", detail, button: "Replace key in 9A", typed: "REPLACE 9A") else { return }
             }
             prompt = KeyPrompt(device, .generate, request: request)
-        }.disabled(!device.canGenerate(request, in: target) || (!apple && !model.hasYubico))
+        }.disabled(!device.canGenerate(request, in: target) || (request.operation != .finish && !apple && !model.hasYubico))
     }
 }

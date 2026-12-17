@@ -109,8 +109,8 @@ struct SecurityKeysView: View {
                     Text(entry.ownership).foregroundStyle(.secondary)
                     if let policy = entry.policy { Text(policy.summary) }
                     if !entry.available {
-                        let blocked = !model.sshProvider.supports(entry.slot, policy: entry.policy ?? PIVPolicy())
-                        Label(blocked ? "Slot 9C and PIN Always require the Yubico provider." :
+                        let blocked = entry.publicKey != nil && !model.sshProvider.supports(entry)
+                        Label(blocked ? "Non-RSA keys, slot 9C and per-signature PIN checks require the Yubico provider." :
                               "SSH can’t see a matching identity. Reinsert and refresh. Apple’s provider needs RSA.",
                               systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
                     }
@@ -179,7 +179,7 @@ struct SecurityKeysView: View {
     private var providerPicker: some View {
         Picker("SSH provider", selection: Binding(get: { model.sshProvider }, set: model.selectProvider)) {
             Text(PIVProvider.apple.rawValue).tag(PIVProvider.apple)
-            Text(PIVProvider.yubico.rawValue).tag(PIVProvider.yubico).disabled(!model.hasYubico)
+            if model.hasYubico { Text(PIVProvider.yubico.rawValue).tag(PIVProvider.yubico) }
         }
     }
 

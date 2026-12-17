@@ -54,8 +54,10 @@ struct KeyPromptSheet: View {
             action == .puk ? device.pukAttemptsRemaining : device.pinAttemptsRemaining
         let label = action.fido ? "FIDO2 PIN" : action == .puk ? "PUK" : "PIV PIN"
         let needsNew = [.pin, .puk, .fidoPIN].contains(action)
+        let replacing = prompt.kind == .generate && prompt.request.operation == .replace
+        let heading = replacing ? "Replace PIV Key in " + prompt.request.id.uppercased() : prompt.kind.rawValue
         VStack(alignment: .leading, spacing: 12) {
-            Text(prompt.kind.rawValue).font(.title2.bold())
+            Text(heading).font(.title2.bold())
             Text("\(device.model)  ·  \(device.serial)").foregroundStyle(.secondary)
             if let attempts {
                 Text(attempts == 1 ? "Last \(label) attempt. A wrong code will block it." : "\(label) attempts left  \(attempts)")
@@ -73,7 +75,7 @@ struct KeyPromptSheet: View {
                 Text("\(request.type.rawValue) in \(request.id.uppercased())  ·  \(request.policy.summary)")
                 Text("Setup needs your current PIN even if the new key won’t require one. "
                      + "Gastty signs a 10-year certificate on the device.")
-                if request.policy.pin == .always {
+                if request.policy.requiresPerSignaturePIN {
                     Text("Gastty will verify this PIN again immediately before signing.")
                 }
                 if request.policy.touch != .never { Text("Touch your key each time it blinks during setup.") }
@@ -93,7 +95,6 @@ struct KeyPromptSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                let replacing = prompt.kind == .generate && prompt.request.operation == .replace
                 Button(replacing ? "Replace key in 9A" : prompt.kind.rawValue, role: replacing ? .destructive : nil) {
                     model.change(action, device: device, current: current, new: new, management: management)
                     current = ""; new = ""; repeatValue = ""; management = ""
