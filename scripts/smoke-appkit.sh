@@ -41,6 +41,9 @@ swiftc -parse-as-library -module-name Smoke -target "$arch-apple-macosx13.0" \
   -lc++ -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   scripts/AppKitSmoke.swift "${inputs[@]}" "$products/$archive" \
   -o "$app/MacOS/Gastty"
+# Permit the Kitty paste event's follow-up read on the private smoke pasteboard.
+printf '\nclipboard-read = ask\n' >> "$app/Resources/default.conf"
+cp scripts/smoke-clipboard.py "$tmp/gastty.py"
 codesign --force --sign - "$tmp/Smoke.app"
 env HISTFILE=/dev/null CFFIXED_USER_HOME="$tmp" HOME="$tmp" ZDOTDIR="$tmp" XDG_CONFIG_HOME="$tmp/config" \
   "$app/MacOS/Gastty"

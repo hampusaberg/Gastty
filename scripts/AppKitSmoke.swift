@@ -26,6 +26,9 @@ struct Smoke {
         let front = PersistedWindowState(frame: PersistedFrame(frame),
                                          sessions: Array(repeating: tab, count: 8), activeSessionIndex: 0)
         AppPersistence.save(PersistedAppState(windows: [covered, exposed, front]))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        GhosttyRuntime.shared.pasteboard = board
         let delegate = AppDelegate()
         delegate.openInitialWindows()
         let restored = app.windows.compactMap { $0.windowController as? TerminalWindowController }
@@ -160,8 +163,7 @@ struct Smoke {
         waitForWindow { app.keyWindow === window && host.presentation?.isFocused == true }
         precondition(host.presentation?.isVisible == true)
         print("Minimize and restore forwarded to surface")
-        // Send only printable keys directly to this isolated surface. Verify
-        // the echoed text via libghostty without touching the system clipboard.
+        // Type the test script's filename through the isolated surface.
         let surface = host.surface!
         func viewport() -> String {
             var selection = ghostty_selection_s()
@@ -176,6 +178,8 @@ struct Smoke {
         }
         let ready = Date().addingTimeInterval(4)
         while viewport().isEmpty && Date() < ready { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        let prefix = "/usr/bin/python3 \(KeyTools.quote(NSHomeDirectory()))/"
+        ghostty_surface_text(surface, prefix, UInt(prefix.utf8.count))
         for (char, code) in zip("gastty", [5, 0, 1, 17, 17, 16]) {
             let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                        timestamp: 0, windowNumber: window.windowNumber, context: nil,
@@ -187,6 +191,33 @@ struct Smoke {
         while !viewport().contains("gastty") && Date() < echo { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         precondition(viewport().contains("gastty"))
         print("Terminal input echoed")
+        let suffix = ".py"
+        ghostty_surface_text(surface, suffix, UInt(suffix.utf8.count))
+        host.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        _ = delegate.perform(NSSelectorFromString("shortcutsDidChange:"), with: nil)
+        let paste = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                     timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                     characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9)!
+        waitForWindow { viewport().contains("READY-TEXT") }
+        precondition(board.setString("smoke text", forType: .string))
+        precondition(board.setData(Data([42]), forType: .png))
+        precondition(app.mainMenu!.performKeyEquivalent(with: paste))
+        // The helper now requests both the targets and data without a grant.
+        // Change the pasteboard while the permission sheet is open. Approval
+        // must disclose only the original text and listing.
+        waitForWindow { window.attachedSheet?.isKeyWindow == true }
+        board.clearContents()
+        let readButtons = descendants(window.attachedSheet!.contentView!).compactMap { $0 as? NSButton }
+        readButtons.first { $0.title == "Allow" }!.performClick(nil)
+        waitForWindow { viewport().contains("READY-EMPTY") && window.attachedSheet == nil }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(host)
+        precondition(board.setData(Data([42]), forType: .png))
+        precondition(app.mainMenu!.performKeyEquivalent(with: paste))
+        waitForWindow { viewport().contains("PASTE-PASSED") }
+        print("Mode 5522 Cmd+V, follow-up text read, confirmed combined read and non-text listing passed")
         // The 1.4 clipboard ABI passes byte counts. The embedded NUL must
         // survive and the trailing bytes beyond the count must be ignored.
         "text/plain".withCString { mime in
@@ -199,7 +230,26 @@ struct Smoke {
             }
         }
         print("Clipboard byte lengths and UTF-8 validation passed")
-        for operation in [GhosttyRuntime.ClipboardOperation.paste, .read, .write] {
+        let write = GHOSTTY_CLIPBOARD_REQUEST_KITTY_WRITE
+        precondition(GhosttyRuntime.clipboardConfirmation(.init(), request: write)?.0 == .clear)
+        "image/png".withCString { image in
+            "text/plain;charset=utf-8".withCString { mime in
+                "value".withCString { data in
+                    let entries = [ghostty_clipboard_content_s(mime: image, data: data, len: 1),
+                                   ghostty_clipboard_content_s(mime: mime, data: data, len: 5)]
+                    entries.withUnsafeBufferPointer { contents in
+                        var payload = ghostty_clipboard_confirm_s()
+                        payload.contents = contents.baseAddress
+                        payload.contents_len = 1
+                        precondition(GhosttyRuntime.clipboardConfirmation(payload, request: write) == nil)
+                        payload.contents_len = contents.count
+                        precondition(GhosttyRuntime.clipboardConfirmation(payload, request: write)?.1 == "value")
+                    }
+                }
+            }
+        }
+        print("Kitty clear and multi-format write confirmation passed")
+        for operation in [GhosttyRuntime.ClipboardOperation.paste, .read, .write, .clear] {
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(host)
             precondition(window.isKeyWindow && window.firstResponder === host, "No focused surface for \(operation)")
@@ -222,7 +272,6 @@ struct Smoke {
         }
         print("Clipboard sheet cancellation passed")
 
-        _ = delegate.perform(NSSelectorFromString("shortcutsDidChange:"), with: nil)
         let menu = app.mainMenu!.items.compactMap(\.submenu).flatMap(\.items)
         for title in ["Zoom In", "Zoom Out", "Actual Size"] {
             let item = menu.first { $0.title == title }!
