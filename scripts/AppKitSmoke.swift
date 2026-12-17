@@ -16,12 +16,24 @@ struct Smoke {
         app.finishLaunching()
         _ = SettingsStore.shared
         let tab = PersistedSessionState(title: "Restored", titleLocked: false, root: .leaf(workingDirectory: nil))
-        let state = PersistedWindowState(frame: nil, sessions: Array(repeating: tab, count: 8), activeSessionIndex: 0)
-        let wc = TerminalWindowController(runtime: .shared, restoring: state)
+        // Restore back to front with one fully covered window and one exposed edge.
+        let screen = NSScreen.main!.visibleFrame
+        let frame = NSRect(x: screen.midX - 400, y: screen.midY - 300, width: 900, height: 600)
+        let covered = PersistedWindowState(frame: PersistedFrame(frame.insetBy(dx: 60, dy: 60)),
+                                           sessions: [tab], activeSessionIndex: 0)
+        let exposed = PersistedWindowState(frame: PersistedFrame(frame.offsetBy(dx: -100, dy: 0)),
+                                           sessions: [tab, tab], activeSessionIndex: 0)
+        let front = PersistedWindowState(frame: PersistedFrame(frame),
+                                         sessions: Array(repeating: tab, count: 8), activeSessionIndex: 0)
+        AppPersistence.save(PersistedAppState(windows: [covered, exposed, front]))
+        let delegate = AppDelegate()
+        delegate.openInitialWindows()
+        let restored = app.windows.compactMap { $0.windowController as? TerminalWindowController }
+        precondition(restored.count == 3)
+        let wc = restored.first { $0.sessionCount == 8 }!
         let bar = wc.tabBar
         precondition(bar.sessions.count == 8 && bar.sessions.allSatisfy { $0.owner === wc })
         let window = wc.window!
-        window.makeKeyAndOrderFront(nil)
         window.contentView!.layoutSubtreeIfNeeded()
         let session = wc.tabBar.activeSession!
         let host = session.activeSurface
@@ -38,8 +50,6 @@ struct Smoke {
         host.flagsChanged(with: flags)
         print("Modifier forwarded")
 
-        app.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
         func waitForWindow(line: UInt = #line, _ condition: () -> Bool) {
             let deadline = Date().addingTimeInterval(4)
             while !condition() && Date() < deadline {
@@ -57,6 +67,16 @@ struct Smoke {
         waitForWindow { app.keyWindow === window && host.presentation?.isFocused == true }
         precondition(window.firstResponder === host)
         precondition(host.presentation?.isVisible == true)
+        precondition(host.presentationCalls == (1, 0), "Restored key window sent \(host.presentationCalls)")
+        for controller in restored where controller !== wc {
+            let pane = controller.tabBar.activeSession!.activeSurface
+            let visible = controller.sessionCount == 2
+            waitForWindow { pane.presentation?.isVisible == visible }
+            precondition(!controller.window!.isKeyWindow && pane.presentation?.isFocused == false)
+            precondition(pane.presentationCalls == (1, visible ? 0 : 1), "Restored background sent \(pane.presentationCalls)")
+            controller.window!.close()
+        }
+        print("Only the front restored window received focus, with no transient presentation changes")
         var settings = AppSettings()
         precondition(window.isOpaque)
         settings.backgroundOpacity = 0.8
@@ -131,7 +151,6 @@ struct Smoke {
         }
         print("Clipboard sheet cancellation passed")
 
-        let delegate = AppDelegate()
         _ = delegate.perform(NSSelectorFromString("shortcutsDidChange:"), with: nil)
         let menu = app.mainMenu!.items.compactMap(\.submenu).flatMap(\.items)
         for title in ["Zoom In", "Zoom Out", "Actual Size"] {
@@ -383,11 +402,12 @@ struct Smoke {
         window.makeKeyAndOrderFront(nil)
         waitForWindow { window.isKeyWindow && firstPane.presentation?.isFocused == true }
         delegate.openNewWindow(nil)
-        let owned = app.windows.first { $0 !== window && $0.windowController is TerminalWindowController }!
+        let owned = app.orderedWindows.first { $0 !== window && $0.windowController is TerminalWindowController }!
         let secondPane = (owned.windowController as! TerminalWindowController).tabBar.activeSession!.activeSurface
         waitForWindow {
             owned.isKeyWindow && secondPane.presentation?.isFocused == true && firstPane.presentation?.isFocused == false
         }
+        precondition(secondPane.presentationCalls == (1, 0), "New window sent \(secondPane.presentationCalls)")
         // Explicit ordering avoids depending on how much the windows overlap.
         window.orderOut(nil)
         waitForWindow { firstPane.presentation?.isVisible == false && secondPane.presentation?.isVisible == true }
@@ -399,13 +419,22 @@ struct Smoke {
         waitForWindow { secondPane.presentation?.isVisible == false && firstPane.presentation?.isVisible == true }
         print("Key focus and visibility transferred between terminal windows")
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
-        precondition(AppPersistence.load()?.windows.count == 1)
-        delegate.openNewWindow(nil)
-        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         precondition(AppPersistence.load()?.windows.count == 2)
+        delegate.openNewWindow(nil)
+        // Quick Connect adds a command tab immediately, before AppKit reports visibility.
+        let fresh = app.orderedWindows.first { $0 !== window && $0.windowController is TerminalWindowController }!
+        let controller = fresh.windowController as! TerminalWindowController
+        let initial = controller.tabBar.activeSession!.activeSurface
+        let commandPane = controller.addNewSession(command: "env /bin/sleep 10").activeSurface
+        waitForWindow { commandPane.presentation?.isFocused == true }
+        precondition(commandPane.presentationCalls == (1, 0))
+        precondition(initial.presentation?.isVisible == false && initial.presentation?.isFocused == false)
+        print("Immediate command tab received focus once and left the initial pane hidden")
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        precondition(AppPersistence.load()?.windows.count == 3)
         owned.close()
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
-        precondition(AppPersistence.load()?.windows.count == 1)
+        precondition(AppPersistence.load()?.windows.count == 2)
         print("Hidden window snapshot and closed window removal passed")
     }
 }

@@ -20,6 +20,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private let sidebarOpenWidth: CGFloat = 240
     private(set) var isSidebarVisible: Bool = false
     private var installedSurfaces: Set<SurfaceHostView> = []
+    private var awaitingInitialPresentation = true
+    private var backgroundWindows: [TerminalWindowController] = []
     private var activeSurfaceConstraints: [NSLayoutConstraint] = []
     private let restoreState: PersistedWindowState?
 
@@ -192,6 +194,13 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// Restore in saved order without making each background window key.
+    func present(_ sender: Any?, over backgroundWindows: [TerminalWindowController] = []) {
+        self.backgroundWindows = backgroundWindows
+        for controller in backgroundWindows { controller.window?.orderFront(nil) }
+        window?.makeKeyAndOrderFront(sender)
+    }
+
     // MARK: - Sessions
 
     func openConnection(_ connection: SavedConnection) {
@@ -351,7 +360,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         defer {
             installedSurfaces = Set(incoming)
             for host in affected {
-                host.defersPresentation = false
+                // A tab can be replaced before the window appears (Quick Connect).
+                host.defersPresentation = awaitingInitialPresentation && installedSurfaces.contains(host)
                 host.syncPresentation()
             }
         }
@@ -519,14 +529,30 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        syncSurfacePresentation()
+        syncSurfacePresentation(allowBackground: true)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         refreshSurfaceFocus()
     }
 
-    private func syncSurfacePresentation() {
+    private func syncSurfacePresentation(allowBackground: Bool = false) {
+        if awaitingInitialPresentation {
+            // Key and visible arrive separately at launch. Sending false in
+            // between can cancel libghostty's cursor blink timer.
+            guard let window, allowBackground || (window.isKeyWindow && window.occlusionState.contains(.visible)) else { return }
+            awaitingInitialPresentation = false
+            installedSurfaces.forEach { $0.defersPresentation = false }
+
+            // Fully covered windows may never get an occlusion notification.
+            // Sample them after AppKit delivers this batch of visibility changes.
+            if !backgroundWindows.isEmpty {
+                DispatchQueue.main.async { [backgroundWindows] in
+                    backgroundWindows.forEach { $0.syncSurfacePresentation(allowBackground: true) }
+                }
+                backgroundWindows = []
+            }
+        }
         installedSurfaces.forEach { $0.syncPresentation() }
     }
 
