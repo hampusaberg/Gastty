@@ -3,46 +3,51 @@ import GhosttyKit
 
 /// Passive, click-through label for transient information above the Metal layer.
 final class PaneBadge: NSVisualEffectView {
-    private let label = NSTextField(labelWithString: "")
-
-    init(_ text: String, in host: SurfaceHostView, topRight: Bool = false) {
+    init(_ text: String, in host: SurfaceHostView, link: Bool = false) {
         super.init(frame: .zero)
         material = .popover
         blendingMode = .withinWindow
         wantsLayer = true
         layer?.cornerRadius = 7
         layer?.masksToBounds = true
-        translatesAutoresizingMaskIntoConstraints = false
-        label.stringValue = text
+        let label = NSTextField(labelWithString: "")
+        let available = max(1, host.bounds.width - 30)
         label.font = .systemFont(ofSize: 11, weight: .medium)
-        label.lineBreakMode = .byTruncatingMiddle
+        label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
-        label.translatesAutoresizingMaskIntoConstraints = false
+        if link, let scheme = text.range(of: "://"), !text[..<scheme.lowerBound].contains(":") {
+            // Keep the entire authority visible even for narrow splits. Only
+            // the path/query may be elided. Use the same URL as the opener.
+            let end = text[scheme.upperBound...].firstIndex { "/?#".contains($0) } ?? text.endIndex
+            let title = NSMutableAttributedString(string: String(text[..<end]), attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .bold)
+            ])
+            if title.size().width + 4 > available {
+                label.maximumNumberOfLines = 0
+                label.lineBreakMode = .byCharWrapping
+                label.preferredMaxLayoutWidth = available
+            } else {
+                let tail = TerminalContent.title(String(text[end...]))
+                title.append(NSAttributedString(string: tail, attributes: [.font: NSFont.systemFont(ofSize: 11)]))
+            }
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = label.lineBreakMode
+            title.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: title.length))
+            label.attributedStringValue = title
+        } else {
+            label.stringValue = TerminalContent.title(text)
+        }
+        // A terminal-supplied string must never influence window sizing.
+        let size = label.intrinsicContentSize
+        label.frame = NSRect(x: 7, y: 3, width: min(available, ceil(size.width)), height: ceil(size.height))
+        frame = NSRect(x: 8, y: 8, width: label.frame.width + 14, height: label.frame.height + 6)
         addSubview(label)
         host.addSubview(self)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
-            widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -16),
-            topRight ? trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -8)
-                     : leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 8),
-            topRight ? topAnchor.constraint(equalTo: host.topAnchor, constant: 8)
-                     : bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -8)
-        ])
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-extension SurfaceHostView {
-    func showZoomIndicator(_ show: Bool) {
-        zoomIndicator?.removeFromSuperview()
-        zoomIndicator = show ? PaneBadge("Zoomed", in: self, topRight: true) : nil
-    }
 }
 
 @MainActor
@@ -59,15 +64,21 @@ final class PanePointer {
         }
         inside = false
         cursor = .iBeam
-        showLink("", in: host)
+        clearPreview()
+    }
+
+    func clearPreview() {
+        link = nil
+        preview?.removeFromSuperview()
+        preview = nil
     }
 
     func showLink(_ value: String, in host: SurfaceHostView) {
         let next = inside && host.window?.isKeyWindow == true && host.outputPicker == nil && !value.isEmpty ? value : nil
         guard link != next else { return }
+        clearPreview()
         link = next
-        preview?.removeFromSuperview()
-        preview = next.map { PaneBadge($0, in: host) }
+        preview = next.map { PaneBadge($0, in: host, link: true) }
     }
 
     func update(_ shape: ghostty_action_mouse_shape_e, in host: SurfaceHostView) {
@@ -101,10 +112,11 @@ final class PanePointer {
 final class OutputPicker {
     private let hint: PaneBadge
     private var monitor: Any?
+    var isMonitoring: Bool { monitor != nil }
     private(set) var selecting = false
 
     init(host: SurfaceHostView) {
-        host.pointer.showLink("", in: host)
+        host.pointer.clearPreview()
         hint = PaneBadge("Click command output to select · Esc to cancel", in: host)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak host] event in
             guard let host, host.outputPicker != nil else { return event }
@@ -114,17 +126,21 @@ final class OutputPicker {
     }
 
     func dismiss() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
         hint.removeFromSuperview()
     }
 
-    deinit {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-    }
+    isolated deinit { dismiss() }
 
     func select(at point: NSPoint, in host: SurfaceHostView) {
         selecting = true
         guard let surface = host.surface, !ghostty_surface_mouse_captured(surface) else { return }
         ghostty_surface_mouse_pos(surface, point.x, host.bounds.height - point.y, GHOSTTY_MODS_SUPER)
+        // Ghostty 1.4 SelectionGesture.pressRepeat saturates at three and
+        // selects at the current pin, even after a recent physical click.
         for _ in 0..<3 {
             _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_SUPER)
             _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_SUPER)

@@ -7,7 +7,7 @@ enum TerminalContent {
               let url = URL(string: value), url.password == nil else { return nil }
         switch url.scheme?.lowercased() {
         case "http", "https":
-            guard url.host?.isEmpty == false else { return nil }
+            guard url.user == nil, url.host?.isEmpty == false else { return nil }
         case "mailto":
             guard !url.path.isEmpty else { return nil }
         case "ssh":
@@ -38,6 +38,12 @@ enum TerminalContent {
             preview += visible
         }
         return preview
+    }
+
+    static func notification(title: String, body: String) -> (title: String, body: String)? {
+        let title = Self.title(title)
+        let body = Self.title(body)
+        return title.isEmpty && body.isEmpty ? nil : (title, body)
     }
 
     static func title(_ text: String) -> String {

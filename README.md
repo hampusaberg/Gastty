@@ -122,7 +122,7 @@ After a Debug build, run `./scripts/test-ssh-compat/run.sh` with Docker running.
 | OSC tab-title updates from the shell (debounced 80 ms so zsh-theme bursts don't cause flicker) | ✅ |
 | **Session restore** — windows, tabs, splits, divider ratios, and working directories survive relaunch | ✅ |
 
-A pane’s progress bar disappears on an explicit removal or after 15 seconds without an update. A bell alone marks the tab silently. Desktop alerts require macOS notification permission. Set `desktop-notifications = false` in Ghostty config to ignore OSC 9/777 alerts.
+A pane’s progress bar disappears on an explicit removal or after 15 seconds without an update. A bell silently marks a background tab or a tab in an inactive window. The front tab ignores bells and desktop alerts from all its panes, including those hidden by zoom or behind Find. Desktop alerts require macOS notification permission. Set `desktop-notifications = false` in Ghostty config to ignore OSC 9/777 alerts.
 
 ## Layout
 

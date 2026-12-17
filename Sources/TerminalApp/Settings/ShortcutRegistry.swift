@@ -81,7 +81,7 @@ struct ShortcutBinding: Codable, Hashable {
     /// Human-readable form, e.g. "⌘K", "⇧⌘D", or "—" when unbound.
     var displayString: String {
         guard isBound else { return "—" }
-        let symbols = ["\r": "↩", "\u{f700}": "↑", "\u{f701}": "↓"]
+        let symbols = ["\r": "↩", "\u{f700}": "↑", "\u{f701}": "↓", "\u{f702}": "←", "\u{f703}": "→"]
         return mods.displayString + (symbols[key] ?? key.uppercased())
     }
 }

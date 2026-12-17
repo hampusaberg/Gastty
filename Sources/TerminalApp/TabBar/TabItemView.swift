@@ -2,7 +2,7 @@ import AppKit
 
 /// One tab in the custom tab bar.
 ///
-/// Layout: [title NSTextField | × NSButton]
+/// Layout: [title | zoom | attention | close]
 /// - Click anywhere to activate.
 /// - Double-click the title to rename (NSTextField becomes editable).
 /// - Click × to close.
@@ -24,24 +24,38 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     private let closeButton = NSButton()
     private let backgroundLayer = CALayer()
 
+    private lazy var titleTrailing = titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor)
+    private var zoomIcon: NSImageView?
     private var attentionDot: NSImageView?
 
-    func showAttention(_ value: Bool) {
-        if value && attentionDot == nil {
-            let dot = NSImageView()
-            dot.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: "Tab needs attention")
-            dot.contentTintColor = .systemBlue
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(dot)
+    func refreshIndicators() {
+        zoomIcon?.removeFromSuperview()
+        attentionDot?.removeFromSuperview()
+        var trailing: CGFloat = 4
+        func symbol(_ name: String, _ label: String, size: CGFloat) -> NSImageView {
+            let view = NSImageView()
+            view.image = NSImage(systemSymbolName: name, accessibilityDescription: label)
+            view.setAccessibilityLabel(label)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
             NSLayoutConstraint.activate([
-                dot.widthAnchor.constraint(equalToConstant: 7),
-                dot.heightAnchor.constraint(equalToConstant: 7),
-                dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-                dot.centerYAnchor.constraint(equalTo: centerYAnchor)
+                view.widthAnchor.constraint(equalToConstant: size),
+                view.heightAnchor.constraint(equalToConstant: size),
+                view.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -trailing),
+                view.centerYAnchor.constraint(equalTo: centerYAnchor)
             ])
-            attentionDot = dot
+            trailing += size + 4
+            return view
         }
-        attentionDot?.isHidden = !value
+
+        attentionDot = session.attention ? symbol("circle.fill", "Tab needs attention", size: 7) : nil
+        attentionDot?.contentTintColor = .systemBlue
+        zoomIcon = session.isZoomed ? symbol("arrow.up.left.and.arrow.down.right", "Zoomed pane", size: 13) : nil
+        if let zoomIcon {
+            let key = ShortcutRegistry.shared.binding(for: "toggleSplitZoom")
+            zoomIcon.toolTip = key.isBound ? "Zoomed pane (\(key.displayString))" : "Zoomed pane"
+        }
+        titleTrailing.constant = -trailing
     }
 
     var isActive: Bool = false {
@@ -82,13 +96,14 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         NSLayoutConstraint.activate([
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            titleField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -4),
+            titleTrailing,
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             closeButton.widthAnchor.constraint(equalToConstant: 16),
             closeButton.heightAnchor.constraint(equalToConstant: 16),
         ])
 
+        refreshIndicators()
         updateAppearance()
     }
 

@@ -335,6 +335,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - TabBarDelegate
 
     func tabBar(_ bar: TabBarView, didActivate session: Session) {
+        if window?.isKeyWindow == true && NSApp.isActive { session.setAttention(false) }
         installSurfaceView(for: session)
         window?.title = session.title
     }
@@ -369,7 +370,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let incoming = session.rootNode.allLeaves()
         let detached = installedSurfaces.subtracting(incoming)
         let affected = Array(detached) + incoming
-        affected.forEach { $0.defersPresentation = true }
+        for host in affected {
+            host.defersPresentation = true
+            host.pointer.clearPreview()
+        }
         defer {
             installedSurfaces = Set(incoming)
             for host in affected {
@@ -444,7 +448,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             tabBar.remove(session: session)
             if tabBar.isEmpty { window?.performClose(nil) }
         } else if tabBar.activeSession === session {
-            installSurfaceView(for: session)
+            // Removing a hidden sibling leaves the zoomed view and Find editor intact.
+            if session.isZoomed {
+                installedSurfaces.remove(host)
+            } else {
+                installSurfaceView(for: session)
+            }
         }
     }
 
@@ -572,6 +581,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        tabBar.activeSession?.setAttention(false)
         refreshSurfaceFocus()
     }
 

@@ -8,12 +8,12 @@ final class Session {
     // A background tab has no view in the window hierarchy.
     weak var owner: TerminalWindowController?
 
-    private(set) var needsAttention = false
+    private(set) var attention = false
 
     func setAttention(_ value: Bool) {
-        guard needsAttention != value else { return }
-        needsAttention = value
-        owner?.tabBar.refreshAttention(for: self)
+        guard attention != value else { return }
+        attention = value
+        owner?.tabBar.refreshIndicators(for: self)
     }
 
     /// Root of the split tree. Single-pane sessions have a leaf root.
@@ -131,7 +131,10 @@ final class Session {
     }
 
     private(set) var isZoomed = false {
-        didSet { activeSurface.showZoomIndicator(isZoomed) }
+        didSet {
+            if !isZoomed { attention = false }
+            owner?.tabBar.refreshIndicators(for: self)
+        }
     }
 
     func toggleZoom() {

@@ -17,7 +17,18 @@ extension SurfaceHostView {
     }
 
     override func flagsChanged(with event: NSEvent) {
-        forwardKey(event: event, action: GHOSTTY_ACTION_PRESS)
+        let flag: NSEvent.ModifierFlags
+        let rightMask: Int32
+        switch event.keyCode {
+        case 0x39: (flag, rightMask) = (.capsLock, 0)
+        case 0x38, 0x3C: (flag, rightMask) = (.shift, event.keyCode == 0x3C ? NX_DEVICERSHIFTKEYMASK : 0)
+        case 0x3B, 0x3E: (flag, rightMask) = (.control, event.keyCode == 0x3E ? NX_DEVICERCTLKEYMASK : 0)
+        case 0x3A, 0x3D: (flag, rightMask) = (.option, event.keyCode == 0x3D ? NX_DEVICERALTKEYMASK : 0)
+        case 0x37, 0x36: (flag, rightMask) = (.command, event.keyCode == 0x36 ? NX_DEVICERCMDKEYMASK : 0)
+        default: return
+        }
+        let pressed = event.modifierFlags.contains(flag) && (rightMask == 0 || event.modifierFlags.rawValue & UInt(rightMask) != 0)
+        forwardKey(event: event, action: pressed ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE)
     }
 
     /// Forward a single key event to libghostty, following the same
@@ -95,6 +106,7 @@ extension SurfaceHostView {
         forwardMouseButton(event: event, button: GHOSTTY_MOUSE_LEFT, state: GHOSTTY_MOUSE_RELEASE)
     }
     override func rightMouseDown(with event: NSEvent) {
+        outputPicker = nil
         forwardMousePos(event: event)
         forwardMouseButton(event: event, button: GHOSTTY_MOUSE_RIGHT, state: GHOSTTY_MOUSE_PRESS)
     }

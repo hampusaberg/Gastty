@@ -14,6 +14,11 @@ final class GhosttyRuntime: ObservableObject {
 
     @MainActor private var notificationLimiter = AttentionLimiter()
 
+    // The smoke harness intercepts external actions at these boundaries.
+    @MainActor var deliverNotification: (UNNotificationRequest) -> Void = { request in
+        UNUserNotificationCenter.current().add(request) { _ in }
+    }
+    @MainActor var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
     lazy var pasteboard = NSPasteboard.general
 
     let app: ghostty_app_t?
@@ -132,7 +137,7 @@ final class GhosttyRuntime: ObservableObject {
             case GHOSTTY_ACTION_MOUSE_OVER_LINK:
                 let link = action.action.mouse_over_link
                 let value = GhosttyRuntime.linkText(link.url, length: link.len) ?? ""
-                let preview = TerminalContent.title(value)
+                let preview = TerminalContent.link(value)?.absoluteString ?? ""
                 host.pendingOutput.enqueue(for: host) { $0.link = preview }
                 return true
 
@@ -148,11 +153,12 @@ final class GhosttyRuntime: ObservableObject {
 
             case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
                 let message = action.action.desktop_notification
-                let title = TerminalContent.title(message.title.map { String(cString: $0) } ?? "")
-                let body = TerminalContent.title(message.body.map { String(cString: $0) } ?? "")
+                let title = message.title.map { String(cString: $0) } ?? ""
+                let body = message.body.map { String(cString: $0) } ?? ""
+                guard let notice = TerminalContent.notification(title: title, body: body) else { return true }
                 host.pendingOutput.enqueue(for: host) {
                     $0.attention = true
-                    $0.notification = (title, body)
+                    $0.notification = notice
                 }
                 return true
 
@@ -162,7 +168,7 @@ final class GhosttyRuntime: ObservableObject {
                 guard Thread.isMainThread, MainActor.assumeIsolated({ host.handlingLinkClick }),
                       let value = GhosttyRuntime.linkText(link.url, length: link.len),
                       let url = TerminalContent.link(value) else { return true }
-                DispatchQueue.main.async { NSWorkspace.shared.open(url) }
+                DispatchQueue.main.async { GhosttyRuntime.shared.openLink(url) }
                 return true
 
             case GHOSTTY_ACTION_PWD:
@@ -509,25 +515,23 @@ extension GhosttyRuntime {
     }
 
     func requestAttention(_ host: SurfaceHostView, notification: (title: String, body: String)?) {
-        guard let session = host.session, session.owner != nil, !isUserLookingAt(host: host) else { return }
+        // Attention belongs to a tab. Find, sibling panes and hidden zoom
+        // siblings in the front tab never signal unread activity.
+        guard let session = host.session, let owner = session.owner,
+              owner.tabBar.activeSession !== session || owner.window?.isKeyWindow != true || !NSApp.isActive else { return }
         session.setAttention(true)
         guard let notification, notificationLimiter.allow(at: ProcessInfo.processInfo.systemUptime) else { return }
-        postNotification(title: notification.title.isEmpty ? session.title : notification.title, body: notification.body)
+        postNotification(title: notification.title.isEmpty ? TerminalContent.title(session.title) : notification.title,
+                         body: notification.body, identifier: "attention-\(session.id)")
     }
 
-    private func postNotification(title: String, body: String) {
+    private func postNotification(title: String, body: String, identifier: String = UUID().uuidString) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
 
-        let request = UNNotificationRequest(identifier: UUID().uuidString,
-                                            content: content,
-                                            trigger: nil)
-        UNUserNotificationCenter.current().add(request) { _ in
-            // Swallow errors silently — most common cause is the user
-            // denied notification permission, which isn't actionable.
-        }
+        deliverNotification(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
 
     /// Returns true when the surface is the focused pane of the active

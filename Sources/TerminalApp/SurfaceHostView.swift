@@ -21,7 +21,6 @@ final class SurfaceHostView: NSView {
     // Only accept link actions while dispatching a physical Command-click.
     var handlingLinkClick = false
     var hasShellMarkers = false
-    var zoomIndicator: PaneBadge?
     var outputPicker: OutputPicker? { didSet { oldValue?.dismiss() } }
     var progressBar: PaneProgressBar?
     let pointer = PanePointer()
@@ -143,14 +142,13 @@ final class SurfaceHostView: NSView {
             #if DEBUG
             presentationCalls.focus += 1
             #endif
-            if next.isFocused {
-                session?.setAttention(false)
-            } else {
+            if !next.isFocused {
                 outputPicker = nil
+                pointer.clearPreview()
             }
         }
         if presentation?.isVisible != next.isVisible { progressBar?.setVisible(next.isVisible) }
-        if !next.isVisible || window?.isKeyWindow != true || (presentation?.isFocused == true && !next.isFocused) {
+        if !next.isVisible || window?.isKeyWindow != true {
             pointer.reset(in: self)
         }
         presentation = next
@@ -198,6 +196,7 @@ final class SurfaceHostView: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        if frame.size != newSize { pointer.clearPreview() }
         super.setFrameSize(newSize)
         applyScaleAndSize()
     }
@@ -249,7 +248,10 @@ final class SurfaceHostView: NSView {
 extension SurfaceHostView: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(toggleSplitZoom(_:)), #selector(equalizeSplits(_:)):
+        case #selector(toggleSplitZoom(_:)):
+            item.state = session?.isZoomed == true ? .on : .off
+            return session?.rootNode.isLeaf == false
+        case #selector(equalizeSplits(_:)):
             return session?.rootNode.isLeaf == false
         case #selector(previousPrompt(_:)), #selector(nextPrompt(_:)), #selector(selectCommandOutput(_:)):
             return canNavigatePrompts

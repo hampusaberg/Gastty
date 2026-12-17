@@ -333,7 +333,7 @@ final class TabBarView: NSView {
     var count: Int { sessions.count }
     var isEmpty: Bool { sessions.isEmpty }
 
-    func refreshAttention(for session: Session) { items[session.id]?.showAttention(session.needsAttention) }
+    func refreshIndicators(for session: Session) { items[session.id]?.refreshIndicators() }
 
     func refreshTitle(for session: Session) { items[session.id]?.refreshTitle() }
 
@@ -571,7 +571,10 @@ final class TabBarView: NSView {
 
     // MARK: - Called by TabItemView
 
-    func activate(session: Session) { setActive(session: session) }
+    func activate(session: Session) {
+        session.setAttention(false)
+        setActive(session: session)
+    }
     func close(session: Session) { delegate?.tabBar(self, didRequestCloseOf: session) }
     func duplicate(session: Session) { delegate?.tabBar(self, didRequestDuplicateOf: session) }
 }

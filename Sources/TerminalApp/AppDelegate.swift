@@ -171,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        (NSApp.keyWindow?.windowController as? TerminalWindowController)?.tabBar.activeSession?.setAttention(false)
         syncAppFocus()
     }
 
@@ -847,7 +848,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-// An unfocused pane can request attention while Gastty itself is frontmost.
+// A background tab can request attention while Gastty itself is frontmost.
 extension AppDelegate: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification,

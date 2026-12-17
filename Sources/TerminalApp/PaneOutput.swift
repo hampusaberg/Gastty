@@ -9,6 +9,7 @@ struct PaneProgress: Equatable {
         self.state = state
         switch state {
         case .indeterminate, .remove: self.percent = nil
+        case .set: self.percent = min(100, max(0, percent ?? 0))
         default: self.percent = percent.map { min(100, max(0, $0)) }
         }
     }

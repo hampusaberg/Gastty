@@ -3,6 +3,7 @@ import AppKit
 extension SurfaceHostView {
     func updateProgress(_ report: PaneProgress) {
         if report.state == .remove {
+            progressBar?.stop()
             progressBar?.removeFromSuperview()
             progressBar = nil
             return
@@ -20,6 +21,7 @@ extension SurfaceHostView {
 
 final class PaneProgressBar: NSView {
     private let fill = CALayer()
+    private var lastWidth: CGFloat?
     private var visible = false
     private var expiration: Timer?
     private(set) var progress: PaneProgress?
@@ -38,11 +40,22 @@ final class PaneProgressBar: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    deinit { expiration?.invalidate() }
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        expiration?.invalidate()
+    }
+
+    func stop() {
+        expiration?.invalidate()
+        expiration = nil
+        progress = nil
+        fill.removeAnimation(forKey: "travel")
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func setVisible(_ value: Bool) {
+        guard value != visible else { return }
         visible = value
         refresh()
     }
@@ -69,7 +82,7 @@ final class PaneProgressBar: NSView {
 
     override func layout() {
         super.layout()
-        refresh()
+        if lastWidth != bounds.width { refresh() }
     }
 
     @objc private func refresh() {
@@ -81,8 +94,11 @@ final class PaneProgressBar: NSView {
         case .pause: (color, label) = (.systemOrange, "Terminal progress, paused")
         default: (color, label) = (.controlAccentColor, "Terminal progress")
         }
+        lastWidth = bounds.width
+        let moving = progress.state == .indeterminate
+        let percent = progress.percent ?? 0
         setAccessibilityLabel(label)
-        setAccessibilityValue(progress.percent.map { "\($0) percent" } ?? "In progress")
+        setAccessibilityValue(moving ? "In progress" : "\(percent) percent")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -91,9 +107,9 @@ final class PaneProgressBar: NSView {
             fill.backgroundColor = color.cgColor
         }
         fill.removeAnimation(forKey: "travel")
-        let width = bounds.width * CGFloat(progress.percent ?? 25) / 100
+        let width = bounds.width * CGFloat(moving ? 25 : percent) / 100
         fill.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
-        guard visible, progress.percent == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard visible, moving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let travel = CABasicAnimation(keyPath: "transform.translation.x")
         travel.fromValue = 0
         travel.toValue = bounds.width - width
