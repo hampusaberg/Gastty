@@ -17,11 +17,25 @@ esac
 name="zig-$arch-macos-$version"
 root="${RUNNER_TEMP:-$HOME/.cache/gastty-tools}"
 mkdir -p "$root"
+# Only cache a complete extraction of the pinned archive. Check the binary
+# against the digest saved after verification before reusing the toolchain.
+for dir in "$root/$name".????????; do
+  binary="$dir/$name/zig"
+  digest="$dir/verified-$sha"
+  if [[ -d "$dir" && ! -L "$dir" && ! -L "$dir/$name" && -f "$binary" && ! -L "$binary" &&
+        -x "$binary" && -f "$digest" && ! -L "$digest" ]] &&
+      shasum -a 256 -c "$digest" < "$binary" >/dev/null 2>&1; then
+    echo "$dir/$name"
+    exit 0
+  fi
+done
+
 tmp=$(mktemp -d "$root/$name.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 curl -fsSL --retry 3 "https://ziglang.org/download/$version/$name.tar.xz" -o "$tmp/zig.tar.xz"
 (cd "$tmp" && echo "$sha  zig.tar.xz" | shasum -a 256 -c - >&2)
 tar -xf "$tmp/zig.tar.xz" -C "$tmp"
 rm "$tmp/zig.tar.xz"
+shasum -a 256 < "$tmp/$name/zig" > "$tmp/verified-$sha"
 trap - EXIT
 echo "$tmp/$name"

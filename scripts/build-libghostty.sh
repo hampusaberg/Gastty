@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GHOSTTY="$ROOT/vendor/ghostty"
 OUT="$ROOT/Frameworks"
 
-if [[ "$(zig version)" != 0.17.0 ]]; then
+if ! command -v zig >/dev/null || [[ "$(zig version)" != 0.17.0 ]]; then
   echo "error: Ghostty 1.4 requires Zig 0.17.0 on PATH. See scripts/install-zig.sh." >&2
   exit 1
 fi

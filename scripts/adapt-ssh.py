@@ -26,7 +26,7 @@ def adapt(path, declaration, invocation, body, guard=None, end="}", step="  "):
     lines = [line.strip() for line in match["body"].splitlines()]
     if match["body"].strip() == indent(body, match["pad"] + step).strip():
         return
-    if lines.count(invocation) != 1 or lines[-1] != invocation:
+    if not lines or lines.count(invocation) != 1 or lines[-1] != invocation:
         raise ValueError(f"Unexpected ghostty +ssh invocation in {file}")
 
     function = f'{match["header"]}\n{indent(body, step)}\n{end}'
