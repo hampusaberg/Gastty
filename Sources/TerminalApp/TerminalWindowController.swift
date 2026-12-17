@@ -447,6 +447,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func handleSurfaceClose(_ host: SurfaceHostView) {
         guard let session = host.session,
               tabBar.sessions.contains(where: { $0 === session }) else { return }
+        let wasHidden = host.superview == nil
         host.prepareForClose()
         let empty = session.remove(surface: host)
         if empty {
@@ -454,7 +455,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             if tabBar.isEmpty { window?.performClose(nil) }
         } else if tabBar.activeSession === session {
             // Removing a hidden sibling leaves the zoomed view and Find editor intact.
-            if session.isZoomed {
+            if wasHidden {
                 installedSurfaces.remove(host)
             } else {
                 installSurfaceView(for: session)

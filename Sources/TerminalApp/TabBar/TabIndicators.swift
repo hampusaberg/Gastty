@@ -43,6 +43,7 @@ final class TabIndicators: NSView {
         var status: CommandStatus?
     }
 
+    private(set) var summary: String?
     private var state: State?
     private var icon: NSImage?
     private var dot: TabStatusDot?
@@ -87,7 +88,7 @@ final class TabIndicators: NSView {
         setAccessibilityElement(!isHidden)
         setAccessibilityRole(.image)
         setAccessibilityLabel(description)
-        toolTip = isHidden ? nil : description
+        summary = isHidden ? nil : description
         let trailing: CGFloat = (state.locked ? 16 : 0) + (state.zoomed ? 16 : 0) + (dot == nil ? 0 : 12)
         onLayoutChange?(icon == nil ? 8 : 28, trailing)
         if !isHidden { needsDisplay = true }

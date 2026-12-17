@@ -115,6 +115,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
     func refreshIndicators() {
         indicators.update(session)
+        if toolTip != indicators.summary { toolTip = indicators.summary }
     }
 
     override func viewDidChangeEffectiveAppearance() {

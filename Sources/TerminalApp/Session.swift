@@ -148,6 +148,9 @@ final class Session {
 
     func toggleZoom() {
         guard !rootNode.isLeaf else { return }
+        if isZoomed, owner?.tabBar.activeSession === self, owner?.window?.isKeyWindow == true, NSApp.isActive {
+            setAttention(false)
+        }
         isZoomed.toggle()
         owner?.refreshActiveSessionTree()
     }

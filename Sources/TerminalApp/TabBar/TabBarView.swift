@@ -216,6 +216,7 @@ final class TabBarView: NSView {
     }
 
     func applyContrast(_ increased: Bool) {
+        stack.needsDisplay = true
         for item in items.values { item.indicators.increaseContrast = increased }
     }
 
