@@ -201,9 +201,15 @@ final class SFTPTests: XCTestCase {
         XCTAssertEqual(getpgid(try XCTUnwrap(pids.last)), group)
         service.stop()
         let timeout = Date().addingTimeInterval(1)
-        while kill(-group, 0) == 0 && Date() < timeout { Thread.sleep(forTimeInterval: 0.01) }
-        XCTAssertEqual(kill(-group, 0), -1)
-        XCTAssertEqual(errno, ESRCH)
+        // macOS may report EPERM for the group after its leader exits.
+        // Require both known members (bash and sleep) to disappear individually
+        // as well, so a surviving TERM-resistant child still fails the test.
+        func groupIsGone() -> Bool {
+            guard kill(-group, 0) == -1, errno == ESRCH || errno == EPERM else { return false }
+            return pids.allSatisfy { kill($0, 0) == -1 && errno == ESRCH }
+        }
+        while !groupIsGone() && Date() < timeout { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertTrue(groupIsGone(), "Proxy group or a fixture process survived stop: \(pids)")
     }
 
     func testInvalidLocalFilesNeverCheckRemoteOrPrompt() throws {
