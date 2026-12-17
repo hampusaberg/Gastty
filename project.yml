@@ -124,6 +124,8 @@ targets:
       - Sources/TerminalApp/Splits/HalfSplitView.swift
       - Sources/TerminalApp/KeyEventText.swift
       - Sources/TerminalApp/AppActivity.swift
+      - Sources/TerminalApp/Palette/PaletteSearch.swift
+      - Sources/TerminalApp/QuickTerminal/QuickTerminalGeometry.swift
       - Sources/TerminalApp/SurfacePresentation.swift
       - Sources/TerminalApp/PaneOutput.swift
       - Sources/TerminalApp/PaneBadge.swift

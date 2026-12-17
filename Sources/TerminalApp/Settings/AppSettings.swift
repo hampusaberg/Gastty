@@ -5,6 +5,9 @@ import Foundation
 /// SettingsStore writes settings.json and the two Ghostty config layers
 /// that apply these preferences to every live surface.
 struct AppSettings: Codable, Equatable {
+    var quickTerminalEnabled = true
+    var quickTerminalAutoHide = true
+    var quickTerminalHeight = 40
     var fontFamily: String = ""             // empty = libghostty's default
     var fontSize: Double = 13
     var cursorStyle: CursorStyle = .bar
@@ -36,6 +39,10 @@ struct AppSettings: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         // A bad value or a newer enum case should only reset its own field.
+        quickTerminalEnabled = (try? container.decode(Bool.self, forKey: .quickTerminalEnabled)) ?? quickTerminalEnabled
+        quickTerminalAutoHide = (try? container.decode(Bool.self, forKey: .quickTerminalAutoHide)) ?? quickTerminalAutoHide
+        let height = (try? container.decode(Int.self, forKey: .quickTerminalHeight)) ?? quickTerminalHeight
+        quickTerminalHeight = QuickTerminalGeometry.clamp(height)
         fontFamily = (try? container.decode(String.self, forKey: .fontFamily)) ?? fontFamily
         let size = (try? container.decode(Double.self, forKey: .fontSize)) ?? fontSize
         fontSize = min(32, max(8, size))

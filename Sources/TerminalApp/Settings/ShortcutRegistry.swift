@@ -73,6 +73,8 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable {
 struct ShortcutBinding: Codable, Hashable {
     var key: String
     var mods: ShortcutModifiers
+    // The global Carbon hotkey needs a physical key, even for non-US layouts.
+    var keyCode: UInt16?
 
     static let unbound = ShortcutBinding(key: "", mods: [])
 
@@ -128,6 +130,15 @@ final class ShortcutRegistry {
     /// Adding a new menu item? Add it here too and pull its binding
     /// via `binding(for:)` when building the menu.
     let entries: [ShortcutEntry] = [
+        .init(id: "commandPalette", menuTitle: "Command Palette…",
+              default: .init(key: "p", mods: [.command, .shift]), category: "Gastty"),
+        .init(id: "quickTerminal", menuTitle: "Toggle Quick Terminal",
+              default: .init(key: "`", mods: .control, keyCode: 50), category: "Quick Terminal"),
+        .init(id: "chooseTheme", menuTitle: "Change Theme…", default: .unbound, category: "Gastty"),
+        .init(id: "splitRight", menuTitle: "Split Right", default: .init(key: "d", mods: .command),
+              category: "View", usesResponderChain: true),
+        .init(id: "splitDown", menuTitle: "Split Down", default: .init(key: "d", mods: [.shift, .command]),
+              category: "View", usesResponderChain: true),
         .init(id: "openConfig", menuTitle: "Open Ghostty Config…", default: .unbound, category: "Gastty"),
         .init(id: "reloadConfig", menuTitle: "Reload Config",
               default: .init(key: ",", mods: [.command, .shift]), category: "Gastty"),
@@ -215,7 +226,10 @@ final class ShortcutRegistry {
 
     func conflict(for candidate: ShortcutBinding, excluding id: String) -> ShortcutEntry? {
         guard candidate.isBound else { return nil }
-        return entries.first { $0.id != id && binding(for: $0.id) == candidate }
+        return entries.first {
+            let other = binding(for: $0.id)
+            return $0.id != id && other.key == candidate.key && other.mods == candidate.mods
+        }
     }
 
     /// True when the binding for `id` differs from its default.

@@ -1,0 +1,82 @@
+import XCTest
+
+final class PaletteSearchTests: XCTestCase {
+    private func item(_ title: String, _ source: PaletteSource = .command, detail: String = "") -> PaletteItem {
+        PaletteItem(id: title, source: source, title: title, detail: detail, symbol: "terminal", run: {})
+    }
+
+    func testRankingAndHighlight() {
+        let items = ["Enter", "New Tab", "NT", "Network Tools", "Internet"].map { item($0) }
+        let results = PaletteSearch().results(items, query: "nt")
+        XCTAssertEqual(results.map(\.item.title), ["NT", "New Tab", "Network Tools", "Enter", "Internet"])
+        XCTAssertEqual(results[1].titleHits, [0, 4])
+        XCTAssertEqual(PaletteSearch().results([item("Output Project")], query: "op").first?.titleHits, [0, 7])
+        XCTAssertTrue(PaletteSearch().results(items, query: "tnn").isEmpty)
+    }
+
+    func testUnicodeAndDetail() {
+        let items = [item("Åbo", .connection, detail: "me@host")]
+        XCTAssertEqual(PaletteSearch().results(items, query: "åO").first?.titleHits, [0, 2])
+        XCTAssertEqual(PaletteSearch().results(items, query: "@ ho").first?.detailHits, [3, 4])
+    }
+
+    func testSourceFilters() {
+        let items = [item("Open"), item("One", .tab), item("Other", .connection),
+                     item("Only", .snippet), item("Office", .workspace)]
+        for (prefix, name) in [(">", "Open"), ("#", "One"), ("@", "Other")] {
+            XCTAssertEqual(PaletteSearch().results(items, query: "  \(prefix) O").map(\.item.title), [name])
+        }
+        XCTAssertEqual(PaletteSearch().results(items, query: "o").count, 5)
+    }
+
+    func testRecencyAppliesOnlyWithoutText() {
+        var search = PaletteSearch()
+        let items = ["ABC", "AB", "A", "B"].map { item($0) }
+        for id in ["A", "B", "A", "gone"] { search.record(id) }
+        XCTAssertEqual(search.results(items, query: ">").map(\.item.id), ["A", "B", "ABC", "AB"])
+        XCTAssertEqual(search.results(items, query: "a").map(\.item.id), ["ABC", "AB", "A"])
+        for index in 0...30 { search.record(String(index)) }
+        XCTAssertEqual(search.recent.count, 20)
+    }
+}
+
+final class QuickTerminalTests: XCTestCase {
+    func testFrameAndDrag() {
+        let laptop = CGRect(x: 0, y: 80, width: 1440, height: 900)
+        let left = CGRect(x: -1920, y: -300, width: 1920, height: 1080)
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: laptop, percent: 40), CGRect(x: 0, y: 620, width: 1440, height: 360))
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: left, percent: 50), CGRect(x: -1920, y: 240, width: 1920, height: 540))
+        XCTAssertEqual(QuickTerminalGeometry.percent(in: left, bottom: 240), 50)
+        XCTAssertEqual(QuickTerminalGeometry.percent(in: laptop, bottom: 1000), 15)
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: left, percent: 130), left)
+    }
+
+    func testSettingsMigrationAndClamping() throws {
+        func read(_ json: String) throws -> AppSettings { try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8)) }
+        let old = try read(#"{"theme":"Dusk"}"#)
+        XCTAssertTrue(old.quickTerminalEnabled && old.quickTerminalAutoHide)
+        XCTAssertEqual(old.quickTerminalHeight, 40)
+        XCTAssertEqual(old.theme, "Dusk")
+        var new = try read(#"{"quickTerminalHeight":-10,"quickTerminalEnabled":"bad"}"#)
+        XCTAssertEqual(new.quickTerminalHeight, 15)
+        XCTAssertTrue(new.quickTerminalEnabled)
+        new.quickTerminalAutoHide = false
+        new.quickTerminalEnabled = false
+        new.quickTerminalHeight = 62
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(new)), new)
+    }
+
+    func testHotkeyRoundTripAndConflicts() throws {
+        let registry = ShortcutRegistry(overrides: [:])
+        XCTAssertEqual(registry.binding(for: "commandPalette"), ShortcutBinding(key: "p", mods: [.shift, .command]))
+        let binding = registry.binding(for: "quickTerminal")
+        XCTAssertEqual(binding, ShortcutBinding(key: "`", mods: .control, keyCode: 50))
+        let custom = ShortcutBinding(key: "t", mods: .command, keyCode: 17)
+        XCTAssertEqual(registry.conflict(for: custom, excluding: "quickTerminal")?.id, "newTab")
+        let overrides = ["quickTerminal": custom, "commandPalette": ShortcutBinding.unbound]
+        let data = try JSONEncoder().encode(overrides)
+        XCTAssertEqual(try JSONDecoder().decode([String: ShortcutBinding].self, from: data), overrides)
+        let legacy = Data(#"{"key":"t","mods":1}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(ShortcutBinding.self, from: legacy).keyCode)
+    }
+}
