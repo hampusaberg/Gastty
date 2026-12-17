@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-17T00:46:53+0100",
+  "date": "2026-12-17T01:01:16+0100",
   "machine": {
     "chip": "Apple M5",
     "memory_bytes": 17179869184,
@@ -9,16 +9,13 @@
   },
   "metrics": [
     "launch",
-    "idle",
-    "ten",
     "throughput",
-    "scrollback",
-    "latency"
+    "idle"
   ],
   "runs": 1,
   "layout": "windows",
   "can_post": false,
-  "settle_s": 2,
+  "settle_s": 5,
   "idle_s": 10,
   "apps": [
     {
@@ -30,155 +27,114 @@
       "trials": [
         {
           "values": {
-            "window_ms": 210.64487499999984,
-            "prompt_ms": 216.5943749999999,
-            "one_rss_MiB": 86.65625,
-            "one_physical_MiB": 172.1260528564453,
+            "window_ms": 232.45458299999999,
+            "prompt_ms": 232.56395800000007,
+            "one_rss_MiB": 114.015625,
+            "one_physical_MiB": 168.4229736328125,
             "one_threads": 13.0,
-            "one_cpu_pct": 0.977403980880341,
-            "one_idle_wakeups_s": 27.875325110653616,
-            "seq_s": 1.1954760551452637,
-            "after_1M_MiB": 100.109375,
-            "growth_MiB": 13.453125,
-            "cat_s": 1.0575048923492432,
-            "fifo_pixel_ms": 31.66716700000194,
-            "windows10_rss_MiB": 1023.859375,
-            "windows10_physical_MiB": 1692.4326553344727,
-            "windows10_threads": 127.0,
-            "windows10_cpu_pct": 7.86055253106137,
-            "windows10_idle_wakeups_s": 453.28687774606084
+            "one_cpu_pct": 0.7838343775672997,
+            "one_interrupt_wakeups_s": 173.6514000263884,
+            "one_pkg_idle_wakeups_s": 53.984891199913484,
+            "seq_s": 1.1082730420000004,
+            "cat_s": 1.0934740840000003
           },
           "errors": [],
           "pids": [
-            56650,
-            58082,
-            58088,
-            58094,
-            58100,
-            58106,
-            58114,
-            58121,
-            58127,
-            58133,
-            58140
+            81304
           ],
-          "grid_at_prompt": "111 31"
+          "bounds_pt": {
+            "x": 450.0,
+            "y": 156.0,
+            "width": 900.0,
+            "height": 600.0
+          },
+          "grid": {
+            "columns": 111,
+            "lines": 31
+          }
         }
       ],
       "summary": {
         "window_ms": {
           "n": 1,
-          "median": 210.64487499999984,
-          "p90": 210.64487499999984,
-          "stddev": 0.0
+          "median": 232.45458299999999,
+          "p90": 232.45458299999999,
+          "stddev": 0
         },
         "prompt_ms": {
           "n": 1,
-          "median": 216.5943749999999,
-          "p90": 216.5943749999999,
-          "stddev": 0.0
+          "median": 232.56395800000007,
+          "p90": 232.56395800000007,
+          "stddev": 0
         },
         "one_rss_MiB": {
           "n": 1,
-          "median": 86.65625,
-          "p90": 86.65625,
-          "stddev": 0.0
+          "median": 114.015625,
+          "p90": 114.015625,
+          "stddev": 0
         },
         "one_physical_MiB": {
           "n": 1,
-          "median": 172.1260528564453,
-          "p90": 172.1260528564453,
-          "stddev": 0.0
+          "median": 168.4229736328125,
+          "p90": 168.4229736328125,
+          "stddev": 0
         },
         "one_threads": {
           "n": 1,
           "median": 13.0,
           "p90": 13.0,
-          "stddev": 0.0
+          "stddev": 0
         },
         "one_cpu_pct": {
           "n": 1,
-          "median": 0.977403980880341,
-          "p90": 0.977403980880341,
-          "stddev": 0.0
+          "median": 0.7838343775672997,
+          "p90": 0.7838343775672997,
+          "stddev": 0
         },
-        "one_idle_wakeups_s": {
+        "one_interrupt_wakeups_s": {
           "n": 1,
-          "median": 27.875325110653616,
-          "p90": 27.875325110653616,
-          "stddev": 0.0
+          "median": 173.6514000263884,
+          "p90": 173.6514000263884,
+          "stddev": 0
+        },
+        "one_pkg_idle_wakeups_s": {
+          "n": 1,
+          "median": 53.984891199913484,
+          "p90": 53.984891199913484,
+          "stddev": 0
         },
         "seq_s": {
           "n": 1,
-          "median": 1.1954760551452637,
-          "p90": 1.1954760551452637,
-          "stddev": 0.0
-        },
-        "after_1M_MiB": {
-          "n": 1,
-          "median": 100.109375,
-          "p90": 100.109375,
-          "stddev": 0.0
-        },
-        "growth_MiB": {
-          "n": 1,
-          "median": 13.453125,
-          "p90": 13.453125,
-          "stddev": 0.0
+          "median": 1.1082730420000004,
+          "p90": 1.1082730420000004,
+          "stddev": 0
         },
         "cat_s": {
           "n": 1,
-          "median": 1.0575048923492432,
-          "p90": 1.0575048923492432,
-          "stddev": 0.0
-        },
-        "fifo_pixel_ms": {
-          "n": 1,
-          "median": 31.66716700000194,
-          "p90": 31.66716700000194,
-          "stddev": 0.0
-        },
-        "windows10_rss_MiB": {
-          "n": 1,
-          "median": 1023.859375,
-          "p90": 1023.859375,
-          "stddev": 0.0
-        },
-        "windows10_physical_MiB": {
-          "n": 1,
-          "median": 1692.4326553344727,
-          "p90": 1692.4326553344727,
-          "stddev": 0.0
-        },
-        "windows10_threads": {
-          "n": 1,
-          "median": 127.0,
-          "p90": 127.0,
-          "stddev": 0.0
-        },
-        "windows10_cpu_pct": {
-          "n": 1,
-          "median": 7.86055253106137,
-          "p90": 7.86055253106137,
-          "stddev": 0.0
-        },
-        "windows10_idle_wakeups_s": {
-          "n": 1,
-          "median": 453.28687774606084,
-          "p90": 453.28687774606084,
-          "stddev": 0.0
+          "median": 1.0934740840000003,
+          "p90": 1.0934740840000003,
+          "stddev": 0
         }
       },
       "warmup": {
         "values": {
-          "window_ms": 327.18375,
-          "prompt_ms": 356.7394169999999
+          "prompt_ms": 463.1445420000001,
+          "window_ms": 479.65333300000003
         },
         "errors": [],
         "pids": [
-          56643
+          80988
         ],
-        "grid_at_prompt": "111 31"
+        "bounds_pt": {
+          "x": 450.0,
+          "y": 156.0,
+          "width": 900.0,
+          "height": 600.0
+        },
+        "grid": {
+          "columns": 111,
+          "lines": 31
+        }
       }
     }
   ]

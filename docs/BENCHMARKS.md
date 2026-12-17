@@ -1,80 +1,94 @@
 # Terminal benchmarks
 
-On this M5, the clearest difference was idle work with **ten separate windows**. Gastty averaged 6.63% of a core in the median trial, compared with Ghostty at 1.35% and Terminal at 0.20%. With one window, Gastty and Ghostty were much closer. Gastty finished the 100 MiB file in 1.08 s, compared with 0.95 s for Ghostty and 2.73 s for Terminal.
+With **ten separate processes**, Gastty used 8.83% of one core and Ghostty used 1.33% at the same 111 × 31 grid. With one process they used 1.05% and 1.18%. The clearest profiling opportunity is idle work when windows overlap.
 
-## First baseline
+## Release baseline
 
-17 December 2026 · Apple M5 · 16 GiB · macOS 27.2 (26B123) · AC power. Gastty 0.7.10 (20), Release from `43ae772`, with the existing local GhosttyKit framework. The checkout pinned Ghostty at `19e20f7`. The copied framework's exact source revision was not independently verified.
+17 December 2026 · Apple M5 · 16 GiB · macOS 27.2 (26B123) · AC power. Gastty 0.7.10 (20) was built in Release from local `main` snapshot `cff7ae9` in the benchmark worktree. That revision pins Ghostty at `19e20f7`. The exact source revision of the existing local GhosttyKit framework was not independently verified.
 
-Each cell is the median of three fresh launches after one warm-up. Times are warm-cache observations. The machine was in normal use and app defaults, including window size and scrollback limits, differed. This is a starting point for repeat testing.
+Each value is the median of three trials after one warm-up per app. The machine was in normal use. Window sizes and grids were stable across launches, including all ten-process samples. Gastty and Ghostty both received `window-width = 111` and `window-height = 31` in private XDG configs. Gastty creates a 900 × 600 point window in AppKit. Terminal and cmux used their own profiles and saved geometry. Scrollback limits and fonts were left at each app's settings. The numbers include any differences in those settings.
 
-### Launch, output and scrollback
+### Launch, output and latency
 
-| App | Window ms | Prompt ms | 100 MiB cat s | 1M seq s | RSS after MiB | Δ RSS MiB | FIFO → pixel ms |
+| App | Window pt | Grid | Window ms | Prompt ms | 100 MiB cat s | 1M seq s | FIFO → pixel ms |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Gastty 0.7.10 | 235 | 254 | 1.081 | 1.060 | 122.9 | 9.7 | 29 |
-| Ghostty 1.3.1 | 262 | 215 | 0.946 | 1.043 | 120.0 | 10.2 | 33 |
-| Terminal 2.15 | 213 | 213 | 2.729 | 0.964 | 73.2 | 16.3 | 69 |
-| cmux 0.65.2 | 715 | 1,081 | 0.371 | 1.184 | 254.2 | 49.9 | 34 |
-| Wave 0.14.5 | 1,006 | — | — | — | — | — | — |
+| Gastty 0.7.10 | 900 × 600 | 111 × 31 | 222 | 228 | 1.041 | 1.047 | 29.6 |
+| Ghostty 1.3.1 | 896 × 567 | 111 × 31 | 240 | 209 | 0.971 | 1.057 | 28.9 |
+| Terminal 2.15 | 860 × 499 | 120 × 30 | 200 | 200 | 2.656 | 1.016 | 56.5 |
+| cmux 0.65.2 | 1800 × 1051 | 194 × 58 | 812 | 1,160 | 0.392 | 1.239 | 31.3 |
 
-### One window and one tab
+Output times include a device status reply after the final byte. These observations replace the earlier producer-exit timings. A terminal can acknowledge the query before the final frame reaches the display. cmux also had a larger grid, so its file time alone cannot establish rendering speed.
 
-| App | RSS MiB | Physical MiB | CPU % | Idle wakeups/s | Threads |
-|---|---:|---:|---:|---:|---:|
-| Gastty 0.7.10 | 113.2 | 169.2 | 0.750 | 44.376 | 13 |
-| Ghostty 1.3.1 | 109.7 | 157.7 | 0.966 | 74.865 | 13 |
-| Terminal 2.15 | 54.0 | 42.2 | 0.041 | 0.300 | 8 |
-| cmux 0.65.2 | 204.3 | 252.3 | 2.767 | 26.095 | 18 |
+### After one million numbered lines
 
-### Ten windows, each in a separate process
+| App | Physical after MiB | Δ physical MiB | RSS after MiB | Δ RSS MiB |
+|---|---:|---:|---:|---:|
+| Gastty 0.7.10 | 177.8 | 8.9 | 176.3 | 8.9 |
+| Ghostty 1.3.1 | 118.1 | 9.0 | 102.1 | 8.9 |
+| Terminal 2.15 | 58.5 | 17.7 | 76.7 | 16.6 |
+| cmux 0.65.2 | 252.7 | 2.5 | 150.2 | 11.7 |
 
-| App | RSS MiB | Physical MiB | CPU % | Idle wakeups/s | Threads |
-|---|---:|---:|---:|---:|---:|
-| Gastty 0.7.10 | 963.8 | 1,693.3 | 6.635 | 317.544 | 124 |
-| Ghostty 1.3.1 | 1,052.0 | 1,141.1 | 1.350 | 58.669 | 110 |
-| Terminal 2.15 | 587.4 | 409.9 | 0.198 | 3.197 | 89 |
+Each delta uses a before and after pair from the same trial. Gastty's post-flood physical footprint varied by less than 1 MiB across trials while its RSS varied by 85 MiB. The terminal may retain only a fraction of the output.
 
-This Mac allowed window capture and denied synthetic key events. The ten-session fallback therefore uses separate windows. The latency column measures a FIFO request through observable screen change. Key-to-pixel timing and the ⌘T path remain unverified here.
+### Idle with one process
 
-Warp 0.2026.12.09.08.19.01 was already running and was skipped to protect the open session. iTerm2 was absent. Wave showed a window but never produced the isolated shell marker within six seconds. cmux exited on a second launch in a preliminary test, so the runner skips its ten-process test. Missing signals have no samples.
+| App | Physical MiB | RSS MiB | CPU % | Interrupt wakeups/s | Package idle wakeups/s | Threads |
+|---|---:|---:|---:|---:|---:|---:|
+| Gastty 0.7.10 | 168.8 | 177.1 | 1.045 | 139.1 | 58.6 | 12 |
+| Ghostty 1.3.1 | 109.1 | 106.7 | 1.175 | 147.6 | 13.7 | 13 |
+| Terminal 2.15 | 40.8 | 58.8 | 0.045 | 1.3 | 0.0 | 9 |
+| cmux 0.65.2 | 250.2 | 187.5 | 2.115 | 156.0 | 0.9 | 17 |
+
+### Idle with ten separate processes
+
+| App | Physical MiB | RSS MiB | CPU % | Interrupt wakeups/s | Package idle wakeups/s | Threads |
+|---|---:|---:|---:|---:|---:|---:|
+| Gastty 0.7.10 | 1,689.7 | 1,319.2 | 8.828 | 1,485.5 | 441.6 | 121 |
+| Ghostty 1.3.1 | 693.4 | 1,018.7 | 1.326 | 152.3 | 7.2 | 103 |
+| Terminal 2.15 | 462.0 | 641.8 | 1.384 | 11.9 | 0.0 | 88 |
+
+This Mac allowed window capture and denied synthetic key events. The latency column therefore measures FIFO request to observed color change. Key-to-pixel and ⌘T remain unverified. cmux is single-instance, so only its one-process results are available. Warp and Wave were already running and were skipped to preserve their sessions. iTerm2 was absent.
 
 <details>
-<summary>p90 / population standard deviation in the same units</summary>
+<summary>p90 / sample standard deviation in the same units</summary>
 
-| Metric | Gastty | Ghostty | Terminal | cmux | Wave |
-|---|---:|---:|---:|---:|---:|
-| `window_ms` | 583.109 / 166.768 | 341.119 / 44.334 | 224.610 / 12.019 | 753.735 / 29.966 | 1047.488 / 22.158 |
-| `prompt_ms` | 589.701 / 164.436 | 316.615 / 55.023 | 224.827 / 18.053 | 1090.124 / 4.121 | — |
-| `one_rss_MiB` | 125.031 / 44.512 | 120.906 / 9.198 | 64.750 / 7.256 | 207.156 / 3.772 | — |
-| `one_physical_MiB` | 170.298 / 0.782 | 157.845 / 0.234 | 42.329 / 0.746 | 252.751 / 1.211 | — |
-| `one_threads` | 13.000 / 0.471 | 13.000 / 0.471 | 9.000 / 0.471 | 18.000 / 0.000 | — |
-| `one_cpu_pct` | 0.861 / 0.192 | 1.184 / 0.272 | 0.043 / 0.003 | 2.771 / 0.083 | — |
-| `one_idle_wakeups_s` | 52.776 / 23.154 | 77.124 / 25.051 | 0.400 / 0.082 | 66.032 / 22.590 | — |
-| `seq_s` | 1.110 / 0.029 | 1.069 / 0.014 | 0.991 / 0.044 | 1.190 / 0.003 | — |
-| `after_1M_MiB` | 134.719 / 44.890 | 129.359 / 6.536 | 81.062 / 9.719 | 255.906 / 3.316 | — |
-| `growth_MiB` | 9.688 / 0.379 | 15.062 / 2.792 | 19.250 / 3.615 | 50.062 / 0.585 | — |
-| `cat_s` | 1.295 / 0.108 | 0.957 / 0.007 | 3.137 / 0.219 | 0.390 / 0.011 | — |
-| `fifo_pixel_ms` | 32.949 / 2.427 | 35.414 / 1.747 | 71.803 / 3.547 | 35.413 / 1.729 | — |
-| `windows10_rss_MiB` | 1012.891 / 328.868 | 1060.859 / 54.854 | 597.516 / 21.484 | — | — |
-| `windows10_physical_MiB` | 1697.511 / 2.774 | 1142.464 / 0.715 | 410.335 / 1.139 | — | — |
-| `windows10_threads` | 125.000 / 2.625 | 111.000 / 1.700 | 90.000 / 1.247 | — | — |
-| `windows10_cpu_pct` | 7.170 / 0.753 | 1.529 / 0.203 | 0.379 / 0.092 | — | — |
-| `windows10_idle_wakeups_s` | 417.871 / 63.184 | 67.332 / 4.471 | 5.896 / 2.410 | — | — |
+| Metric | Gastty | Ghostty | Terminal | cmux |
+|---|---:|---:|---:|---:|
+| `window_ms` | 236.782 / 8.821 | 484.295 / 143.927 | 201.974 / 2.200 | 1074.537 / 160.831 |
+| `prompt_ms` | 236.903 / 7.225 | 416.828 / 123.877 | 202.054 / 2.202 | 1361.039 / 123.115 |
+| `one_rss_MiB` | 177.391 / 50.329 | 118.359 / 13.761 | 64.656 / 8.833 | 223.703 / 45.366 |
+| `one_physical_MiB` | 169.079 / 0.219 | 109.173 / 0.074 | 40.907 / 0.135 | 250.626 / 0.512 |
+| `one_threads` | 12.000 / 0.000 | 13.000 / 0.577 | 9.000 / 0.000 | 18.000 / 0.577 |
+| `one_cpu_pct` | 1.065 / 0.074 | 1.190 / 0.172 | 0.070 / 0.019 | 2.207 / 0.212 |
+| `one_interrupt_wakeups_s` | 140.619 / 1.637 | 155.850 / 8.081 | 1.299 / 0.115 | 171.354 / 9.592 |
+| `one_pkg_idle_wakeups_s` | 79.949 / 14.585 | 18.783 / 9.269 | 0.100 / 0.058 | 3.298 / 1.664 |
+| `seq_s` | 1.081 / 0.020 | 1.069 / 0.013 | 1.040 / 0.014 | 1.295 / 0.060 |
+| `after_1M_rss_MiB` | 186.250 / 46.569 | 127.250 / 17.367 | 81.266 / 11.196 | 239.047 / 52.768 |
+| `growth_rss_MiB` | 11.000 / 6.294 | 11.203 / 13.212 | 17.875 / 2.726 | 51.578 / 63.846 |
+| `after_1M_physical_MiB` | 177.970 / 0.243 | 118.157 / 0.039 | 58.532 / 0.641 | 253.579 / 1.067 |
+| `growth_physical_MiB` | 8.922 / 0.039 | 9.125 / 0.111 | 17.828 / 0.746 | 2.953 / 0.556 |
+| `cat_s` | 1.043 / 0.002 | 0.972 / 0.009 | 2.673 / 0.011 | 0.416 / 0.014 |
+| `fifo_pixel_ms` | 29.650 / 0.497 | 29.622 / 1.036 | 59.661 / 1.964 | 34.888 / 2.080 |
+| `procs10_rss_MiB` | 1386.828 / 289.419 | 1050.297 / 162.130 | 645.297 / 2.034 | — |
+| `procs10_physical_MiB` | 1694.729 / 2.914 | 693.526 / 0.561 | 469.382 / 6.761 | — |
+| `procs10_threads` | 126.000 / 3.606 | 107.000 / 2.646 | 89.000 / 1.000 | — |
+| `procs10_cpu_pct` | 9.572 / 0.444 | 1.424 / 0.130 | 1.435 / 0.134 | — |
+| `procs10_interrupt_wakeups_s` | 1498.120 / 55.344 | 163.939 / 8.638 | 11.897 / 0.233 | — |
+| `procs10_pkg_idle_wakeups_s` | 476.384 / 211.486 | 28.689 / 14.610 | 0.599 / 0.346 | — |
 
 </details>
 
-The p90 uses nearest rank and is the maximum at n = 3. One Gastty launch took 583 ms to show a window, against 224 and 235 ms for the other two. One-window RSS ranged from 25 to 125 MiB, while physical footprint stayed within 2 MiB. System activity, including unrelated disk work during the first pass, makes CPU, wakeups, launch and RSS particularly noisy. Repeat with at least ten trials before acting on small differences.
+Nearest-rank p90 is the maximum at n = 3. Standard deviation uses the sample formula at n ≥ 2 and is recorded as zero for a single observation. Ghostty took 484 ms to show a window in one trial, twice its median. Repeat with at least ten trials before acting on small differences.
 
-Raw reports cover [Gastty and Ghostty](benchmarks/2026-12-17-pair.json), [the remaining presets](benchmarks/2026-12-17-others.json) and a [separate single-trial Gastty verification](benchmarks/2026-12-17-recheck.json). The checkout root is replaced by `$REPO`. The verification reproduced 1,692 MiB and 7.86% CPU with ten processes. It is excluded from the three-trial summaries.
+Raw reports cover [Gastty and Ghostty](benchmarks/2026-12-17-pair.json), [the remaining installed presets](benchmarks/2026-12-17-others.json) and a [separate single-trial Gastty check](benchmarks/2026-12-17-recheck.json). The check is excluded from all tables. The checkout root is replaced by `$REPO`.
 
 ## What to profile first
 
-1. **Idle work in covered windows.** With ten processes, Gastty used 4.9× Ghostty's CPU and generated 318 vs 59 package idle wakeups/s. [TerminalWindowController](../Sources/TerminalApp/TerminalWindowController.swift) reasserts focus when a window becomes key. [SurfaceHostView](../Sources/TerminalApp/SurfaceHostView.swift) clears it on responder changes. A covered window can keep its first responder. Gastty never forwards window occlusion to libghostty, whereas the vendored Ghostty controller calls `ghostty_surface_set_occlusion`. Check cursor blink and render activity in a covered window before attributing the difference to tab count.
-2. **Per-window physical footprint.** Gastty used 169 vs 158 MiB for Ghostty and 42 MiB for Terminal. With ten processes the gap to Ghostty reached 552 MiB. [SurfaceHostView](../Sources/TerminalApp/SurfaceHostView.swift) creates a non-opaque CAMetalLayer and sets its drawable size in backing pixels. [TerminalWindowController](../Sources/TerminalApp/TerminalWindowController.swift) also builds layer-backed chrome and hidden controls up front. Compare retained Metal drawables and IOSurfaces at matched pixel sizes, then separate fixed per-process costs from window costs with the tab test.
-3. **Mixed output.** Gastty took 14% longer than Ghostty to write the mixed file and 2.9× as long as cmux. For plain numbered lines the Ghostty gap was only 2%. [GhosttyRuntime](../Sources/TerminalApp/GhosttyRuntime.swift) queues a main-thread tick per wakeup, while [SettingsStore](../Sources/TerminalApp/Settings/SettingsStore.swift) generates app-specific font and theme settings. Check tick frequency, fallback glyph rasterization and line wrapping with matched grids and fonts. The marker can favor deeper buffering, so compare screen catch-up before concluding that cmux renders faster.
+1. **Idle work in overlapping windows.** Gastty's median interrupt rate rose from 139 to 1,485/s across ten processes. Ghostty went from 148 to 152/s. Even the lowest ten-process CPU result for Gastty (8.78%) exceeded the highest for Ghostty (1.42%). [TerminalWindowController](../Sources/TerminalApp/TerminalWindowController.swift) reasserts focus on key-window changes and [SurfaceHostView](../Sources/TerminalApp/SurfaceHostView.swift) clears focus on responder changes. A covered window can retain its first responder. Trace cursor blinking, timers and render callbacks by occlusion state, then test forwarding visibility changes to libghostty.
+2. **Per-process graphics memory.** The median physical footprint gap was 60 MiB with one process and 996 MiB with ten. The million-line workload added about 9 MiB in both apps. Start with retained drawables, IOSurfaces and layer-backed chrome in idle windows. [SurfaceHostView](../Sources/TerminalApp/SurfaceHostView.swift) creates a non-opaque Metal layer sized in backing pixels. Compare visible and covered windows, then repeat with tabs to separate process overhead from surface costs.
+3. **Mixed output.** At the same grid, Gastty took 1.041 s for the 100 MiB file and Ghostty took 0.971 s, a 7% gap. Their numbered-line times differed by only 1%, and those include number formatting. [GhosttyRuntime](../Sources/TerminalApp/GhosttyRuntime.swift) queues a main-thread tick for each wakeup. Count ticks and profile glyph fallback with separate ASCII, UTF-8 and ANSI payloads at the same font and size.
 
-These are hypotheses. No application code was changed. The 39 ms median prompt gap to Ghostty also warrants a larger sample before profiling the synchronous store and runtime initialization in [AppDelegate](../Sources/TerminalApp/AppDelegate.swift).
+These are profiling hypotheses. The benchmark cannot establish causation or isolate the cost of ten tabs.
 
 ## Reproduce
 
@@ -87,21 +101,25 @@ xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Release \
 scripts/bench/run.sh
 ```
 
-The default runs all six metric groups three times for Gastty alone, about two minutes here. The runner compiles a small Objective-C probe into its temporary directory. It needs no package installs, sudo, application instrumentation or app source. It writes raw trials, warm-up, versions, errors, machine details and per-metric statistics to `build/bench/<timestamp>/results.json` and a table to `results.md`. Use a fresh `--out` directory to keep each result.
+The default runs all six metric groups three times for Gastty alone, roughly two minutes here. The runner compiles a small Objective-C probe into its temporary directory. It needs no package installs, sudo, application instrumentation or app source. It writes raw trials, warm-up, versions, errors, machine details and per-metric statistics to `build/bench/<timestamp>/results.json` and a table to `results.md`. Use a fresh `--out` directory to keep each result.
 
 ```sh
-scripts/bench/run.sh --app all --runs 3 --layout windows --out build/comparison
+scripts/bench/run.sh --app gastty,ghostty --layout windows --runs 3 --out build/bench/pair
+scripts/bench/run.sh --app terminal,warp,cmux,wave --layout windows --runs 3 --out build/bench/others
+scripts/bench/run.sh --app gastty --metrics launch,throughput,idle --runs 1 --out build/bench/recheck
 scripts/bench/run.sh --app gastty,ghostty --metrics launch,throughput --runs 10
 scripts/bench/run.sh --app terminal --metrics idle,ten --layout tabs
 scripts/bench/run.sh --bundle-id com.mitchellh.ghostty --metrics launch
 /usr/bin/python3 -B scripts/bench/test_bench.py
 ```
 
+The runner warms each app once, even when launch timing is omitted. Use `--no-warmup` to skip this step. Set `--settle` in seconds to change the default five-second pause after launch, after opening the last session and after the scrollback flood.
+
 Presets are `gastty` (the Release product), `ghostty`, `iterm2`, `terminal`, `warp`, `cmux` and `wave`. `all` selects only existing presets under /Applications, Apple's system Terminal and the local Release product. Bundle ID alone uses Launch Services. Give a path as well to select an exact build, especially when two apps share an ID.
 
 ### Comparing a future Rust build
 
-Package it as a normal macOS .app with a bundle ID and executable. No benchmark API is required. Launching the executable must bring up one interactive zsh inheriting ZDOTDIR for the shell metrics. A build that ignores the environment can still provide window time. Run both builds with the same power source, display, window dimensions, scrollback policy, permissions, metric set and layout. Reverse order on a second pass and keep the original reports.
+Package it as a normal macOS .app with a bundle ID and executable. No benchmark API is required. Launching the executable must bring up one interactive zsh inheriting ZDOTDIR for the shell metrics. A build that ignores the environment can still provide window time. Setup in [presets.py](../scripts/bench/presets.py) is keyed by bundle ID. Give a new build a distinct ID to avoid the Gastty settings seed. Run both builds with the same power source, display, window dimensions, scrollback policy, permissions, metric set and layout. Reverse order on a second pass and keep the original reports.
 
 ```sh
 scripts/bench/run.sh --app gastty --runs 10 --layout windows --out build/swift
@@ -111,15 +129,16 @@ scripts/bench/run.sh --app /path/to/GasttyRust.app --bundle-id org.example.Gastt
 
 ### Isolation and cleanup
 
-The runner skips already-running bundle IDs to avoid redirecting a request into an existing session. Run it from a different host app. It spawns the exact executable directly, targets only that PID for keys and window capture, and never uses app-wide quit or kill-by-name. On completion, errors, Ctrl-C or SIGTERM, it terminates and waits for its own children. It tracks descendants before closing the GUI and checks process birth times before signaling leftover helpers. SIGKILL and system crashes cannot be handled.
+Run from a different host app. The runner skips running bundle IDs to avoid single-instance handoff. It launches each executable directly, targets that PID for key events and window capture, and never quits by app name. On completion, errors, Ctrl-C or SIGTERM, it snapshots descendants while its own GUI children are still alive, then terminates and waits for those children. It follows the process tree through inaccessible intermediates such as setuid `login`. A descendant must have a verified parent, the current UID and a start time at or after the launch. The runner rechecks its identity before signaling a leftover helper. SIGKILL and system crashes cannot be handled.
 
-Each launch gets a private working directory, HOME, CFFIXED_USER_HOME, XDG_CONFIG_HOME, ZDOTDIR and zsh startup files. The Gastty preset seeds only `hasCompletedOnboarding` in temporary Application Support. Wave gets a private Electron data path. The harness does not edit existing dotfiles, call `defaults write`, change permissions or install profiles. Temporary home variables do not virtualize macOS preferences services. During this run Terminal updated its last-start timestamp and cmux updated internal handle counters, launch identity and updater time in their own preferences domains. Gastty and Ghostty preference files were unchanged. Use a disposable macOS account when even normal app launch metadata must remain isolated. Apps with custom startup commands, restored sessions or first-run screens may need a temporary configuration or may only report a window time.
+Each launch gets a private working directory, HOME, CFFIXED_USER_HOME, XDG_CONFIG_HOME, TMPDIR, ZDOTDIR and zsh startup files. Gastty gets `hasCompletedOnboarding` in temporary Application Support. Wave gets a private Electron data path. The harness never writes to the user's preferences or dotfiles. macOS preference services can still supply saved frames and profiles, and the apps themselves can update normal launch metadata. Use a disposable macOS account if that matters. A restored session, custom command or first-run dialog may prevent the shell marker from appearing.
 
 ## What each sample measures
 
-- **Launch** starts just before spawning the executable. Every ~5 ms plus query time, Core Graphics looks for the PID's first on-screen layer-zero window with positive alpha and at least 160 × 100 points. This works without Accessibility or window titles. A splash screen can qualify. Separately, a temporary zsh `precmd` hook writes a PID-specific marker just before the first prompt. This can precede window visibility. Neither signal proves a glyph reached the display. The first launch is retained separately, caches are never flushed and there is no cold-start claim.
-- **Idle** allows 2 s to settle, then takes a 10 s delta of process user + system CPU time and package idle wakeups via `proc_pid_rusage`. CPU uses Mach timebase conversion, with 100% meaning one core. Package idle wakeups depend on other system activity and can be zero. RSS, physical footprint and `proc_pidinfo` thread count are sampled at the end. Counts cover only GUI PIDs, excluding shell, helpers and WindowServer. Multi-process renderers can be undercounted.
-- **Ten sessions** start clean. With key-posting access, `auto` sends PID-directed ⌘T and checks for a new prompt marker on each step. This assumes a US keyboard mapping and the app's standard new-tab shortcut. The markers prove shell starts, not UI layout. Without permission, `auto` uses ten independent GUI processes and sums counters. Use `--layout windows` to force the same test across hosts. A single-instance terminal may require tabs. Overlapping windows, focus and per-process overhead make this a different workload from tabs.
-- **Throughput** uses a private FIFO monitored by zsh's line editor. The shell times `/usr/bin/seq -f '%.0f' 1 1000000` and then `/bin/cat` of a deterministic 100 MiB file containing ASCII, UTF-8 and ANSI color. It writes exit status and elapsed time to a marker after each command. This includes producer cost and PTY backpressure. Final rendering may continue afterward. The zsh clock is wall time, so avoid clock adjustments.
-- **Scrollback** samples GUI RSS just before the sequence flood and again 2 s after it, before the mixed file. Growth is the paired difference per trial. Terminals may discard old lines. RSS can drop under memory pressure and is particularly noisy with ten processes. Physical footprint is the more stable idle comparison.
+- **Launch** starts just before spawning the executable. Every 5 ms plus query time, Core Graphics looks for that PID's first on-screen layer-zero window with positive alpha and at least 160 × 100 points. A splash screen can qualify. Separately, zsh publishes a PID-specific `precmd` marker before the first prompt. This can precede window visibility. Neither proves a glyph reached the display. Caches are never flushed.
+- **Geometry** comes from `CGWindowBounds` in points and a FIFO request for the live zsh `COLUMNS` and `LINES` after settling. When sampling idle work the runner waits until the sample ends so the request cannot disturb it. It records each GUI process in the ten-process test. In tabs mode it measures the window and primary shell only.
+- **Idle** uses a 10 s delta of user and system CPU time, interrupt wakeups and package idle wakeups via `proc_pid_rusage`. CPU uses Mach timebase conversion, with 100% meaning one core. Package idle wakeups depend on system-wide activity and can fall to zero. Physical footprint, RSS and `proc_pidinfo` thread count are sampled at the end. Only GUI processes count. This excludes shells, helpers and WindowServer, so apps with separate renderers can be undercounted.
+- **Ten sessions** start clean. With key-posting access, `auto` waits 300 ms, sends PID-directed ⌘T and checks for a new prompt marker on each step. This assumes a US keyboard mapping and the standard new-tab shortcut. The markers prove shell starts, but cannot verify UI layout. Without permission, `auto` launches ten independent GUI processes and sums counters. Use `--layout windows` to force this test. Overlap, focus and per-process overhead all affect the result. Single-instance apps may require `--layout tabs`.
+- **Throughput** starts Python's monotonic clock immediately before sending a FIFO command to zsh. The shell runs `/usr/bin/seq -f '%.0f' 1 1000000` or `/bin/cat` on a deterministic 100 MiB file containing ASCII, UTF-8 and ANSI color. After each payload zsh saves the tty settings, switches to raw mode without echo, sends DSR `ESC [ 5 n` and reads `ESC [ 0 n` from `/dev/tty` with a five-second timeout per read. It restores the tty and atomically renames a marker containing both exit codes. The clock stops when Python sees the marker, polling at 1 ms intervals. Missing or invalid replies and producer errors invalidate the sample. This includes formatting, PTY backpressure, terminal query handling and marker overhead. A reply confirms the query was processed. Drawing and presentation can continue afterward.
+- **Scrollback** samples GUI physical footprint (`ri_phys_footprint`) and RSS immediately before the sequence flood and again after its reply and settling delay, before the mixed file. Growth is the paired difference per trial. Terminals can discard old lines and RSS can fall under memory pressure.
 - **Experimental latency** requires macOS 14+ and existing Screen Recording permission. ScreenCaptureKit observes the target window only. Once the center is red, a PID-directed CGEvent for X triggers a zsh widget that turns the background blue. The stopwatch ends when the center 8 × 8 pixels of a 64 × 64 capture turn blue. No images are saved. Without event access, a FIFO triggers the same output and the metric is labeled `fifo_pixel_ms`. Only `key_pixel_ms` includes keyboard event delivery. Both include shell work, compositor timing, screenshot overhead and polling. Neither measures physical keypress to display scanout.
