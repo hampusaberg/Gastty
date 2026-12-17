@@ -73,6 +73,17 @@ final class GhosttyRuntime: ObservableObject {
             case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
                 let status = action.action.child_exited.exit_code
                 DispatchQueue.main.async { host.childExited(status) }
+                return host.connectionID != nil
+
+            case GHOSTTY_ACTION_SECURE_INPUT:
+                let mode = action.action.secure_input
+                guard mode == GHOSTTY_SECURE_INPUT_ON || mode == GHOSTTY_SECURE_INPUT_OFF else { return false }
+                let on = mode == GHOSTTY_SECURE_INPUT_ON
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { host.secureInputChanged(on: on) }
+                } else {
+                    DispatchQueue.main.async { host.secureInputChanged(on: on) }
+                }
                 return true
 
             case GHOSTTY_ACTION_NEW_SPLIT:

@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyKit
 
 /// Snapshot what was actually launched. Uploads use this route even if a
 /// title changes. Reconnect constructs an entirely new launch by UUID.
@@ -73,14 +74,58 @@ extension SurfaceHostView {
         owner.openConnection(target, replacing: self)
     }
 
+    func secureInputChanged(on: Bool) {
+        secureInput = on
+        if on { stopForSecureInput() }
+    }
+
+    private func stopForSecureInput() {
+        guard let session, session.broadcasting else { return }
+        session.broadcasting = false
+        let pane = session.activeSurface
+        let notice = NSTextField(labelWithString: "Broadcast stopped for secure input")
+        notice.drawsBackground = true
+        notice.backgroundColor = .windowBackgroundColor
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        pane.addSubview(notice)
+        NSLayoutConstraint.activate([
+            notice.centerXAnchor.constraint(equalTo: pane.centerXAnchor),
+            notice.topAnchor.constraint(equalTo: pane.topAnchor, constant: 8)
+        ])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak notice] in notice?.removeFromSuperview() }
+    }
+
+    // Ghostty polls termios every 200 ms and suspends polling on blur.
+    // Recheck its password heuristic at delivery, including unfocused peers.
+    // Never hold the slave open across events (it would delay PTY hangup).
+    private var safeToMirror: Bool {
+        guard !secureInput, let surface else { return false }
+        let name = ghostty_surface_tty_name(surface)
+        defer { ghostty_string_free(name) }
+        guard name.sentinel, let path = name.ptr else { return false }
+        let fd = open(path, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var mode = termios()
+        guard tcgetattr(fd, &mode) == 0 else { return false }
+        return mode.c_lflag & tcflag_t(ICANON | ECHO) != tcflag_t(ICANON)
+    }
+
     var broadcastPeers: [SurfaceHostView] {
         guard let session, session.broadcasting, session.owner?.tabBar.activeSession === session,
               session.activeSurface === self else { return [] }
-        return Broadcast.peers(of: self, in: session.rootNode.allLeaves(), window: { $0.window }, acceptsInput: { $0.acceptsInput })
+        let peers = Broadcast.peers(of: self, in: session.rootNode.allLeaves(), window: { $0.window },
+                                    acceptsInput: { $0.acceptsInput })
+        guard safeToMirror, peers.allSatisfy({ $0.safeToMirror }) else {
+            stopForSecureInput()
+            return []
+        }
+        return peers
     }
 
     @objc func toggleBroadcast(_ sender: Any?) {
-        session?.broadcasting.toggle()
+        guard let session, session.broadcasting || session.canBroadcast else { return }
+        session.broadcasting.toggle()
     }
 
     func showBroadcast(_ enabled: Bool) {

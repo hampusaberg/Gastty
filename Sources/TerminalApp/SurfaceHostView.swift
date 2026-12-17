@@ -34,6 +34,7 @@ final class SurfaceHostView: NSView {
     let launch: SSHLaunch?
     var disconnected = false
     var upload: UploadIndicator?
+    var secureInput = false
     var broadcastBadge: NSView?
     var acceptsInput: Bool { surface != nil && !disconnected }
 
@@ -232,6 +233,7 @@ final class SurfaceHostView: NSView {
         guard broadcastBadge != nil else { perform(action: "paste_from_clipboard"); return }
         guard let text = runtime.pasteboard.string(forType: .string), !text.isEmpty else { return }
         let peers = broadcastPeers
+        guard !peers.isEmpty else { return }
         let send = { [weak self] in
             guard let self, self.acceptsInput, self.broadcastBadge != nil, self.broadcastPeers == peers else { return }
             for pane in [self] + peers {
@@ -257,15 +259,14 @@ final class SurfaceHostView: NSView {
 extension SurfaceHostView: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(showSnippets(_:)):
+        case #selector(showSnippets(_:)), #selector(paste(_:)):
             return acceptsInput
         case #selector(reconnectSSH(_:)):
             return disconnected
         case #selector(toggleBroadcast(_:)):
             item.state = session?.broadcasting == true ? .on : .off
-            return session?.rootNode.allLeaves().filter { $0.acceptsInput }.count ?? 0 > 1
+            return session?.canBroadcast == true
         case #selector(copy(_:)),
-             #selector(paste(_:)),
              #selector(selectAll(_:)),
              #selector(zoomIn(_:)),
              #selector(zoomOut(_:)),

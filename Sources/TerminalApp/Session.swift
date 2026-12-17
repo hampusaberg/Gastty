@@ -10,6 +10,11 @@ final class Session {
 
     /// Root of the split tree. Single-pane sessions have a leaf root.
     var rootNode: SplitNode
+    var canBroadcast: Bool {
+        let panes = rootNode.allLeaves().filter { $0.acceptsInput }
+        return panes.count > 1 && !panes.contains(where: { $0.secureInput })
+    }
+
     var broadcasting = false {
         didSet {
             for host in rootNode.allLeaves() { host.showBroadcast(broadcasting && host.acceptsInput) }
