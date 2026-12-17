@@ -43,9 +43,9 @@ enum Enrollment: String, CaseIterable {
     // RFC 5280 AlgorithmIdentifier, SHA-256 with RSA/ECDSA or pure Ed25519.
     var signatureAlgorithm: Data {
         switch self {
-        case .rsa: return Data([48,13,6,9,42,134,72,134,247,13,1,1,11,5,0])
-        case .ecc: return Data([48,10,6,8,42,134,72,206,61,4,3,2])
-        case .ed: return Data([48,5,6,3,43,101,112])
+        case .rsa: return Data([48, 13, 6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 11, 5, 0])
+        case .ecc: return Data([48, 10, 6, 8, 42, 134, 72, 206, 61, 4, 3, 2])
+        case .ed: return Data([48, 5, 6, 3, 43, 101, 112])
         }
     }
 
@@ -59,7 +59,7 @@ enum Enrollment: String, CaseIterable {
             format.dateFormat = "yyMMddHHmmss'Z'"
             return der(23, Data(format.string(from: date).utf8))
         }
-        let subject = der(48, der(49, der(48, Data([6,3,85,4,3]) + der(12, Data("Gastty SSH".utf8)))))
+        let subject = der(48, der(49, der(48, Data([6, 3, 85, 4, 3]) + der(12, Data("Gastty SSH".utf8)))))
         let now = Date()
         let validity = der(48, time(now.addingTimeInterval(-300)) + time(now.addingTimeInterval(3650 * 86400)))
         let serial = der(2, Data([1]) + Data(UUID().uuidString.utf8.prefix(16)))

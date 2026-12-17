@@ -77,7 +77,7 @@ struct SSHPublicKey: Hashable {
 struct KeyIdentity: Identifiable, Hashable {
     let url: URL
     let key: SSHPublicKey
-    var selector: String? = nil
+    var selector: String?
     var id: String {
         url.deletingLastPathComponent().path == Self.directory.path ? url.lastPathComponent :
             url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent

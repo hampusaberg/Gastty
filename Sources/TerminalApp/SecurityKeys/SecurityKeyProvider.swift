@@ -136,8 +136,8 @@ struct YubiKeyProvider: SecurityKeyProvider {
             let info = key.deviceInfo
             let id = String(info.serialNumber)
             guard serial == nil || id == serial && id != "0" else { return }
-            let apps: [(Capability, String)] = [(.piv,"PIV"),(.fido2,"FIDO2"),(.otp,"OTP"),(.u2f,"U2F"),
-                                                (.openPGP,"OpenPGP"),(.oath,"OATH")]
+            let apps: [(Capability, String)] = [(.piv, "PIV"), (.fido2, "FIDO2"), (.otp, "OTP"), (.u2f, "U2F"),
+                                                (.openPGP, "OpenPGP"), (.oath, "OATH")]
             var device = KeyDevice(model: key.deviceName, serial: id, firmware: info.version.description,
                                    apps: apps.filter { info.config.isApplicationEnabled($0.0, over: .usb) }.map(\.1))
             var piv: PIVSession?

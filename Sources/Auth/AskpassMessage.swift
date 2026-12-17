@@ -40,7 +40,7 @@ struct AskpassMessage: Codable {
         if hint == "none" { return .notification }
         if hint == "confirm" || lower.contains("yes/no") { return .confirm }
         if lower.range(of: #"\bpin\b"#, options: .regularExpression) != nil { return .pin }
-        guard hint.isEmpty, !["passphrase","authenticator","token","touch"].contains(where: lower.contains) else {
+        guard hint.isEmpty, !["passphrase", "authenticator", "token", "touch"].contains(where: lower.contains) else {
             return .input
         }
         let matches = accounts.filter { name in

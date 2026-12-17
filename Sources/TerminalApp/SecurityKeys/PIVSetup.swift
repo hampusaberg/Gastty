@@ -71,12 +71,12 @@ extension KeyDevice {
             let type = try await session.managementType()
             guard type == .aes192 || type == .tripleDES else { throw YubiKeyProvider.changed }
             let random = Data((0..<24).map { _ in UInt8.random(in: 0...255) })
-            let protected = Data([0x88,26,0x89,24]) + random
+            let protected = Data([0x88, 26, 0x89, 24]) + random
             // Store and read back recovery data before rotating the factory key.
             try Task.checkCancellation()
             try await session.putObject(protected, objectId: PIV.ObjectId.pivmanProtected)
             guard try await session.object(PIV.ObjectId.pivmanProtected) == protected else { throw YubiKeyProvider.changed }
-            try await session.putObject(Data([0x80,3,0x81,1,2]), objectId: PIV.ObjectId.pivman)
+            try await session.putObject(Data([0x80, 3, 0x81, 1, 2]), objectId: PIV.ObjectId.pivman)
             try await session.setManagementKey(random, type: type, requiresTouch: false)
         case .generate(let type, let id):
             guard let target = slots.first(where: { $0.id == id }), canGenerate(type, in: target) else {
