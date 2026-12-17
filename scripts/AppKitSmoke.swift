@@ -968,9 +968,23 @@ struct Smoke {
 
         window.makeKeyAndOrderFront(nil)
         waitForWindow { window.isKeyWindow && host.presentation?.isFocused == true }
+        let closeItem = menu.first { $0.identifier?.rawValue == "closeActive" }!
+        func closeTitle() -> String {
+            closeItem.menu!.update()
+            return closeItem.title
+        }
+        precondition(bar.sessions.count == 1 && closeTitle() == "Close Window")
+        let spare = wc.addNewSession(title: "Spare")
+        precondition(closeTitle() == "Close Tab")
+        bar.remove(session: spare)
+        bar.setActive(session: session)
+        waitForWindow { window.firstResponder === host && host.presentation?.isFocused == true }
+        precondition(closeTitle() == "Close Window" && ShortcutRegistry.shared.entry(for: "closeActive")?.menuTitle == "Close")
         let beforeSplit = host.presentationCalls
         GhosttyRuntime.shared.performSplit(from: host, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT)
         let second = session.activeSurface
+        precondition(closeTitle() == "Close Pane")
+        precondition(PaletteSources.items(for: second, windows: [wc]).contains { $0.id == "command:closeActive" && $0.title == "Close Pane" })
         precondition(second !== host)
         precondition(host.presentationCalls == (beforeSplit.focus + 1, beforeSplit.visibility))
         precondition(second.presentationCalls == (1, 0), "New split should register focus once")

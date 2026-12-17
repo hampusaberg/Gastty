@@ -29,7 +29,11 @@ final class Session {
     }
 
     var activeSurface: SurfaceHostView {
-        didSet { if activeSurface !== oldValue { refreshPaneCues() } }
+        didSet {
+            guard activeSurface !== oldValue else { return }
+            refreshPaneCues()
+            if let paneTitle = activeSurface.paneTitle { showTitle(paneTitle) }
+        }
     }
 
     func refreshPaneCues() {
@@ -45,13 +49,16 @@ final class Session {
 
     var titleLocked: Bool = false
 
-    private var titleSequence: UInt64 = 0
+    func applyTitle(_ update: (text: String, sequence: UInt64), from host: SurfaceHostView) {
+        guard update.sequence > host.titleSequence else { return }
+        host.titleSequence = update.sequence
+        host.paneTitle = update.text
+        if host === activeSurface { showTitle(update.text) }
+    }
 
-    func applyTitle(_ update: (text: String, sequence: UInt64)) {
-        guard update.sequence > titleSequence else { return }
-        titleSequence = update.sequence
-        guard !titleLocked, title != update.text else { return }
-        title = update.text
+    private func showTitle(_ text: String) {
+        guard !titleLocked, title != text else { return }
+        title = text
         owner?.refreshSessionTitle(self)
     }
 
@@ -102,8 +109,8 @@ final class Session {
     }
 
     func toPersisted() -> PersistedSessionState {
-        let latest = rootNode.allLeaves().compactMap { $0.pendingMetadata?.title }.max { $0.sequence < $1.sequence }
-        let pending = latest.flatMap { !titleLocked && $0.sequence > titleSequence ? $0.text : nil }
+        let latest = activeSurface.pendingMetadata?.title
+        let pending = latest.flatMap { !titleLocked && $0.sequence > activeSurface.titleSequence ? $0.text : nil }
         return PersistedSessionState(
             title: pending ?? title,
             titleLocked: titleLocked,

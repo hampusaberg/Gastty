@@ -28,7 +28,7 @@ final class PendingOutput: Sendable {
             guard let batch = metadata.withLock({ $0.drain() }), let host, !host.closing else { return }
             if let directory = batch.directory { host.workingDirectory = directory }
             if batch.sawTitle { host.sampleForegroundAfterTitle() }
-            if let title = batch.title { host.session?.applyTitle(title) }
+            if let title = batch.title { host.session?.applyTitle(title, from: host) }
         }
     }
 

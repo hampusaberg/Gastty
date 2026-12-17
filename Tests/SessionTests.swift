@@ -18,6 +18,8 @@ final class SurfaceHostView: NSView {
     private(set) var showsBroadcast = false
     func showBroadcast(_ enabled: Bool) { showsBroadcast = enabled }
     private(set) var paneCue = PaneCue.none
+    var paneTitle: String?
+    var titleSequence: UInt64 = 0
     func applyPaneCue(_ cue: PaneCue) { paneCue = cue }
     var commandStatus: CommandStatus?
     var agent: CodingAgent? { didSet { onAgentUpdate?() } }

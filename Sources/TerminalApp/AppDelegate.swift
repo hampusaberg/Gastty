@@ -896,6 +896,11 @@ extension AppDelegate: NSMenuItemValidation {
             guard let window = focusedWindow, window.attachedSheet == nil, !window.isSheet else { return false }
             return window.windowController is TerminalWindowController || window is CommandPalette
         }
+        if item.action == #selector(closeActiveSession(_:)) {
+            let onboarding = onboardingWindow?.window.map { $0.isKeyWindow || $0.attachedSheet?.isKeyWindow == true } == true
+            let target = onboarding ? nil : currentTerminalController()?.closeTarget
+            item.title = target?.title ?? ShortcutRegistry.shared.entry(for: "closeActive")?.menuTitle ?? "Close"
+        }
         if item.action == #selector(toggleTabLayout(_:)) {
             item.state = SettingsStore.shared.settings.tabLayout == .sidebar ? .on : .off
         }

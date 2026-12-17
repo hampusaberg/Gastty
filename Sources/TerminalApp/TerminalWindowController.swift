@@ -222,6 +222,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         }
     }
 
+    var closeTarget: CloseTarget? {
+        guard let active = tabBar.activeSession else { return nil }
+        return CloseTarget(paneCount: active.rootNode.allLeaves().count, tabCount: tabBar.count)
+    }
+
     func activateTab(at index: Int) { tabBar.activate(index: index) }
     var sessionCount: Int { tabBar.count }
 

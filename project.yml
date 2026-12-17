@@ -142,6 +142,7 @@ targets:
       - Sources/TerminalApp/TabBar/TabItemView.swift
       - Sources/TerminalApp/TabBar/TabStrip.swift
       - Sources/TerminalApp/Session.swift
+      - Sources/TerminalApp/CloseTarget.swift
       - Sources/TerminalApp/SecureKeyboard.swift
       - Sources/TerminalApp/Settings/ShortcutRegistry.swift
       - Sources/TerminalApp/Settings/ShortcutConflictDetector.swift
