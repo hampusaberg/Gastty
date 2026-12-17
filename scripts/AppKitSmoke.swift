@@ -309,6 +309,11 @@ struct Smoke {
         }
 
         do {
+            // Programmatic sheet dismissal can leave no key window, so restore it first.
+            if !app.isActive { app.activate(ignoringOtherApps: true) }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(host)
+            waitForWindow { window.isKeyWindow && window.firstResponder === host }
             precondition(delegate.palette == nil && delegate.quickTerminal == nil)
             let command = menu.first { $0.title == "Command Palette…" }!
             precondition(command.keyEquivalent == "p" && command.keyEquivalentModifierMask.contains([.command, .shift]))
@@ -564,7 +569,9 @@ struct Smoke {
                 let item = descendants(tabs).compactMap { $0 as? TabItemView }.first { $0.session === fixture }!
                 demoWindow.contentView!.layoutSubtreeIfNeeded()
                 item.scrollToVisible(item.bounds)
-                precondition(item.frame.width == TabStripMetrics.minimum && item.visibleRect.width == item.bounds.width)
+                let tabClip = item.enclosingScrollView!.contentView
+                precondition(item.frame.width == TabStripMetrics.minimum
+                             && tabClip.convert(item.bounds, from: item).intersection(tabClip.bounds).width == item.bounds.width)
                 precondition(item.toolTip?.contains("Needs attention") == true)
                 screenshot(demoWindow, name: "indicators-minimum")
                 tabs.applyContrast(true)
@@ -855,8 +862,10 @@ struct Smoke {
         let clip = bar.subviews.compactMap { $0 as? NSScrollView }.first!.contentView
         clip.scroll(to: NSPoint(x: 90, y: 0))
         precondition(clip.bounds.minX > 0)
-        let visibleTabs = tabs().filter { !$0.visibleRect.isEmpty }
-        precondition(!visibleTabs.isEmpty && visibleTabs.allSatisfy { $0.visibleRect.width == $0.bounds.width })
+        // visibleRect isn't clipped to a view's own bounds when clipsToBounds is false.
+        func shown(_ tab: TabItemView) -> NSRect { clip.convert(tab.bounds, from: tab).intersection(clip.bounds) }
+        let visibleTabs = tabs().filter { !shown($0).isEmpty }
+        precondition(!visibleTabs.isEmpty && visibleTabs.allSatisfy { shown($0).width == $0.bounds.width })
         let regrab = tabs().first { $0.session === bar.sessions[2] }!
         let start = regrab.convert(regrab.bounds, to: bar)
         bar.beginDrag(regrab, mouseLocationInWindow: .zero)
