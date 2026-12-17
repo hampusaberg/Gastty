@@ -197,8 +197,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quickTerminal?.syncSurfacePresentation()
     }
 
+    private static let panelFocusNotifications = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification]
+
     private func observePanelFocus(_ panel: NSPanel) {
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+        for name in Self.panelFocusNotifications {
             NotificationCenter.default.addObserver(self, selector: #selector(panelFocusChanged(_:)), name: name, object: panel)
         }
     }
@@ -815,6 +817,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let window = notification.object as? NSWindow else { return }
         if palette?.parent === window { palette?.dismiss(restore: false) }
         if window === quickTerminal?.window {
+            for name in Self.panelFocusNotifications {
+                NotificationCenter.default.removeObserver(self, name: name, object: window)
+            }
             quickTerminal = nil
             syncAppFocus()
             terminateIfIdle()
