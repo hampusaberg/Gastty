@@ -14,9 +14,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var appearanceObservation: NSKeyValueObservation?
     private var controllers: [TerminalWindowController] = []
+    private(set) var palette: CommandPalette?
     private(set) var quickTerminal: TerminalWindowController?
     private var connectionsWindow: ConnectionsWindowController?
     private var securityKeysWindow: SecurityKeysWindow?
+    private weak var quickConnectOwner: TerminalWindowController?
     private var quickConnectPanel: QuickConnectPanel?
     private var settingsWindow: SettingsWindowController?
     private var onboardingWindow: OnboardingWindowController?
@@ -306,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if quickTerminal == nil {
             quickTerminal = TerminalWindowController(runtime: .shared, panel: QuickTerminalPanel())
         }
+        if palette?.isVisible == true { palette?.dismiss() }
         (quickTerminal?.window as? QuickTerminalPanel)?.toggle()
     }
 
@@ -520,6 +523,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    @objc func showCommandPalette(_ sender: Any?) {
+        conflictDetector.noteActionFired(for: "commandPalette")
+        if let palette, palette.isVisible {
+            palette.dismiss()
+            return
+        }
+        guard let controller = NSApp.keyWindow?.windowController as? TerminalWindowController,
+              let host = controller.tabBar.activeSession?.activeSurface, let window = controller.window,
+              window.attachedSheet == nil, host.window === window else { return }
+        window.makeFirstResponder(host)
+        if palette == nil { palette = CommandPalette() }
+        var windows = controllers
+        if let quickTerminal { windows.append(quickTerminal) }
+        palette?.present(over: host, items: PaletteSources.items(for: host, windows: windows))
+    }
+
+    @objc private func changeTheme(_ sender: Any?) {
+        conflictDetector.noteActionFired(for: "chooseTheme")
+        showSettings(sender)
+        settingsWindow?.chooseTheme()
+    }
+
     @objc func showSettings(_ sender: Any?) {
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController()
@@ -645,6 +670,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// otherwise close the tab. If it was the last tab, the window closes too.
     @objc func closeActiveSession(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "closeActive")
+        if palette?.isKeyWindow == true {
+            palette?.dismiss()
+            return
+        }
         if let controller = currentTerminalController() {
             controller.closeActivePaneOrTab()
         } else {
@@ -699,10 +728,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showQuickConnect(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "quickConnect")
+        quickConnectOwner = NSApp.keyWindow?.windowController as? TerminalWindowController
         if quickConnectPanel == nil {
             quickConnectPanel = QuickConnectPanel(
                 onPick: { [weak self] connection in
-                    self?.openConnection(connection)
+                    if let owner = self?.quickConnectOwner, let panel = owner.window as? QuickTerminalPanel {
+                        panel.reveal()
+                        owner.openConnection(connection)
+                    } else {
+                        self?.openConnection(connection)
+                    }
                 },
                 onManageConnections: { [weak self] in
                     self?.showConnectionsWindow(nil)
@@ -728,7 +763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         conflictDetector.noteActionFired(for: "resetTerminal")
         guard let controller = currentTerminalController(),
               let host = controller.tabBar.activeSession?.activeSurface,
-              host.acceptsInput, let surface = host.surface else { return }
+              host.acceptsInput, !host.requestsSecureInput, let surface = host.surface else { return }
         let bytes = "reset\n"
         bytes.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(strlen(ptr)))
@@ -748,6 +783,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func terminalWindowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        if palette?.parent === window { palette?.dismiss(restore: false) }
         if window === quickTerminal?.window {
             quickTerminal = nil
             terminateIfIdle()
@@ -805,6 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = menu.addItem(withTitle: entry.menuTitle,
                                 action: action,
                                 keyEquivalent: binding.key)
+        item.identifier = NSUserInterfaceItemIdentifier(id)
         item.keyEquivalentModifierMask = binding.mods.eventFlags
         item.target = entry.usesResponderChain ? nil : self
         return item
@@ -892,6 +929,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // ---- View
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
+        addRegistryItem(to: viewMenu, id: "commandPalette", action: #selector(showCommandPalette(_:)))
+        addRegistryItem(to: viewMenu, id: "chooseTheme", action: #selector(changeTheme(_:)))
         // Carbon owns the global equivalent, even when Gastty isn't active.
         let quick = viewMenu.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminal(_:)),
                                      keyEquivalent: "")
@@ -909,6 +948,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "zoomReset",
                         action: #selector(SurfaceHostView.zoomReset(_:)))
         viewMenu.addItem(.separator())
+        addRegistryItem(to: viewMenu, id: "splitRight", action: #selector(SurfaceHostView.splitRight(_:)))
+        addRegistryItem(to: viewMenu, id: "splitDown", action: #selector(SurfaceHostView.splitDown(_:)))
         addRegistryItem(to: viewMenu, id: "toggleSplitZoom",
                         action: #selector(SurfaceHostView.toggleSplitZoom(_:)))
         addRegistryItem(to: viewMenu, id: "equalizeSplits",
@@ -991,9 +1032,12 @@ extension AppDelegate: NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(showCommandPalette(_:)) {
+            return NSApp.keyWindow?.windowController is TerminalWindowController || NSApp.keyWindow is CommandPalette
+        }
         if item.action == #selector(resetActiveTerminal(_:)) {
             guard let host = currentTerminalController()?.tabBar.activeSession?.activeSurface else { return false }
-            return host.acceptsInput
+            return host.acceptsInput && !host.requestsSecureInput
         }
         if item.action == #selector(toggleSecureKeyboard(_:)) {
             let keyboard = SecureKeyboard.shared

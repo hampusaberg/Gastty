@@ -302,6 +302,49 @@ struct Smoke {
             [view] + view.subviews.flatMap(descendants)
         }
 
+        do {
+            precondition(delegate.palette == nil && delegate.quickTerminal == nil)
+            let command = menu.first { $0.title == "Command Palette…" }!
+            precondition(command.keyEquivalent == "p" && command.keyEquivalentModifierMask.contains([.command, .shift]))
+            precondition(app.sendAction(command.action!, to: command.target, from: command))
+            let palette = delegate.palette!
+            waitForWindow { palette.isKeyWindow && palette.firstResponder is NSTextView }
+            precondition(palette.parent === window && host.presentation?.isFocused == false)
+            delegate.showCommandPalette(nil)
+            waitForWindow { window.firstResponder === host && host.presentation?.isFocused == true }
+
+            delegate.toggleQuickTerminal(nil)
+            let quick = delegate.quickTerminal!
+            let panel = quick.window as! QuickTerminalPanel
+            let shell = quick.tabBar.activeSession!.activeSurface
+            waitForWindow(quick) { panel.isKeyWindow && shell.presentation?.isFocused == true && panel.alphaValue == 1 }
+            let original = shell.surface!
+            let calls = shell.presentationCalls.visibility
+            delegate.toggleQuickTerminal(nil)
+            waitForWindow(quick) { !panel.isVisible && shell.presentation?.isVisible == false }
+            precondition(shell.presentation?.isFocused == false && shell.presentationCalls.visibility > calls)
+            delegate.toggleQuickTerminal(nil)
+            waitForWindow(quick) { shell.presentation?.isFocused == true }
+            precondition(shell.surface == original && delegate.quickTerminal === quick)
+
+            delegate.showCommandPalette(nil)
+            waitForWindow(quick) { palette.isKeyWindow && palette.parent === panel }
+            let field = descendants(palette.contentView!).compactMap { $0 as? NSSearchField }.first!
+            field.stringValue = "> Split Right"
+            palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            palette.runSelected()
+            waitForWindow(quick) { quick.tabBar.activeSession?.rootNode.allLeaves().count == 2 }
+            precondition(!palette.isVisible && panel.isKeyWindow && window.firstResponder === host)
+            let newPane = quick.tabBar.activeSession!.activeSurface
+            precondition(newPane !== shell && panel.firstResponder === newPane)
+            GhosttyRuntime.shared.handleSurfaceClose(newPane)
+            GhosttyRuntime.shared.handleSurfaceClose(shell)
+            waitForWindow { delegate.quickTerminal == nil }
+            window.makeKeyAndOrderFront(nil)
+            waitForWindow { host.presentation?.isFocused == true }
+            print("Palette focus, menu routing, Quick Terminal hide, resume and exit passed")
+        }
+
         // Exercise the real PTY, read-only binding and shell integration in a
         // separate window. Everything runs in the smoke script's private home.
         do {
@@ -339,6 +382,8 @@ struct Smoke {
             locked.toggleReadOnly(nil)
             waitForWindow(demo) { locked.isReadOnly }
             precondition(!locked.validateMenuItem(menu.first { $0.title == "Paste" }!))
+            let lockedItems = PaletteSources.items(for: locked, windows: [demo])
+            precondition(!lockedItems.contains { $0.source == .snippet || $0.title == "Snippets…" || $0.title == "Paste" })
             for title in ["Jump to Previous Prompt", "Jump to Next Prompt", "Select Command Output…"] {
                 precondition(locked.validateMenuItem(menu.first { $0.title == title }!))
             }
