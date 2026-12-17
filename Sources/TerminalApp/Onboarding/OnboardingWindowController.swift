@@ -26,9 +26,12 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         // current preview alive on screen, never retain a closed controller.
         weak var previewed: TerminalWindowController?
         flow = OnboardingFlow(store: .shared, registry: .shared, dark: dark) { layout, density in
-            let front = NSApp.orderedWindows.lazy.compactMap { window in
-                window.isVisible ? window.windowController as? TerminalWindowController : nil
-            }.first
+            let target = OnboardingFlow.previewTarget(
+                in: NSApp.orderedWindows,
+                isVisibleTerminal: { $0.isVisible && !$0.isMiniaturized && $0.windowController is TerminalWindowController },
+                isQuickTerminal: { $0 is QuickTerminalPanel }
+            )
+            let front = target?.windowController as? TerminalWindowController
             if previewed !== front {
                 let saved = SettingsStore.shared.settings
                 previewed?.applyLayout(saved.tabLayout, density: saved.sidebarRowDensity)
@@ -59,16 +62,24 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         for name in [ShortcutRegistry.changedNotification, SettingsStore.quickTerminalChanged] {
             NotificationCenter.default.addObserver(self, selector: #selector(shortcutsChanged), name: name, object: nil)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
+                                               name: SettingsStore.changedNotification, object: SettingsStore.shared)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func windowWillClose(_ notification: Notification) {
-        for name in [ShortcutRegistry.changedNotification, SettingsStore.quickTerminalChanged] {
+    isolated deinit { removeObservers() }
+
+    private func removeObservers() {
+        for name in [ShortcutRegistry.changedNotification, SettingsStore.quickTerminalChanged, SettingsStore.changedNotification] {
             NotificationCenter.default.removeObserver(self, name: name, object: nil)
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self,
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        removeObservers()
         illustrations.forEach { $0.stop() }
         if !flow.finished {
             flow.navigate(.cancel)
@@ -86,6 +97,12 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func shortcutsChanged() {
         if !flow.finished && flow.step != .appearance && flow.step != .welcome { renderCurrentStep() }
+    }
+
+    @objc private func settingsChanged() {
+        guard flow.step == .layout, !flow.finished, !flow.hasLayoutDraft else { return }
+        refreshLayoutControls()
+        if densityControl?.selectedSegment != densitySegment { refreshDensityPreview() }
     }
 
     private func updateMotion() {
@@ -290,12 +307,11 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
                              color: .secondaryLabelColor)
         let top = TourIllustration(.top, description: "Compact tabs share a row with window controls.")
         let sidebar = makeSidebarPreview()
+        illustrations = [top, sidebar]
         let topChoice = NSButton(radioButtonWithTitle: "Top tabs", target: self, action: #selector(changeLayout(_:)))
         let sideChoice = NSButton(radioButtonWithTitle: "Sidebar", target: self, action: #selector(changeLayout(_:)))
         topButton = topChoice
         sidebarButton = sideChoice
-        topChoice.state = flow.layout == .top ? .on : .off
-        sideChoice.state = flow.layout == .sidebar ? .on : .off
         top.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(chooseTop)))
         let choices = NSGridView(views: [[top, sidebar], [topChoice, sideChoice]])
         layoutGrid = choices
@@ -305,11 +321,11 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let rows = NSSegmentedControl(labels: ["Rich", "Minimal"], trackingMode: .selectOne,
                                       target: self, action: #selector(changeDensity(_:)))
         rows.setAccessibilityLabel("Sidebar rows")
-        rows.selectedSegment = flow.density == .rich ? 0 : 1
-        rows.isEnabled = flow.layout == .sidebar
+        rows.selectedSegment = densitySegment
         densityControl = rows
         let description = label(rowHint, size: 13)
         rowDescription = description
+        refreshLayoutControls()
         let controls = NSStackView(views: [rows, description])
         controls.spacing = 14
         let menu = flow.label("View → Use Tab Sidebar", "toggleTabLayout")
@@ -333,15 +349,31 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     private func selectLayout(_ layout: LayoutPreference) {
         flow.choose(layout, density: flow.density)
-        topButton?.state = layout == .top ? .on : .off
-        sidebarButton?.state = layout == .sidebar ? .on : .off
-        densityControl?.isEnabled = layout == .sidebar
+        refreshLayoutControls()
     }
+
+    private func refreshLayoutControls() {
+        let sidebar = flow.layout == .sidebar
+        topButton?.state = sidebar ? .off : .on
+        sidebarButton?.state = sidebar ? .on : .off
+        densityControl?.isEnabled = sidebar
+        rowDescription?.textColor = sidebar ? .labelColor : .secondaryLabelColor
+    }
+
+    private var densitySegment: Int { flow.density == .rich ? 0 : 1 }
 
     @objc private func changeDensity(_ sender: NSSegmentedControl) {
         flow.choose(.sidebar, density: sender.selectedSegment == 0 ? .rich : .minimal)
+        refreshDensityPreview()
+    }
+
+    private func refreshDensityPreview() {
+        guard let layoutGrid, let top = illustrations.first else { return }
+        densityControl?.selectedSegment = densitySegment
         rowDescription?.stringValue = rowHint
-        layoutGrid?.cell(atColumnIndex: 1, rowIndex: 0).contentView = makeSidebarPreview()
+        let sidebar = makeSidebarPreview()
+        layoutGrid.cell(atColumnIndex: 1, rowIndex: 0).contentView = sidebar
+        illustrations = [top, sidebar]
     }
 
     private func makeDemoStep() -> NSView {

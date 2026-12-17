@@ -20,6 +20,7 @@ final class OnboardingFlow {
     private(set) var finished = false
     private var draftLayout: LayoutPreference?
     private var draftDensity: SidebarRowDensity?
+    var hasLayoutDraft: Bool { draftLayout != nil }
     var layout: LayoutPreference { draftLayout ?? store.settings.tabLayout }
     var density: SidebarRowDensity { draftDensity ?? store.settings.sidebarRowDensity }
     var theme: String
@@ -40,6 +41,18 @@ final class OnboardingFlow {
     }
 
     var firstRun: Bool { !saved.hasCompletedOnboarding }
+
+    /// Quick Terminal floats above regular windows even when the user is
+    /// working in a regular terminal. Preserve front-to-back order within each kind.
+    static func previewTarget<Window>(in windows: [Window], isVisibleTerminal: (Window) -> Bool,
+                                      isQuickTerminal: (Window) -> Bool) -> Window? {
+        var fallback: Window?
+        for window in windows where isVisibleTerminal(window) {
+            if !isQuickTerminal(window) { return window }
+            if fallback == nil { fallback = window }
+        }
+        return fallback
+    }
 
     func choose(_ layout: LayoutPreference, density: SidebarRowDensity) {
         guard step == .layout, !finished else { return }

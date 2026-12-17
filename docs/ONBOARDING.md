@@ -6,7 +6,7 @@ On first launch, Gastty shows an eight-step tour before opening or restoring you
 
 Choose **Top tabs** for a compact strip or **Sidebar** for a vertical list. Select **Rich** to see a folder or saved SSH host under each title, or **Minimal** to fit more rows. Gastty starts with Top tabs and remembers Rich as the default sidebar style.
 
-The two illustrations work with no terminal open. With a terminal open, move the tour aside and try each option. Only the frontmost terminal previews the choice. **Back** keeps the draft. Finishing applies the layout and row style together to every window. **Skip**, Escape and the close button discard the draft and restore the saved layout. Each exit completes first launch.
+The two illustrations work with no terminal open. With a terminal open, move the tour aside and try each option. The frontmost visible regular terminal previews the choice. Quick Terminal previews it when no regular terminal is visible. Until you pick a layout or row style, the controls follow changes made in Settings or the View menu. **Back** keeps the draft. Finishing applies the layout and row style together to every window. **Skip**, Escape and the close button discard the draft and restore the saved layout. Each exit completes first launch.
 
 To switch later, use **View → Use Tab Sidebar** (⌥⌘S) or **Settings → Appearance**, where you can also change the row style. See [Tab layouts](LAYOUT.md) for narrow windows and Quick Terminal.
 

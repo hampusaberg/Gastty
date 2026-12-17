@@ -2,9 +2,85 @@ import XCTest
 
 final class OnboardingFlowTests: XCTestCase {
     private var changes: [AppSettings] = []
+    private var layoutOnly: [Bool?] = []
 
     @objc private func recordChange(_ note: Notification) {
+        layoutOnly.append(note.userInfo?[SettingsStore.layoutOnlyKey] as? Bool)
         if let store = note.object as? SettingsStore { changes.append(store.settings) }
+    }
+
+    @MainActor
+    func testPreviewPrefersFrontRegularTerminalWithQuickTerminalFallback() {
+        enum Window { case tour, quick, hidden, front, back }
+        func target(_ windows: [Window]) -> Window? {
+            OnboardingFlow.previewTarget(in: windows, isVisibleTerminal: { $0 != .tour && $0 != .hidden },
+                                         isQuickTerminal: { $0 == .quick })
+        }
+        XCTAssertEqual(target([.quick, .tour, .hidden, .front, .back]), .front)
+        XCTAssertEqual(target([.back, .quick, .front]), .back)
+        XCTAssertEqual(target([.tour, .hidden, .quick]), .quick)
+        XCTAssertNil(target([.tour, .hidden]))
+        XCTAssertNil(target([]))
+    }
+
+    @MainActor
+    func testChooseRequiresActiveLayoutStep() {
+        let store = SettingsStore(inMemory: AppSettings())
+        var previews: [LayoutPreference] = []
+        let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: false) {
+            layout, _ in previews.append(layout)
+        }
+        flow.choose(.sidebar, density: .minimal)
+        XCTAssertFalse(flow.hasLayoutDraft)
+        XCTAssertTrue(previews.isEmpty)
+        flow.navigate(.next)
+        flow.choose(.sidebar, density: .minimal)
+        flow.navigate(.next)
+        flow.choose(.top, density: .rich)
+        XCTAssertEqual(flow.layout, .sidebar)
+        XCTAssertEqual(flow.density, .minimal)
+        flow.navigate(.back)
+        flow.navigate(.cancel)
+        flow.choose(.top, density: .rich)
+        XCTAssertEqual(flow.layout, .sidebar)
+        XCTAssertEqual(flow.density, .minimal)
+        XCTAssertEqual(previews, [.sidebar, .top])
+    }
+
+    @MainActor
+    func testLiveSettingsBeforeDraftAndRestorationAfterExternalChange() {
+        for action in [OnboardingFlow.Action.cancel, .skip] {
+            var initial = AppSettings()
+            initial.hasCompletedOnboarding = true
+            let store = SettingsStore(inMemory: initial)
+            var previews: [String] = []
+            let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: true) {
+                previews.append($0.rawValue + "-" + $1.rawValue)
+            }
+            flow.navigate(.next)
+            store.update { $0.tabLayout = .sidebar }
+            XCTAssertFalse(flow.hasLayoutDraft)
+            XCTAssertEqual(flow.layout, .sidebar)
+            flow.choose(.top, density: .rich)
+            store.update { $0.sidebarRowDensity = .minimal }
+            XCTAssertTrue(flow.hasLayoutDraft)
+            XCTAssertEqual(flow.layout, .top)
+            XCTAssertEqual(flow.density, .rich)
+            let current = store.settings
+            flow.navigate(action)
+            XCTAssertEqual(store.settings, current)
+            XCTAssertEqual(previews, ["top-rich", "sidebar-minimal"])
+        }
+    }
+
+    @MainActor
+    func testFinishingOnDemoDisablesMotion() {
+        let flow = OnboardingFlow(store: SettingsStore(inMemory: AppSettings()),
+                                  registry: ShortcutRegistry(overrides: [:]), dark: true) { _, _ in }
+        for _ in 0..<OnboardingFlow.Step.ssh.rawValue { flow.navigate(.next) }
+        XCTAssertTrue(flow.shouldAnimate(reduceMotion: false, visible: true))
+        flow.navigate(.skip)
+        XCTAssertFalse(flow.shouldAnimate(reduceMotion: false, visible: true))
     }
 
     @MainActor
@@ -77,7 +153,52 @@ final class OnboardingFlowTests: XCTestCase {
         expected.tabLayout = .sidebar
         expected.sidebarRowDensity = .minimal
         XCTAssertEqual(changes, [expected])
+        XCTAssertEqual(layoutOnly, [true])
         XCTAssertTrue(flow.finished)
+    }
+
+    @MainActor
+    func testCombinedLayoutAndAppearanceChangesRequireReload() {
+        let edits: [(OnboardingFlow) -> Void] = [
+            { $0.theme = "Nord" }, { $0.opacity = 0.6 }, { $0.blur = .strong },
+        ]
+        for edit in edits {
+            var initial = AppSettings()
+            initial.hasCompletedOnboarding = true
+            let store = SettingsStore(inMemory: initial)
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(recordChange(_:)), name: SettingsStore.changedNotification, object: store)
+            defer { center.removeObserver(self, name: SettingsStore.changedNotification, object: store) }
+            let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: true) { _, _ in }
+            flow.navigate(.next)
+            flow.choose(.sidebar, density: .minimal)
+            flow.navigate(.next)
+            edit(flow)
+            for _ in OnboardingFlow.Step.allCases { flow.navigate(.next) }
+        }
+        XCTAssertEqual(layoutOnly, [false, false, false])
+        XCTAssertTrue(changes.allSatisfy { $0.tabLayout == .sidebar && $0.sidebarRowDensity == .minimal })
+    }
+
+    @MainActor
+    func testSingleThemeChangesAndClearsOnReplay() {
+        var initial = AppSettings()
+        initial.hasCompletedOnboarding = true
+        let store = SettingsStore(inMemory: initial)
+        func replay() -> OnboardingFlow {
+            OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: true) { _, _ in }
+        }
+        for choice in ["Nord", ""] {
+            let flow = replay()
+            XCTAssertEqual(flow.themeKey, \.theme)
+            flow.theme = choice
+            for _ in OnboardingFlow.Step.allCases { flow.navigate(.next) }
+            var expected = initial
+            expected.theme = choice
+            XCTAssertEqual(store.settings, expected)
+            XCTAssertEqual(replay().theme, choice)
+        }
+        XCTAssertTrue(store.settings.renderTheme().isEmpty)
     }
 
     @MainActor
