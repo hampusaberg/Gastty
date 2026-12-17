@@ -554,7 +554,7 @@ struct Smoke {
         let fresh = app.orderedWindows.first { $0 !== window && $0.windowController is TerminalWindowController }!
         let controller = fresh.windowController as! TerminalWindowController
         let initial = controller.tabBar.activeSession!.activeSurface
-        let commandPane = controller.addNewSession(command: "env /bin/sleep 10").activeSurface
+        let commandPane = controller.addNewSession(command: "env /bin/sleep 30").activeSurface
         waitForWindow(controller) { commandPane.presentation?.isFocused == true }
         precondition(commandPane.presentationCalls == (1, 0))
         precondition(initial.presentation?.isVisible == false && initial.presentation?.isFocused == false)
@@ -565,5 +565,27 @@ struct Smoke {
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         precondition(AppPersistence.load()?.windows.count == 2)
         print("Hidden window snapshot and closed window removal passed")
+
+        controller.activateTab(at: 0)
+        waitForWindow(controller) { ghostty_surface_needs_confirm_quit(commandPane.surface!) }
+        func requestClose(choosing action: String) {
+            fresh.makeKeyAndOrderFront(nil)
+            fresh.performClose(nil)
+            waitForWindow(controller) { fresh.attachedSheet?.isKeyWindow == true }
+            let buttons = descendants(fresh.attachedSheet!.contentView!).compactMap { $0 as? NSButton }
+            buttons.first { $0.title == action }!.performClick(nil)
+        }
+        requestClose(choosing: "Cancel")
+        waitForWindow(controller) { fresh.attachedSheet == nil }
+        precondition(fresh.isVisible && controller.sessionCount == 2)
+        requestClose(choosing: "Close")
+        waitForWindow(controller) { !fresh.isVisible && fresh.attachedSheet == nil }
+        print("Window close checked a background process and honored cancel and confirm")
+
+        window.close()
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        let saved = AppPersistence.load()!
+        precondition(saved.windows.count == 1 && saved.windows[0].sessions.count == 1)
+        print("Closing the last window preserved the layout through termination")
     }
 }

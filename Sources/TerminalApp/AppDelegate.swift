@@ -1,7 +1,7 @@
 import AppKit
 import GhosttyKit
-import UserNotifications
 import Sparkle
+import UserNotifications
 
 /// Owns the macOS application lifecycle: builds the menu bar, opens the first
 /// window on launch, and brokers actions like new-window / new-tab / close.
@@ -362,7 +362,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return "• \(c.menuTitle) (was \(original)) — macOS App Shortcuts has remapped it."
             case .eventTapInterception:
-                return "• \(c.menuTitle) (\(original)) — something else is intercepting this keypress. Likely a keyboard utility like Karabiner-Elements, Raycast, BetterTouchTool, or Shortcat."
+                return "• \(c.menuTitle) (\(original)) — something else is intercepting this keypress. "
+                    + "Likely a keyboard utility like Karabiner-Elements, Raycast, BetterTouchTool, or Shortcat."
             }
         }
         return lines.joined(separator: "\n\n") + "\n\nYou can also reassign these shortcuts under Gastty Settings → Keyboard."
@@ -514,7 +515,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ConnectionStore.shared.flushPending()
         // Snapshot tabs / splits / cwds so the next launch can rebuild
         // them. Saved to `state.json` in our App Support folder.
-        AppPersistence.save(snapshotState())
+        // The last window may already have saved its layout in willClose.
+        if !controllers.isEmpty { AppPersistence.save(snapshotState()) }
     }
 
     private func snapshotState() -> PersistedAppState {
@@ -674,6 +676,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func terminalWindowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               let index = controllers.firstIndex(where: { $0.window === window }) else { return }
+        if controllers.count == 1 { AppPersistence.save(snapshotState()) }
         controllers.remove(at: index)
         guard controllers.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
