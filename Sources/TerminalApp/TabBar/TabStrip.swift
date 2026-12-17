@@ -30,13 +30,14 @@ final class TabScrollView: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
         guard clip.stride > 0 else { super.scrollWheel(with: event); return }
         let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
-        if event.phase == .began || delta * accumulated < 0 { accumulated = 0 }
+        if event.phase == .began || delta * accumulated > 0 { accumulated = 0 }
         accumulated -= delta
         let threshold = event.hasPreciseScrollingDeltas ? clip.stride / 2 : 1
         let steps = (accumulated / threshold).rounded(.towardZero)
         guard steps != 0 else { return }
         accumulated -= threshold * steps
-        clip.scroll(to: NSPoint(x: clip.bounds.minX + steps * clip.stride, y: 0))
+        let proposed = clip.bounds.offsetBy(dx: steps * clip.stride, dy: 0)
+        clip.scroll(to: clip.constrainBoundsRect(proposed).origin)
         reflectScrolledClipView(clip)
     }
 }

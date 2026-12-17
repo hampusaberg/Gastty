@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 final class TabLayoutTests: XCTestCase {
@@ -79,5 +80,61 @@ extension TabLayoutTests {
         XCTAssertEqual(wide.terminal.height, 600)
         XCTAssertEqual(wide.terminal.width, 659)
         XCTAssertEqual(layout(width: 900, collapsed: true).connectionsHeight, 0)
+    }
+}
+
+extension TabLayoutTests {
+    @MainActor func testClipRevealsWholeTabsAtBothEndsAndBetweenThem() {
+        let metrics = TabStripMetrics(available: 620, count: 13)
+        let scroll = TabScrollView(frame: NSRect(x: 0, y: 0, width: metrics.viewport, height: 22))
+        let stack = TabStack()
+        stack.itemSize = NSSize(width: metrics.itemWidth, height: 22)
+        stack.frame = NSRect(x: 0, y: 0, width: stack.slot(12).maxX, height: 22)
+        scroll.documentView = stack
+        let clip = scroll.clip
+        clip.stride = metrics.itemWidth + TabStripMetrics.spacing
+        for position in [-10, 0, 60, 90, 400, 2_500] {
+            var proposal = clip.bounds
+            proposal.origin.x = CGFloat(position)
+            let rect = clip.constrainBoundsRect(proposal)
+            XCTAssertGreaterThanOrEqual(rect.minX, 0)
+            XCTAssertLessThanOrEqual(rect.maxX, stack.bounds.width)
+            let slots = (0..<13).map { stack.slot($0) }.filter { rect.intersects($0) }
+            XCTAssertEqual(slots.count, metrics.visibleCount)
+            XCTAssertTrue(slots.allSatisfy { rect.contains($0) })
+        }
+        stack.scrollToVisible(stack.slot(12))
+        XCTAssertEqual(clip.bounds.maxX, stack.bounds.width)
+        stack.scrollToVisible(stack.slot(0))
+        XCTAssertEqual(clip.bounds.minX, 0)
+    }
+
+    @MainActor func testRichRowsUpdateSelectedPaneAndReleaseSubtitle() throws {
+        let session = Session(runtime: GhosttyRuntime(), title: "Work")
+        session.pinned = true
+        session.activeSurface.workingDirectory = "/tmp/project"
+        let item = TabItemView(session: session, tabBar: TabBarView())
+        item.frame = NSRect(x: 0, y: 0, width: 212, height: SidebarRowDensity.rich.height)
+        item.setRichRow(true)
+        item.layoutSubtreeIfNeeded()
+        let fields = item.subviews.compactMap { $0 as? NSTextField }
+        XCTAssertEqual(fields.map(\.stringValue), ["Work", "/tmp/project"])
+        XCTAssertTrue(item.toolTip?.contains("Pinned") == true)
+        let subtitle = try XCTUnwrap(fields.last)
+        XCTAssertLessThan(subtitle.frame.midY, fields[0].frame.midY)
+        let pane = try XCTUnwrap(session.split(activeFrom: session.activeSurface, direction: .vertical,
+                                                placeNewAfter: true, runtime: GhosttyRuntime()))
+        pane.workingDirectory = "/tmp/other"
+        item.refreshIndicators()
+        XCTAssertEqual(subtitle.stringValue, "/tmp/other")
+        item.setRichRow(false)
+        XCTAssertNil(subtitle.superview)
+        XCTAssertEqual(item.toolTip, "Pinned")
+    }
+
+    func testHeaderIncludesExitStatusAndOtherActiveStates() {
+        let state = TerminalHeaderState(zoomed: true, disconnected: true, exitStatus: 255)
+        XCTAssertEqual(state.title, "Disconnected (exit 255)  ·  Zoomed")
+        XCTAssertEqual(TerminalHeaderState(disconnected: true).title, "Disconnected")
     }
 }

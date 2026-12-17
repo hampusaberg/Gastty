@@ -34,11 +34,13 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     init(session: Session, tabBar: TabBarView) {
         self.session = session
         self.tabBar = tabBar
-        super.init(frame: .zero)
+        super.init(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
         wantsLayer = true
         layer = backgroundLayer
         backgroundLayer.cornerRadius = 6
         backgroundLayer.masksToBounds = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
 
         indicators.translatesAutoresizingMaskIntoConstraints = false
         addSubview(indicators)
@@ -100,7 +102,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     /// the indicator reservation when a pane gains or loses a badge.
     func setRichRow(_ rich: Bool) {
         guard rich != (subtitleField != nil) else { return }
-        titleCenter.constant = rich ? 8 : 0
+        titleCenter.constant = rich ? -8 : 0
         if rich {
             let subtitle = NSTextField(labelWithString: "")
             subtitle.translatesAutoresizingMaskIntoConstraints = false
@@ -112,7 +114,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
             NSLayoutConstraint.activate([
                 subtitle.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
                 subtitle.trailingAnchor.constraint(equalTo: titleField.trailingAnchor),
-                subtitle.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -8)
+                subtitle.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 8)
             ])
             subtitleField = subtitle
             refreshSubtitle()
@@ -150,6 +152,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     private func refreshAccessibility() {
+        setAccessibilityLabel(session.title)
         titleField.setAccessibilityLabel(session.pinned ? session.title + ", Pinned" : session.title)
     }
 
@@ -174,12 +177,20 @@ final class TabItemView: NSView, NSTextFieldDelegate {
             ? NSColor.controlAccentColor.withAlphaComponent(0.25).cgColor
             : NSColor.controlBackgroundColor.withAlphaComponent(0.05).cgColor
         titleField.textColor = isActive ? .labelColor : .secondaryLabelColor
+        setAccessibilitySelected(isActive)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        if hit === titleField && !titleField.isEditable || hit != nil && hit === subtitleField { return self }
+        if hit === titleField && !titleField.isEditable { return self }
+        if let subtitleField, hit === subtitleField { return self }
         return hit
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let tabBar else { return false }
+        tabBar.activate(session: session)
+        return true
     }
 
     // MARK: - Mouse handling (single mouseDown consumes the whole sequence)
