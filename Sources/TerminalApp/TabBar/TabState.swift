@@ -10,6 +10,10 @@ enum CommandStatus: Equatable {
 }
 
 enum TabOrder {
+    static func insertion(pinned: Bool, pinnedCount: Int, count: Int) -> Int {
+        pinned ? pinnedCount : count
+    }
+
     static func shortcutIndex(number: Int, count: Int) -> Int? {
         guard (1...9).contains(number), count > 0 else { return nil }
         let index = number == 9 ? count - 1 : number - 1
@@ -118,5 +122,42 @@ enum TabStatusDot: Equatable {
         case .success: self = .success
         case nil: return nil
         }
+    }
+}
+
+/// Width is measured after reserving the window controls and trailing buttons.
+/// Decide overflow before subtracting arrows so they disappear as soon as tabs fit.
+struct TabStripMetrics {
+    static let spacing: CGFloat = 2
+    static let minimum: CGFloat = 144
+    static let arrows: CGFloat = 48
+    let itemWidth: CGFloat
+    let viewport: CGFloat
+    let overflows: Bool
+
+    init(available: CGFloat, count: Int) {
+        let gaps = CGFloat(max(0, count - 1)) * Self.spacing
+        let share = floor((available - gaps) / CGFloat(max(1, count)))
+        overflows = count > 0 && share < Self.minimum
+        itemWidth = min(200, max(Self.minimum, share))
+        viewport = max(0, available - (overflows ? Self.arrows : 0))
+    }
+}
+
+struct TerminalHeaderState: Equatable {
+    var zoomed = false
+    var disconnected = false
+    var readOnly = false
+    var broadcasting = false
+
+    var isVisible: Bool { zoomed || disconnected || readOnly || broadcasting }
+
+    var title: String {
+        var labels = [String]()
+        if disconnected { labels.append("SSH disconnected") }
+        if broadcasting { labels.append("Broadcasting") }
+        if readOnly { labels.append("Read-only") }
+        if zoomed { labels.append("Zoomed") }
+        return labels.joined(separator: "  ·  ")
     }
 }
