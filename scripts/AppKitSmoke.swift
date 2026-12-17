@@ -39,14 +39,48 @@ struct Smoke {
         print("Modifier forwarded")
 
         app.activate(ignoringOtherApps: true)
-        let deadline = Date().addingTimeInterval(2)
-        while app.keyWindow !== window && Date() < deadline {
-            if let event = app.nextEvent(matching: .any, until: deadline, inMode: .default, dequeue: true) {
-                app.sendEvent(event)
+        window.makeKeyAndOrderFront(nil)
+        func waitForWindow(line: UInt = #line, _ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(4)
+            while !condition() && Date() < deadline {
+                if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05),
+                                             inMode: .default, dequeue: true) {
+                    app.sendEvent(event)
+                }
+            }
+            guard condition() else {
+                print("Window state timed out at line \(line), key=\(window.isKeyWindow), " +
+                      "miniaturized=\(window.isMiniaturized), presentation=\(String(describing: host.presentation))")
+                exit(1)
             }
         }
-        precondition(app.keyWindow === window)
+        waitForWindow { app.keyWindow === window && host.presentation?.isFocused == true }
         precondition(window.firstResponder === host)
+        precondition(host.presentation?.isVisible == true)
+        var settings = AppSettings()
+        precondition(window.isOpaque)
+        settings.backgroundOpacity = 0.8
+        wc.applySettings(settings)
+        precondition(!window.isOpaque)
+        settings.backgroundOpacity = 1
+        wc.applySettings(settings)
+        precondition(window.isOpaque)
+        settings.blurLevel = .light
+        wc.applySettings(settings)
+        precondition(!window.isOpaque)
+        settings.blurLevel = .off
+        wc.applySettings(settings)
+        precondition(window.isOpaque)
+        print("Window opacity follows opacity and blur reloads")
+
+        window.miniaturize(nil)
+        waitForWindow { window.isMiniaturized && host.presentation?.isVisible == false }
+        precondition(host.presentation?.isFocused == false)
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { app.keyWindow === window && host.presentation?.isFocused == true }
+        precondition(host.presentation?.isVisible == true)
+        print("Minimize and restore forwarded to surface")
         // Send only printable keys directly to this isolated surface. Verify
         // the echoed text via libghostty without touching the system clipboard.
         let surface = host.surface!
@@ -239,8 +273,14 @@ struct Smoke {
         manager.window!.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         print("Folder context target passed")
 
-        let second = session.split(activeFrom: host, direction: .horizontal, placeNewAfter: true, runtime: .shared)!
-        wc.refreshActiveSessionTree()
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { window.isKeyWindow && host.presentation?.isFocused == true }
+        let beforeSplit = host.presentationCalls
+        GhosttyRuntime.shared.performSplit(from: host, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT)
+        let second = session.activeSurface
+        precondition(second !== host)
+        precondition(host.presentationCalls == (beforeSplit.focus + 1, beforeSplit.visibility))
+        precondition(second.presentationCalls == (1, 0), "New split should register focus once")
         window.contentView!.layoutSubtreeIfNeeded()
         var changes = 0
         for _ in 0..<100 {
@@ -252,10 +292,25 @@ struct Smoke {
 
         precondition(changes == 0)
         precondition(window.firstResponder === second)
+        precondition(host.presentation?.isVisible == true && host.presentation?.isFocused == false)
+        precondition(second.presentation?.isFocused == true)
         let other = wc.addNewSession(title: "Other")
+        precondition(other.activeSurface.presentationCalls == (1, 0), "New tab should register focus once")
         precondition(host.window == nil)
+        precondition([host, second].allSatisfy { $0.presentation?.isVisible == false && $0.presentation?.isFocused == false })
+        precondition(other.activeSurface.presentation?.isFocused == true)
         wc.activateTab(at: 0)
         precondition(window.firstResponder === second)
+        precondition(other.activeSurface.presentation?.isVisible == false)
+        precondition([host, second].allSatisfy { $0.presentation?.isVisible == true })
+        precondition(host.presentation?.isFocused == false && second.presentation?.isFocused == true)
+        print("Background tab occlusion and split focus passed")
+        let beforeClose = second.presentationCalls
+        wc.handleSurfaceClose(host)
+        precondition(host.window == nil && host.presentation?.isVisible == false)
+        precondition(window.firstResponder === second && second.presentation?.isFocused == true)
+        precondition(second.presentationCalls == beforeClose, "Reparenting sent transient presentation changes")
+        print("New tab, split and sibling close avoided transient focus and occlusion calls")
         session.scheduleTitleUpdate(to: "Old", controller: wc)
         session.scheduleTitleUpdate(to: session.title, controller: wc)
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
@@ -324,9 +379,25 @@ struct Smoke {
         precondition(bar.count == 1 && bar.activeSession === incoming)
         print("Background title and exit passed")
 
+        let firstPane = incoming.activeSurface
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { window.isKeyWindow && firstPane.presentation?.isFocused == true }
         delegate.openNewWindow(nil)
         let owned = app.windows.first { $0 !== window && $0.windowController is TerminalWindowController }!
+        let secondPane = (owned.windowController as! TerminalWindowController).tabBar.activeSession!.activeSurface
+        waitForWindow {
+            owned.isKeyWindow && secondPane.presentation?.isFocused == true && firstPane.presentation?.isFocused == false
+        }
+        // Explicit ordering avoids depending on how much the windows overlap.
+        window.orderOut(nil)
+        waitForWindow { firstPane.presentation?.isVisible == false && secondPane.presentation?.isVisible == true }
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow {
+            window.isKeyWindow && firstPane.presentation?.isFocused == true && secondPane.presentation?.isFocused == false
+        }
         owned.orderOut(nil)
+        waitForWindow { secondPane.presentation?.isVisible == false && firstPane.presentation?.isVisible == true }
+        print("Key focus and visibility transferred between terminal windows")
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         precondition(AppPersistence.load()?.windows.count == 1)
         delegate.openNewWindow(nil)

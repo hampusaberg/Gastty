@@ -11,6 +11,13 @@ final class SurfaceHostView: NSView {
 
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
+    private(set) var presentation: SurfacePresentation?
+    var defersPresentation = false
+    #if DEBUG
+    // Count calls at the API boundary so smoke tests can detect transient changes.
+    private(set) var presentationCalls = (focus: 0, visibility: 0)
+    #endif
+
     // Only accept link actions while dispatching a physical Command-click.
     var handlingLinkClick = false
 
@@ -39,17 +46,9 @@ final class SurfaceHostView: NSView {
         self.prompts = prompts
         self.initialWorkingDirectory = workingDirectory
         self.workingDirectory = workingDirectory
-        // Start with a non-zero frame so the CAMetalLayer's bounds are sane
-        // before the first render pass. Ghostty's own SurfaceView does the
-        // same — without it, the renderer initializes degenerate and stays
-        // off-by-a-cell after layout catches up.
+        // Start with non-zero bounds. libghostty installs its own IOSurface
+        // layer and enables wantsLayer in that order during surface creation.
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        self.wantsLayer = true
-        self.layer = CAMetalLayer()
-        if let metal = self.layer as? CAMetalLayer {
-            metal.isOpaque = false
-            metal.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        }
         self.translatesAutoresizingMaskIntoConstraints = false
     }
 
@@ -65,7 +64,16 @@ final class SurfaceHostView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard let window, surface == nil, let app = runtime.app else { return }
+        // Tab switches detach the entire split tree but keep its shells alive.
+        if let window {
+            if surface == nil { createSurface(in: window) }
+            syncDisplay()
+        }
+        syncPresentation()
+    }
+
+    private func createSurface(in window: NSWindow) {
+        guard let app = runtime.app else { return }
 
         var cfg = ghostty_surface_config_new()
         cfg.platform_tag = GHOSTTY_PLATFORM_MACOS
@@ -90,11 +98,43 @@ final class SurfaceHostView: NSView {
             cfg.env_var_count = variables.count
             return ghostty_surface_new(app, &cfg)
         }
-        guard let surface else { prompts?.close(); return }
-
+        guard surface != nil else { prompts?.close(); return }
         runtime.register(surface: self)
+    }
+
+    func syncDisplay() {
+        guard let surface else { return }
+        if let screen = window?.screen {
+            let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32
+            ghostty_surface_set_display_id(surface, displayID ?? 0)
+        }
         applyScaleAndSize()
-        ghostty_surface_set_focus(surface, true)
+        // The backing scale can settle after the screen change (ghostty#2731).
+        DispatchQueue.main.async { [weak self] in self?.applyScaleAndSize() }
+    }
+
+    func syncPresentation(isFirstResponder: Bool? = nil) {
+        guard !defersPresentation, let surface else { return }
+        let next = SurfacePresentation(occlusion: window?.occlusionState,
+                                       isKeyWindow: window?.isKeyWindow == true,
+                                       isFirstResponder: isFirstResponder ?? (window?.firstResponder === self))
+        // The renderer starts visible (renderer/Thread.zig).
+        if (presentation?.isVisible ?? true) != next.isVisible {
+            // Despite the API name the argument means visible. Each call queues a render.
+            ghostty_surface_set_occlusion(surface, next.isVisible)
+            #if DEBUG
+            presentationCalls.visibility += 1
+            #endif
+        }
+        // Surface.zig starts focused, but the first true registers the surface
+        // for working-directory inheritance without sending a renderer event.
+        if presentation?.isFocused != next.isFocused {
+            ghostty_surface_set_focus(surface, next.isFocused)
+            #if DEBUG
+            presentationCalls.focus += 1
+            #endif
+        }
+        presentation = next
     }
 
     /// Apply the current window backing scale and view size to the surface.
@@ -105,17 +145,12 @@ final class SurfaceHostView: NSView {
         guard let surface, let window else { return }
         let scale = window.backingScaleFactor
 
-        // Prevent Core Animation from re-scaling the drawable itself; we
-        // want the Metal renderer to drive every pixel.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let metal = self.layer as? CAMetalLayer {
-            metal.contentsScale = scale
-            let backing = convertToBacking(bounds.size)
-            metal.drawableSize = CGSize(width: max(1, backing.width),
-                                        height: max(1, backing.height))
+        if layer?.contentsScale != scale {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.contentsScale = scale
+            CATransaction.commit()
         }
-        CATransaction.commit()
 
         let fb = convertToBacking(frame)
         let xScale = frame.size.width > 0 ? fb.size.width / frame.size.width : scale
@@ -131,7 +166,7 @@ final class SurfaceHostView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     override func becomeFirstResponder() -> Bool {
-        if let surface { ghostty_surface_set_focus(surface, true) }
+        syncPresentation(isFirstResponder: true)
         // When the user clicks on a different pane, update the session's
         // active surface so subsequent ⌘D / ⌘W / ⌘[ target this pane.
         session?.activeSurface = self
@@ -139,7 +174,7 @@ final class SurfaceHostView: NSView {
     }
 
     override func resignFirstResponder() -> Bool {
-        if let surface { ghostty_surface_set_focus(surface, false) }
+        syncPresentation(isFirstResponder: false)
         return super.resignFirstResponder()
     }
 
