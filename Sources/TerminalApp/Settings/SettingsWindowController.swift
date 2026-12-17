@@ -18,6 +18,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let matchSystem = NSButton(checkboxWithTitle: "Match system appearance", target: nil, action: nil)
     private let ligatures = NSButton(checkboxWithTitle: "Use font ligatures", target: nil, action: nil)
     private let agentIcons = NSButton(checkboxWithTitle: "Show coding agent icons in tabs", target: nil, action: nil)
+    private let layoutSegments = NSSegmentedControl(labels: ["Top", "Sidebar"], trackingMode: .selectOne, target: nil, action: nil)
+    private let densitySegments = NSSegmentedControl(labels: ["Rich", "Minimal"], trackingMode: .selectOne, target: nil, action: nil)
     private let opacitySlider = NSSlider()
     private let opacityLabel = NSTextField(labelWithString: "100%")
     private let blurSegments = NSSegmentedControl(
@@ -29,7 +31,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 620),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false
         )
@@ -40,6 +42,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
         buildTabbedLayout()
         loadFromStore()
+        NotificationCenter.default.addObserver(self, selector: #selector(loadLayout),
+                                               name: SettingsStore.changedNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -87,6 +91,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         grid.translatesAutoresizingMaskIntoConstraints = false
         grid.columnSpacing = 12
         grid.rowSpacing = 12
+
+        for (label, control) in [("Tab position", layoutSegments), ("Sidebar rows", densitySegments)] {
+            control.target = self
+            control.action = #selector(layoutChanged(_:))
+            control.segmentDistribution = .fillEqually
+            control.widthAnchor.constraint(equalToConstant: 280).isActive = true
+            control.setAccessibilityLabel(label)
+            grid.addRow(with: [NSTextField(labelWithString: label + ":"), control])
+        }
 
         // Font family
         fontFamilyField.placeholderString = "default"
@@ -174,7 +187,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         ])
     }
 
+    @objc private func loadLayout() {
+        let settings = SettingsStore.shared.settings
+        layoutSegments.selectedSegment = settings.tabLayout == .sidebar ? 1 : 0
+        densitySegments.selectedSegment = settings.sidebarRowDensity == .minimal ? 1 : 0
+    }
+
+    @objc private func layoutChanged(_ sender: NSSegmentedControl) {
+        SettingsStore.shared.update {
+            $0.tabLayout = layoutSegments.selectedSegment == 1 ? .sidebar : .top
+            $0.sidebarRowDensity = densitySegments.selectedSegment == 1 ? .minimal : .rich
+        }
+    }
+
     private func loadFromStore() {
+        loadLayout()
         let s = SettingsStore.shared.settings
         fontFamilyField.stringValue = s.fontFamily
         fontSizeStepper.doubleValue = s.fontSize

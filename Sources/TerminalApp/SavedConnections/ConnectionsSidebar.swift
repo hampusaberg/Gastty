@@ -10,6 +10,7 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     private let tunnels = TunnelRegistry.shared
     var onPick: ((SavedConnection) -> Void)?
+    var onCollapse: (() -> Void)?
     var onManageConnections: (() -> Void)?
     weak var hostWindow: NSWindow?
 
@@ -21,7 +22,7 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private let outline = NSOutlineView()
     private let scrollView = NSScrollView()
     private let header = NSView()
-    private let titleLabel = NSTextField(labelWithString: "Connections")
+    private let titleLabel = NSButton()
     private let manageButton = NSButton()
     private let addFolderButton = NSButton()
 
@@ -30,21 +31,17 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     /// Snapshot of root-level connections shown after the folders.
     private var rootConnections: [SavedConnection] = []
     /// Folder IDs the user has collapsed. Folders default to expanded.
-    private var collapsedFolderIDs: Set<UUID> = []
+    private(set) var collapsedFolderIDs: Set<UUID> = []
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    init(collapsedFolders: Set<UUID>) {
+        collapsedFolderIDs = collapsedFolders
+        super.init(frame: .zero)
         wantsLayer = true
         // Start transparent. `TerminalWindowController.applySettings` calls
         // `applyChromeColor` immediately afterwards with the live theme tint
         // so the sidebar matches the tab bar and benefits from the same
         // behind-window blur.
         layer?.backgroundColor = NSColor.clear.cgColor
-        // Clip children to the sidebar bounds so when ⌘S animates the
-        // width down to 0, the "Connections" header (anchored at
-        // leading + 12pt) gets clipped in step with the shrinking
-        // container instead of hanging over the terminal area until
-        // the animation completes and `isHidden` finally fires.
         layer?.masksToBounds = true
         layoutContents()
         NotificationCenter.default.addObserver(self,
@@ -64,7 +61,14 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         addSubview(header)
 
         titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.isBordered = false
+        titleLabel.title = " Connections"
+        titleLabel.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+        titleLabel.imagePosition = .imageLeading
+        titleLabel.contentTintColor = .secondaryLabelColor
+        titleLabel.setAccessibilityLabel("Hide Connections")
+        titleLabel.target = self
+        titleLabel.action = #selector(collapse)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(titleLabel)
 
@@ -151,7 +155,18 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         layer?.backgroundColor = color.cgColor
     }
 
+    private var pendingReload = false
+
+    func resumeUpdates() {
+        if pendingReload { reload() }
+    }
+
     @objc private func reload() {
+        if let window, !window.occlusionState.contains(.visible) {
+            pendingReload = true
+            return
+        }
+        pendingReload = false
         let store = ConnectionStore.shared
         folders = store.folders          // ALL folders — used by folderItem lookup
         rootConnections = store.rootConnections
@@ -165,6 +180,8 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             outline.expandItem(folderItem(for: folder.id), expandChildren: true)
         }
     }
+
+    @objc private func collapse() { onCollapse?() }
 
     @objc private func openManage(_ sender: Any?) {
         onManageConnections?()

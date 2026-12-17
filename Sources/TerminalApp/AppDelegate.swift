@@ -309,6 +309,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func settingsDidChange(_ note: Notification) {
+        if note.userInfo?[SettingsStore.layoutOnlyKey] as? Bool == true {
+            let settings = SettingsStore.shared.settings
+            for controller in controllers {
+                controller.applyLayout(settings.tabLayout, density: settings.sidebarRowDensity)
+            }
+            quickTerminal?.applyLayout(settings.tabLayout, density: settings.sidebarRowDensity)
+            return
+        }
         GhosttyRuntime.shared.reloadConfig()
         refreshChrome()
     }
@@ -578,6 +586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showSettings(_ sender: Any?) {
+        conflictDetector.noteActionFired(for: "settings")
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController()
         }
@@ -651,6 +660,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func snapshotState() -> PersistedAppState {
         let windowStates = controllers.compactMap { controller -> PersistedWindowState? in
+            controller.tabBar.commitRename()
             let sessions = controller.tabBar.sessions
             guard !sessions.isEmpty else { return nil }
             let activeIdx = controller.tabBar.activeSession.flatMap { active in
@@ -749,6 +759,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.center()
         window.makeKeyAndOrderFront(sender)
         window.orderFrontRegardless()
+    }
+
+    @objc func toggleTabLayout(_ sender: Any?) {
+        conflictDetector.noteActionFired(for: "toggleTabLayout")
+        SettingsStore.shared.update { $0.tabLayout = $0.tabLayout == .top ? .sidebar : .top }
     }
 
     /// ⌘S — show or hide the saved-connections sidebar on the keyed window.
@@ -904,10 +919,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updateItem.target = updater
             appMenu.addItem(.separator())
         }
-        let settingsItem = appMenu.addItem(withTitle: "Settings…",
-                                           action: #selector(showSettings(_:)),
-                                           keyEquivalent: ",")
-        settingsItem.target = self
+        addRegistryItem(to: appMenu, id: "settings", action: #selector(showSettings(_:)))
         addRegistryItem(to: appMenu, id: "openConfig", action: #selector(openConfig(_:)))
         addRegistryItem(to: appMenu, id: "reloadConfig", action: #selector(reloadConfig(_:)))
         appMenu.addItem(.separator())
@@ -971,6 +983,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                      keyEquivalent: "")
         quick.identifier = NSUserInterfaceItemIdentifier("quickTerminal")
         quick.target = self
+        addRegistryItem(to: viewMenu, id: "toggleTabLayout", action: #selector(toggleTabLayout(_:)))
+        addRegistryItem(to: viewMenu, id: "focusTabs", action: #selector(TerminalWindowController.focusTabs(_:)))
+        addRegistryItem(to: viewMenu, id: "tabContextMenu", action: #selector(TabItemView.showTabMenu(_:)))
         addRegistryItem(to: viewMenu, id: "toggleSidebar",
                         action: #selector(toggleConnectionsSidebar(_:)))
         viewMenu.addItem(.separator())
@@ -1070,6 +1085,9 @@ extension AppDelegate: NSMenuItemValidation {
         if item.action == #selector(showCommandPalette(_:)) {
             guard let window = focusedWindow, window.attachedSheet == nil, !window.isSheet else { return false }
             return window.windowController is TerminalWindowController || window is CommandPalette
+        }
+        if item.action == #selector(toggleTabLayout(_:)) {
+            item.state = SettingsStore.shared.settings.tabLayout == .sidebar ? .on : .off
         }
         if item.action == #selector(resetActiveTerminal(_:)) {
             guard let host = currentTerminalController()?.tabBar.activeSession?.activeSurface else { return false }

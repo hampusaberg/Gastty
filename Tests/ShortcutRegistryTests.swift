@@ -2,11 +2,28 @@ import AppKit
 import XCTest
 
 final class ShortcutRegistryTests: XCTestCase {
+    func testFunctionAndNavigationKeyLabels() throws {
+        for number in 1...35 {
+            let key = try XCTUnwrap(UnicodeScalar(0xf704 + number - 1))
+            XCTAssertEqual(ShortcutBinding(key: String(key), mods: .shift).displayString, "⇧F\(number)")
+        }
+        let labels: [NSEvent.SpecialKey: String] = [
+            .upArrow: "↑", .downArrow: "↓", .leftArrow: "←", .rightArrow: "→",
+            .home: "↖", .end: "↘", .pageUp: "⇞", .pageDown: "⇟", .deleteForward: "⌦", .menu: "Menu",
+        ]
+        for (key, label) in labels {
+            XCTAssertEqual(ShortcutBinding(key: String(key.unicodeScalar), mods: .command).displayString, "⌘" + label)
+        }
+        XCTAssertEqual(ShortcutBinding(key: "k", mods: .command).displayString, "⌘K")
+        XCTAssertEqual(ShortcutBinding.unbound.displayString, "—")
+    }
+
     func testDefaultShortcutsAreUnique() {
         let registry = ShortcutRegistry(overrides: [:])
         let ids = Set(registry.entries.map(\.id))
         XCTAssertEqual(ids.count, registry.entries.count)
-        for id in ["secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast",
+        for id in ["commandPalette", "quickTerminal", "chooseTheme", "splitRight", "splitDown", "focusTabs", "tabContextMenu",
+                   "toggleTabLayout", "settings", "secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast",
                    "toggleSplitZoom", "equalizeSplits", "previousPrompt", "nextPrompt"] {
             XCTAssertTrue(ids.contains(id), id)
         }
@@ -22,7 +39,7 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertEqual(registry.conflict(for: original.default, excluding: original.id)?.id, "openConfig")
         XCTAssertNil(registry.conflict(for: reload, excluding: "openConfig"))
         XCTAssertNil(registry.conflict(for: .unbound, excluding: "openConfig"))
-        XCTAssertNil(registry.conflict(for: .init(key: ",", mods: .command), excluding: "openConfig"))
+        XCTAssertEqual(registry.conflict(for: .init(key: ",", mods: .command), excluding: "openConfig")?.id, "settings")
         XCTAssertEqual(registry.conflict(for: .init(key: "t", mods: .command), excluding: "readOnly")?.id, "newTab")
     }
 

@@ -136,11 +136,13 @@ targets:
       - Sources/TerminalApp/TabBar/AgentDetection.swift
       - Sources/TerminalApp/TabBar/TabIndicators.swift
       - Sources/TerminalApp/TabBar/TabItemView.swift
+      - Sources/TerminalApp/TabBar/TabStrip.swift
       - Sources/TerminalApp/Session.swift
       - Sources/TerminalApp/SecureKeyboard.swift
       - Sources/TerminalApp/Settings/ShortcutRegistry.swift
       - Sources/TerminalApp/Settings/ShortcutConflictDetector.swift
       - Sources/TerminalApp/Settings/AppSettings.swift
+      - Sources/TerminalApp/Settings/SettingsStore.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
       - Sources/TerminalApp/Persistence
       - Sources/TerminalApp/Workspaces/Workspace.swift

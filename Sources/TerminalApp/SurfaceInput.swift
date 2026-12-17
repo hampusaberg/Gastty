@@ -47,7 +47,7 @@ extension SurfaceHostView {
         func send(_ key: ghostty_input_key_s) {
             // Bindings such as Split and Find belong to the source pane.
             // Test before dispatch, while Ghostty's sequence state is unchanged.
-            let mirror = broadcastBadge != nil && !ghostty_surface_key_is_binding(surface, key, nil)
+            let mirror = showsBroadcast && !ghostty_surface_key_is_binding(surface, key, nil)
             _ = ghostty_surface_key(surface, key)
             if mirror {
                 for peer in broadcastPeers {

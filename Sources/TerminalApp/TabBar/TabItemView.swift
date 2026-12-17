@@ -7,7 +7,7 @@ import AppKit
 /// - Double-click the title to rename (NSTextField becomes editable).
 /// - Click × to close.
 /// - Right-click opens a context menu (Rename / Close / Duplicate).
-/// - Click-and-drag horizontally to reorder.
+/// - Click-and-drag to reorder.
 ///
 /// IMPORTANT: with `.fullSizeContentView` on the host window the tab bar
 /// sits in the titlebar zone, where AppKit normally claims mouseDown for
@@ -15,13 +15,16 @@ import AppKit
 /// sequence inside an `NSWindow.nextEvent(matching:)` tracking loop instead
 /// of relying on gesture recognizers + `mouseDownCanMoveWindow`. The override
 /// stays as belt-and-braces.
-final class TabItemView: NSView, NSTextFieldDelegate {
+final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     weak var tabBar: TabBarView?
     let session: Session
 
     let indicators = TabIndicators()
     private let titleField = NSTextField(labelWithString: "")
+    private lazy var titleCenter = titleField.centerYAnchor.constraint(equalTo: centerYAnchor)
+    private var subtitleField: NSTextField?
+    private var renaming = false
     private let closeButton = NSButton()
     private let backgroundLayer = CALayer()
 
@@ -32,11 +35,14 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     init(session: Session, tabBar: TabBarView) {
         self.session = session
         self.tabBar = tabBar
-        super.init(frame: .zero)
+        super.init(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
         wantsLayer = true
         layer = backgroundLayer
         backgroundLayer.cornerRadius = 6
         backgroundLayer.masksToBounds = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.row)
+        focusRingType = .exterior
 
         indicators.translatesAutoresizingMaskIntoConstraints = false
         addSubview(indicators)
@@ -73,7 +79,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         refreshAccessibility()
         refreshIndicators()
         NSLayoutConstraint.activate([
-            titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleCenter,
             indicators.leadingAnchor.constraint(equalTo: leadingAnchor),
             indicators.trailingAnchor.constraint(equalTo: trailingAnchor),
             indicators.topAnchor.constraint(equalTo: topAnchor),
@@ -94,11 +100,49 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     // tap on the tab as a window-move grab.
     override var mouseDownCanMoveWindow: Bool { false }
 
-    /// Hard-pin our intrinsic height so NSStackView's `.fill` / `.gravityAreas`
-    /// distributions can't stretch us. Width stays flexible — horizontal
-    /// mode wants equal widths, vertical mode pins to the bar width.
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 28)
+    /// The field only exists in a rich vertical row. Its trailing edge follows
+    /// the indicator reservation when a pane gains or loses a badge.
+    func setRichRow(_ rich: Bool) {
+        guard rich != (subtitleField != nil) else { return }
+        titleCenter.constant = rich ? -8 : 0
+        if rich {
+            let subtitle = NSTextField(labelWithString: "")
+            subtitle.translatesAutoresizingMaskIntoConstraints = false
+            subtitle.font = .systemFont(ofSize: 11)
+            subtitle.textColor = .secondaryLabelColor
+            subtitle.lineBreakMode = .byTruncatingHead
+            subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            addSubview(subtitle)
+            NSLayoutConstraint.activate([
+                subtitle.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
+                subtitle.trailingAnchor.constraint(equalTo: titleField.trailingAnchor),
+                subtitle.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 8)
+            ])
+            subtitleField = subtitle
+            refreshSubtitle()
+        } else {
+            subtitleField?.removeFromSuperview()
+            subtitleField = nil
+        }
+    }
+
+    func refreshSubtitle() {
+        guard let subtitleField else { return }
+        let host = session.activeSurface
+        let text: String
+        if let target = host.launch?.connection.host {
+            text = target
+        } else if let id = host.connectionID {
+            text = ConnectionStore.shared.allConnections.first { $0.id == id }?.host ?? "SSH"
+        } else if let cwd = host.workingDirectory ?? host.initialWorkingDirectory {
+            text = (cwd as NSString).abbreviatingWithTildeInPath
+        } else {
+            text = "Local shell"
+        }
+        if subtitleField.stringValue != text {
+            subtitleField.stringValue = text
+            subtitleField.toolTip = text
+        }
     }
 
     /// Reflect the latest session title (called after a rename elsewhere).
@@ -110,10 +154,12 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     private func refreshAccessibility() {
-        titleField.setAccessibilityLabel(session.pinned ? session.title + ", Pinned" : session.title)
+        setAccessibilityLabel(session.title)
+        titleField.setAccessibilityElement(renaming)
     }
 
     func refreshIndicators() {
+        refreshSubtitle()
         indicators.update(session)
         if toolTip != indicators.summary { toolTip = indicators.summary }
     }
@@ -133,6 +179,81 @@ final class TabItemView: NSView, NSTextFieldDelegate {
             ? NSColor.controlAccentColor.withAlphaComponent(0.25).cgColor
             : NSColor.controlBackgroundColor.withAlphaComponent(0.05).cgColor
         titleField.textColor = isActive ? .labelColor : .secondaryLabelColor
+        setAccessibilitySelected(isActive)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if hit === titleField && !titleField.isEditable { return self }
+        if let subtitleField, hit === subtitleField { return self }
+        return hit
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let tabBar else { return false }
+        tabBar.activate(session: session)
+        return true
+    }
+
+    // MARK: - Keyboard navigation
+
+    private var requestingKeyboardFocus = false
+
+    override var acceptsFirstResponder: Bool { acceptsFocus(for: window?.currentEvent?.type) }
+
+    // AppKit asks before dispatching mouseDown. Declining here prevents even a
+    // transient resign/become pair on the terminal when clicking its own tab.
+    func acceptsFocus(for event: NSEvent.EventType?) -> Bool {
+        guard !renaming else { return false }
+        if requestingKeyboardFocus { return true }
+        switch event {
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+             .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+             .otherMouseDown, .otherMouseDragged, .otherMouseUp:
+            return false
+        default: return true
+        }
+    }
+
+    func focusForKeyboard() {
+        // Focus Tabs can itself be chosen with the mouse from the View menu.
+        requestingKeyboardFocus = true
+        defer { requestingKeyboardFocus = false }
+        window?.makeFirstResponder(self)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        scrollToVisible(bounds)
+        return true
+    }
+
+    // Inset the system ring so the clip view never cuts off the focused edge.
+    override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 3, dy: 3) }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 4, yRadius: 4).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let key = event.charactersIgnoringModifiers
+        if modifiers == .shift && (key == "\t" || key == "\u{19}") {
+            window?.selectPreviousKeyView(self)
+            return
+        }
+        guard modifiers.isEmpty, let tabBar else { super.keyDown(with: event); return }
+        switch key {
+        case "\t": window?.selectNextKeyView(self)
+        case "\r", "\u{3}", " ": tabBar.activate(session: session)
+        case "\u{1b}": window?.makeFirstResponder(tabBar.activeSession?.activeSurface)
+        case "\u{f735}": showTabMenu(nil) // Menu key
+        case "\u{f700}" where tabBar.isVertical, "\u{f702}" where !tabBar.isVertical:
+            tabBar.focusNeighbor(of: session, offset: -1)
+        case "\u{f701}" where tabBar.isVertical, "\u{f703}" where !tabBar.isVertical:
+            tabBar.focusNeighbor(of: session, offset: 1)
+        default: super.keyDown(with: event)
+        }
     }
 
     // MARK: - Mouse handling (single mouseDown consumes the whole sequence)
@@ -148,6 +269,10 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        trackMouseDown(event) { self.window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) }
+    }
+
+    func trackMouseDown(_ event: NSEvent, nextEvent: () -> NSEvent?) {
         // Double-click → inline rename.
         if event.clickCount == 2 {
             beginEdit(nil)
@@ -160,14 +285,13 @@ final class TabItemView: NSView, NSTextFieldDelegate {
             if didDrag { tabBar?.endDrag() }
         }
 
-        let mask: NSEvent.EventTypeMask = [.leftMouseUp, .leftMouseDragged]
-        while let next = window?.nextEvent(matching: mask) {
+        while let next = nextEvent() {
             switch next.type {
             case .leftMouseDragged:
                 let curr = next.locationInWindow
                 if !didDrag {
-                    let dx = curr.x - startInWindow.x
-                    if abs(dx) < Self.dragThreshold { continue }
+                    let distance = tabBar?.isVertical == true ? curr.y - startInWindow.y : curr.x - startInWindow.x
+                    if abs(distance) < Self.dragThreshold { continue }
                     didDrag = true
                     if tabBar?.activeSession?.id != session.id {
                         tabBar?.activate(session: session)
@@ -197,6 +321,8 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func beginEdit(_ sender: Any?) {
+        renaming = true
+        titleField.setAccessibilityElement(true)
         titleField.isEditable = true
         titleField.isSelectable = true
         titleField.drawsBackground = true
@@ -206,12 +332,27 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         titleField.currentEditor()?.selectAll(nil)
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { commitRename() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    func commitRename() {
+        endEdit(commit: true)
+    }
+
     private func endEdit(commit: Bool) {
+        guard renaming else { return }
+        renaming = false
+        // The shared field editor may still hold edits the cell hasn't seen.
+        let text = titleField.currentEditor()?.string ?? titleField.stringValue
+        if titleField.currentEditor() != nil { titleField.abortEditing() }
         if commit {
-            let new = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let new = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !new.isEmpty {
                 session.title = new
                 session.titleLocked = true
+                session.owner?.refreshSessionTitle(session)
             }
         }
         titleField.stringValue = session.title
@@ -244,7 +385,32 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         refreshIndicators()
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
+    override func menu(for event: NSEvent) -> NSMenu? { tabMenu() }
+
+    private var canShowTabMenu: Bool { !renaming && window?.firstResponder === self }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(showTabMenu(_:)) || canShowTabMenu
+    }
+
+    @objc func showTabMenu(_ sender: Any?) {
+        guard canShowTabMenu else { return }
+        presentTabMenu()
+    }
+
+    private func presentTabMenu() {
+        scrollToVisible(bounds)
+        tabMenu().popUp(positioning: nil, at: NSPoint(x: 8, y: 0), in: self)
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        // VoiceOver can navigate independently of the keyboard first responder.
+        guard !renaming, window != nil else { return false }
+        presentTabMenu()
+        return true
+    }
+
+    private func tabMenu() -> NSMenu {
         let menu = NSMenu()
         let pin = menu.addItem(withTitle: "Pin Tab", action: #selector(togglePin(_:)), keyEquivalent: "")
         pin.target = self

@@ -10,15 +10,21 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     private let runtime: GhosttyRuntime
     let tabBar = TabBarView()
+    private let root = NSView()
     private let surfaceContainer = NSView()
     private let backgroundEffect = NSVisualEffectView()
     private let chromeSeparator = NSView()
     private let searchBar = SearchBar()
-    private let sidebar = ConnectionsSidebar()
-    private let sidebarSeparator = NSView()
-    private var sidebarWidthConstraint: NSLayoutConstraint!
-    private let sidebarOpenWidth: CGFloat = 240
-    private(set) var isSidebarVisible: Bool = false
+    private var sidebar: ConnectionsSidebar?
+    private var connectionsSeparator: NSBox?
+    private var collapsedFolders = Set<UUID>()
+    private var overlayDismiss: NSButton?
+    private var terminalHeader: TerminalHeader?
+    private var preference: LayoutPreference = .top
+    private var rowDensity: SidebarRowDensity = .rich
+    private var railCollapsed = false
+    private var lastLayout: TerminalLayout?
+    private(set) var isSidebarVisible = false
     private var installedSurfaces: Set<SurfaceHostView> = []
     private var initialPresentationFallback: DispatchWorkItem?
     private var activeSurfaceConstraints: [NSLayoutConstraint] = []
@@ -32,13 +38,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         runtime.applyAppearance(NSApp.effectiveAppearance)
         self.restoreState = state
 
-        // `.fullSizeContentView` makes the contentView extend behind the
-        // title bar so our NSVisualEffectView reaches all the way to the
-        // top — without it, blur stops below the title bar and the top
-        // strip looks visually disconnected from the rest of the window.
-        // We avoid the tab-drag bug by positioning the tab bar BELOW the
-        // title bar zone via `window.contentLayoutGuide.topAnchor`, so
-        // tab clicks are never in AppKit's title-bar-drag region.
         let window = panel ?? NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -46,7 +45,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             defer: false
         )
         window.title = "Gastty"
-        if panel == nil { window.center() }
+        if panel == nil {
+            window.contentMinSize = NSSize(width: 400, height: TerminalLayout.minimumSidebarHeight)
+            window.titlebarSeparatorStyle = .none
+            window.center()
+        }
         window.tabbingMode = .disallowed       // we own tabs now
         window.titleVisibility = .hidden       // hide title text; chrome stays
         // Make the title bar background blend with the content beneath it —
@@ -55,132 +58,48 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
 
-        let root = NSView(frame: window.contentView?.bounds ?? window.frame)
+        root.frame = window.contentView?.bounds ?? window.frame
         root.autoresizingMask = [.width, .height]
-        window.contentView = root
+        if panel != nil {
+            // Reserve a strip outside the shared layout so the resize grip
+            // never covers the terminal, Connections or the sidebar footer.
+            let content = NSView(frame: root.frame)
+            let grip = QuickTerminalGrip(frame: NSRect(x: 0, y: 0, width: content.bounds.width, height: 9))
+            grip.autoresizingMask = [.width, .maxYMargin]
+            root.frame = content.bounds.divided(atDistance: grip.frame.height, from: .minYEdge).remainder
+            content.addSubview(root)
+            content.addSubview(grip)
+            window.contentView = content
+        } else {
+            window.contentView = root
+        }
 
         super.init(window: window)
         window.delegate = self
 
-        backgroundEffect.translatesAutoresizingMaskIntoConstraints = false
+        backgroundEffect.frame = root.bounds
+        backgroundEffect.autoresizingMask = [.width, .height]
         backgroundEffect.material = .hudWindow
         backgroundEffect.blendingMode = .behindWindow
         backgroundEffect.state = .inactive
         backgroundEffect.isHidden = true
         root.addSubview(backgroundEffect)
 
-        tabBar.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.delegate = self
-        // The workspace switcher inside the tab bar needs a window
-        // reference to anchor its New / Edit workspace sheets.
-        tabBar.workspaceSwitcher.ownerWindow = window
-        root.addSubview(tabBar)
-
-        // 1px separator between the (title bar + tab bar) strip and the
-        // terminal surface — gives the chrome a clean visual boundary
-        // without breaking the uniform color above it.
-        chromeSeparator.translatesAutoresizingMaskIntoConstraints = false
-        chromeSeparator.wantsLayer = true
-        chromeSeparator.layer?.backgroundColor =
-            NSColor.separatorColor.withAlphaComponent(0.4).cgColor
-        root.addSubview(chromeSeparator)
-
-        surfaceContainer.translatesAutoresizingMaskIntoConstraints = false
+        // The split tree stays attached here across all chrome changes.
         surfaceContainer.wantsLayer = true
-        surfaceContainer.layer?.backgroundColor = NSColor.clear.cgColor
+        surfaceContainer.frame = root.bounds
         root.addSubview(surfaceContainer)
-
-        // Connections sidebar lives on the left of the surface area, below
-        // the chrome separator. Width animates between 0 (hidden) and
-        // `sidebarOpenWidth` (shown via ⌘S). A 1px vertical rule on its
-        // trailing edge gives the surface a clean visual boundary.
-        sidebar.translatesAutoresizingMaskIntoConstraints = false
-        sidebar.isHidden = true
-        sidebar.hostWindow = window
-        sidebar.onPick = { [weak self] connection in self?.openConnection(connection) }
-        sidebar.onManageConnections = {
-            // Route through the responder chain rather than casting
-            // NSApp.delegate — the SwiftUI `NSApplicationDelegateAdaptor`
-            // wraps the real AppDelegate, so the direct cast can return nil.
-            NSApp.sendAction(#selector(AppDelegate.showConnectionsWindow(_:)),
-                             to: nil, from: nil)
-        }
-        root.addSubview(sidebar)
-
-        sidebarSeparator.translatesAutoresizingMaskIntoConstraints = false
-        sidebarSeparator.wantsLayer = true
-        sidebarSeparator.layer?.backgroundColor =
-            NSColor.separatorColor.withAlphaComponent(0.4).cgColor
-        sidebarSeparator.isHidden = true
-        root.addSubview(sidebarSeparator)
-
-        // `contentLayoutGuide` is the area below the title bar — by anchoring
-        // tabBar.topAnchor to it (instead of root.topAnchor) the tab bar
-        // sits below the system's title-bar drag zone even though
-        // contentView technically extends to the top.
-        let contentLayout = window.contentLayoutGuide as? NSLayoutGuide
-
-        sidebarWidthConstraint = sidebar.widthAnchor.constraint(equalToConstant: 0)
-
-        NSLayoutConstraint.activate([
-            backgroundEffect.topAnchor.constraint(equalTo: root.topAnchor),
-            backgroundEffect.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            backgroundEffect.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            backgroundEffect.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-
-            tabBar.topAnchor.constraint(equalTo: contentLayout?.topAnchor ?? root.topAnchor),
-            tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-
-            chromeSeparator.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
-            chromeSeparator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            chromeSeparator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            chromeSeparator.heightAnchor.constraint(equalToConstant: 1),
-
-            sidebar.topAnchor.constraint(equalTo: chromeSeparator.bottomAnchor),
-            sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            sidebarWidthConstraint,
-
-            sidebarSeparator.topAnchor.constraint(equalTo: sidebar.topAnchor),
-            sidebarSeparator.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
-            sidebarSeparator.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            sidebarSeparator.widthAnchor.constraint(equalToConstant: 1),
-
-            surfaceContainer.topAnchor.constraint(equalTo: chromeSeparator.bottomAnchor),
-            surfaceContainer.leadingAnchor.constraint(equalTo: sidebarSeparator.trailingAnchor),
-            surfaceContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            surfaceContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: panel == nil ? 0 : -9),
-        ])
-
-        if panel != nil {
-            let grip = QuickTerminalGrip()
-            grip.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(grip)
-            NSLayoutConstraint.activate([
-                grip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-                grip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-                grip.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-                grip.heightAnchor.constraint(equalToConstant: 9),
-            ])
-        }
-
-        // Find bar: floats above the terminal surface, hidden by default.
-        // Shown by libghostty firing START_SEARCH when the user hits ⌘F.
-        searchBar.translatesAutoresizingMaskIntoConstraints = false
         searchBar.isHidden = true
         searchBar.wantsLayer = true
         searchBar.layer?.cornerRadius = 6
         searchBar.layer?.borderWidth = 1
-        searchBar.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
-        root.addSubview(searchBar, positioned: .above, relativeTo: surfaceContainer)
-        NSLayoutConstraint.activate([
-            searchBar.topAnchor.constraint(equalTo: chromeSeparator.bottomAnchor, constant: 12),
-            searchBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            searchBar.heightAnchor.constraint(equalToConstant: 32),
-            searchBar.widthAnchor.constraint(equalToConstant: 360),
-        ])
+        root.addSubview(searchBar)
 
+        tabBar.delegate = self
+        tabBar.workspaceSwitcher.ownerWindow = window
+        root.addSubview(tabBar)
+        chromeSeparator.wantsLayer = true
+        root.addSubview(chromeSeparator)
         applySettings(SettingsStore.shared.settings)
 
         // A fully covered window may never receive an occlusion or key notification.
@@ -351,29 +270,150 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func activateLastTab() { tabBar.activate(index: tabBar.count - 1) }
     var sessionCount: Int { tabBar.count }
 
-    // MARK: - Connections sidebar
+    // MARK: - Live layout
 
-    /// Toggle the saved-connections sidebar on the left of the surface area.
-    /// Bound to ⌘S in the View menu.
+    /// Preview on one window. Persist both choices through SettingsStore to
+    /// apply them to all windows. Hidden windows catch up on becoming visible.
+    func applyLayout(_ layout: LayoutPreference, density: SidebarRowDensity) {
+        if preference != layout { railCollapsed = false }
+        preference = layout
+        rowDensity = density
+        updateWindowLayout()
+    }
+
+    @objc func focusTabs(_ sender: Any?) {
+        if lastLayout?.collapsed == true { toggleTabRail() }
+        tabBar.focusActiveTab()
+    }
+
+    @objc func toggleTabRail() {
+        guard preference == .sidebar else { return }
+        railCollapsed.toggle()
+        updateWindowLayout()
+    }
+
     func toggleConnectionsSidebar() {
-        isSidebarVisible.toggle()
-        if isSidebarVisible {
-            sidebar.isHidden = false
-            sidebarSeparator.isHidden = false
+        if lastLayout?.collapsed == true {
+            railCollapsed = false
+            isSidebarVisible = true
+        } else {
+            isSidebarVisible.toggle()
         }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            sidebarWidthConstraint.animator().constant =
-                isSidebarVisible ? sidebarOpenWidth : 0
-        }, completionHandler: { [weak self] in
-            guard let self else { return }
-            DispatchQueue.main.async {
-                guard !self.isSidebarVisible else { return }
-                self.sidebar.isHidden = true
-                self.sidebarSeparator.isHidden = true
+        updateWindowLayout()
+    }
+
+    private func makeConnections() -> ConnectionsSidebar {
+        let panel = ConnectionsSidebar(collapsedFolders: collapsedFolders)
+        panel.hostWindow = window
+        panel.onPick = { [weak self] connection in self?.openConnection(connection) }
+        panel.onManageConnections = {
+            NSApp.sendAction(#selector(AppDelegate.showConnectionsWindow(_:)), to: nil, from: nil)
+        }
+        panel.onCollapse = { [weak self] in self?.toggleConnectionsSidebar() }
+        root.addSubview(panel)
+        sidebar = panel
+        return panel
+    }
+
+    /// The root owns manually positioned siblings. Only the single final
+    /// container frame reaches the split tree, preserving focus and scrollback.
+    private func updateWindowLayout() {
+        guard let window, !window.isMiniaturized, window.occlusionState.contains(.visible) else { return }
+        let layout = TerminalLayout(size: root.bounds.size, preference: preference, collapsed: railCollapsed,
+                                    density: rowDensity, connections: isSidebarVisible, header: terminalHeader != nil)
+        guard layout != lastLayout else { return }
+        lastLayout = layout
+        let width = root.bounds.width
+        let height = root.bounds.height
+        let rail = TerminalLayout.railWidth
+        let strip = TerminalLayout.stripHeight
+        tabBar.configure(layout: layout.preference, collapsed: layout.collapsed,
+                         density: rowDensity, connectionsHeight: layout.connectionsHeight)
+        tabBar.frame = layout.expanded ? NSRect(x: 0, y: 0, width: rail, height: height)
+            : NSRect(x: 0, y: height - strip, width: width, height: strip)
+        chromeSeparator.frame = layout.expanded ? NSRect(x: rail, y: 0, width: 1, height: height)
+            : NSRect(x: 0, y: height - strip - 1, width: width, height: 1)
+        if layout.overlay {
+            if overlayDismiss == nil {
+                let dismiss = NSButton(title: "", target: self, action: #selector(toggleTabRail))
+                dismiss.isBordered = false
+                dismiss.setAccessibilityLabel("Dismiss tab sidebar")
+                dismiss.wantsLayer = true
+                dismiss.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
+                root.addSubview(dismiss, positioned: .below, relativeTo: tabBar)
+                overlayDismiss = dismiss
             }
-        })
+            overlayDismiss?.frame = NSRect(x: rail + 1, y: 0, width: width - rail - 1, height: height - strip)
+        } else {
+            overlayDismiss?.removeFromSuperview()
+            overlayDismiss = nil
+        }
+        if layout.connectionsHeight > 0 {
+            let panel = sidebar ?? makeConnections()
+            panel.frame = NSRect(x: 0, y: layout.expanded ? 32 : 0, width: rail, height: layout.connectionsHeight)
+        } else if let sidebar {
+            collapsedFolders = sidebar.collapsedFolderIDs
+            sidebar.removeFromSuperview()
+            self.sidebar = nil
+        }
+        if let frame = layout.connectionsSeparator {
+            if connectionsSeparator == nil {
+                let rule = NSBox(frame: frame)
+                rule.boxType = .separator
+                root.addSubview(rule)
+                connectionsSeparator = rule
+            }
+            connectionsSeparator?.frame = frame
+        } else {
+            connectionsSeparator?.removeFromSuperview()
+            connectionsSeparator = nil
+        }
+        tintNavigation()
+        let terminal = layout.terminal
+        terminalHeader?.frame = NSRect(x: terminal.minX, y: terminal.maxY, width: terminal.width, height: 30)
+        let findWidth = min(360, width - 32)
+        searchBar.frame = NSRect(x: width - 16 - findWidth, y: terminal.maxY - 44, width: findWidth, height: 32)
+        if surfaceContainer.frame != terminal { surfaceContainer.frame = terminal }
+    }
+
+    private func tintNavigation() {
+        guard let window else { return }
+        let background = window.backgroundColor ?? .windowBackgroundColor
+        let tint = lastLayout?.overlay == true ? background.withAlphaComponent(1) : background
+        tabBar.layer?.backgroundColor = tint.cgColor
+        if let layout = lastLayout, layout.preference == .top, layout.leadingInset == 0 {
+            sidebar?.applyChromeColor(background.withAlphaComponent(1))
+        } else {
+            sidebar?.applyChromeColor(tint)
+        }
+    }
+
+    func refreshTerminalHeader() {
+        guard let window, !window.isMiniaturized, window.occlusionState.contains(.visible),
+              let session = tabBar.activeSession else { return }
+        let pane = session.activeSurface
+        let state = TerminalHeaderState(zoomed: session.isZoomed, disconnected: pane.disconnected,
+                                        exitStatus: pane.disconnectStatus, readOnly: pane.isReadOnly, broadcasting: session.broadcasting)
+        if state.isVisible {
+            if terminalHeader == nil {
+                let header = TerminalHeader()
+                root.addSubview(header, positioned: .below, relativeTo: overlayDismiss ?? tabBar)
+                terminalHeader = header
+            }
+            terminalHeader?.show(state, for: pane)
+        } else if let header = terminalHeader {
+            header.removeFromSuperview()
+            terminalHeader = nil
+        } else { return }
+        updateWindowLayout()
+    }
+
+    private func resumeLayout() {
+        guard window?.occlusionState.contains(.visible) == true else { return }
+        tabBar.resumeUpdates()
+        sidebar?.resumeUpdates()
+        refreshTerminalHeader()
+        updateWindowLayout()
     }
 
     // MARK: - TabBarDelegate
@@ -381,6 +421,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func tabBar(_ bar: TabBarView, didActivate session: Session) {
         if window?.isKeyWindow == true && SecureKeyboard.shared.hasKeyboardFocus { session.setAttention(false) }
         for other in bar.sessions where other !== session && other.broadcasting { other.broadcasting = false }
+        refreshTerminalHeader()
         installSurfaceView(for: session)
         window?.title = session.title
     }
@@ -455,6 +496,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func showSearchBar(for host: SurfaceHostView) {
         guard host.window === window, host.session === tabBar.activeSession else { return }
+        if lastLayout?.overlay == true { toggleTabRail() }
         searchBar.present(over: host)
     }
 
@@ -488,7 +530,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func handleSurfaceClose(_ host: SurfaceHostView) {
         guard let session = host.session,
               tabBar.sessions.contains(where: { $0 === session }) else { return }
-        let wasHidden = host.superview == nil
+        // Panes behind zoom stay in their detached split views, so check the window.
+        let wasHidden = host.window == nil
         host.prepareForClose()
         let empty = session.remove(surface: host)
         if empty {
@@ -511,6 +554,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// `reloadConfig` on the runtime.
     func applySettings(_ settings: AppSettings) {
         guard let window else { return }
+        applyLayout(settings.tabLayout, density: settings.sidebarRowDensity)
         let themeBg = currentThemeBackground()
         let chromeColor = themeBg.withAlphaComponent(CGFloat(settings.backgroundOpacity))
 
@@ -524,21 +568,13 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         // standard light glyphs.
         window.appearance = NSAppearance(named: isLight(themeBg) ? .aqua : .darkAqua)
 
-        // Tab bar tracks the same chrome color. The chromeSeparator and
-        // title bar both blend with it for the uniform top-of-window look.
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
-            tabBar.layer?.backgroundColor = chromeColor.cgColor
+            tintNavigation()
             let separator = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
             chromeSeparator.layer?.backgroundColor = separator
-            sidebarSeparator.layer?.backgroundColor = separator
             searchBar.layer?.borderColor = separator
             searchBar.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.85).cgColor
         }
-
-        // Connections sidebar shares the chrome tint so it reads as part of
-        // the same surrounding shell — and so the behind-window blur shows
-        // through it at the same opacity as the tab bar.
-        sidebar.applyChromeColor(chromeColor)
 
         // Blur: 4 discrete materials. NSVisualEffectView doesn't expose a
         // numeric blur radius, so a slider was fake — these are the actual
@@ -587,6 +623,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     // MARK: - NSWindowDelegate
 
+    func windowDidResize(_ notification: Notification) { updateWindowLayout() }
+    func windowDidEnterFullScreen(_ notification: Notification) { tabBar.needsLayout = true }
+    func windowDidExitFullScreen(_ notification: Notification) { tabBar.needsLayout = true }
+
     func windowDidChangeScreen(_ notification: Notification) {
         installedSurfaces.forEach { $0.syncDisplay() }
     }
@@ -628,6 +668,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func windowWillClose(_ notification: Notification) {
+        tabBar.commitRename()
         stopSSHServices()
         // AppKit can still report a key window and a live first responder here.
         for session in tabBar.sessions {
@@ -650,6 +691,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func syncSurfacePresentation() {
+        resumeLayout()
         if let fallback = initialPresentationFallback {
             fallback.cancel()
             initialPresentationFallback = nil
@@ -662,7 +704,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// inline tab renaming. A non-key window can still have a first responder.
     func refreshSurfaceFocus() {
         if let window, window.isKeyWindow, let active = tabBar.activeSession,
-           (window.firstResponder as? NSTextView)?.isFieldEditor != true {
+           (window.firstResponder as? NSTextView)?.isFieldEditor != true,
+           (window.firstResponder as? NSView)?.isDescendant(of: tabBar) != true {
             window.makeFirstResponder(active.activeSurface)
         }
         syncAfterOrdering()

@@ -7,24 +7,38 @@ final class SettingsStore {
     static let shared = SettingsStore()
 
     static let quickTerminalChanged = Notification.Name("SettingsStore.quickTerminalChanged")
+    static let layoutOnlyKey = "layoutOnly"
     static let changedNotification = Notification.Name("TerminalSettingsDidChange")
+
+    private let persistent: Bool
 
     private(set) var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
-            var prior = oldValue
-            prior.quickTerminalHeight = settings.quickTerminalHeight
-            prior.quickTerminalAutoHide = settings.quickTerminalAutoHide
-            prior.quickTerminalEnabled = settings.quickTerminalEnabled
-            save()
-            if prior != oldValue { NotificationCenter.default.post(name: Self.quickTerminalChanged, object: self) }
-            guard settings != prior else { return }
-            writeRuntimeConf()
-            NotificationCenter.default.post(name: Self.changedNotification, object: self)
+            if persistent { save() }
+            var previous = oldValue
+            previous.quickTerminalHeight = settings.quickTerminalHeight
+            previous.quickTerminalAutoHide = settings.quickTerminalAutoHide
+            previous.quickTerminalEnabled = settings.quickTerminalEnabled
+            if previous != oldValue { NotificationCenter.default.post(name: Self.quickTerminalChanged, object: self) }
+            guard previous != settings else { return }
+
+            // A combined panel and layout update also needs no config reload.
+            previous.tabLayout = settings.tabLayout
+            previous.sidebarRowDensity = settings.sidebarRowDensity
+            let layoutOnly = previous == settings
+            if persistent && !layoutOnly { writeRuntimeConf() }
+            NotificationCenter.default.post(name: Self.changedNotification, object: self, userInfo: [Self.layoutOnlyKey: layoutOnly])
         }
     }
 
+    init(inMemory settings: AppSettings) {
+        persistent = false
+        self.settings = settings
+    }
+
     private init() {
+        persistent = true
         if let url = Self.settingsURL(),
            let data = try? PrivateStorage.read(url),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {

@@ -17,11 +17,13 @@ SINGLE_INSTANCE = {"com.cmuxterm.app"}
 
 
 def prepare(bundle, home):
-    if bundle in ("com.hampusaberg.Gastty", "com.mitchellh.ghostty"):
+    # Side-by-side Gastty builds may use suffixed IDs such as com.hampusaberg.Gastty.base.
+    gastty = bundle == "com.hampusaberg.Gastty" or bundle.startswith("com.hampusaberg.Gastty.")
+    if gastty or bundle == "com.mitchellh.ghostty":
         config = home / ".config/ghostty"
         config.mkdir(parents=True)
         (config / "config").write_text("window-width = 111\nwindow-height = 31\n")
-    if bundle == "com.hampusaberg.Gastty":
+    if gastty:
         support = home / "Library/Application Support" / bundle
         support.mkdir(parents=True)
         (support / "settings.json").write_text('{"hasCompletedOnboarding":true}')

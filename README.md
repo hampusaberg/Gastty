@@ -47,6 +47,9 @@ The build script:
 Daily-driver feature-complete. The small / medium polish items from the original plan have all shipped — what's left is the bigger-features bucket in the [Roadmap](#roadmap) below.
 
 ### Terminal & layout
+
+**Compact top tabs** share one row with the window buttons by default. Choose **View → Use Tab Sidebar** (⌥⌘S) to switch live. The sidebar offers rich or minimal rows, a workspace picker and a Connections section (⌘S). Narrow windows use an overlay. See [Tab layouts](docs/LAYOUT.md).
+
 | Feature | Status |
 |---|---|
 | [Command Palette](docs/COMMAND-PALETTE.md#command-palette) — ⇧⌘P for commands, tabs, connections, snippets and workspaces | Available |
@@ -55,7 +58,7 @@ Daily-driver feature-complete. The small / medium polish items from the original
 | Tabs — rename, pin, tag with a color, drag-reorder, per-tab close, +, ⌘1–⌘9, middle-click close | ✅ |
 | Last-command exit dots and optional coding agent icons for the selected pane in each tab | ✅ |
 | Secure Keyboard Entry and per-pane read-only locks | ✅ |
-| Scrollable tab strip with chevron-left/right buttons when tabs overflow; drag-to-edge auto-scrolls | ✅ |
+| Equal-width tabs shrink to 120 points, then scroll by whole tabs with arrows, gestures or edge dragging | ✅ |
 | Split panes — ⌘D / ⌘⇧D, ⌘[ / ⌘], click-to-focus | ✅ |
 | Custom split view — 8pt grab area, hover highlight, double-click to equalize, smooth proportional resize | ✅ |
 | Drag-to-resize splits with a per-pane minimum so dividers can't squash a pane into a sliver | ✅ |
@@ -88,7 +91,7 @@ The [YubiKey SSH prototype](docs/yubikey-demo/README.md) is available under **Fi
 
 | Action | How |
 |---|---|
-| Reconnect a disconnected saved pane | ⌘R or the inline banner |
+| Reconnect a disconnected saved pane | ⌘R or the terminal header |
 | Insert quoted paths or upload files | Drop, or ⌥-drop for SFTP to a saved SSH pane |
 | Configure local, remote or SOCKS forwards | Edit the connection → Port Forwards |
 | Start or stop a tunnel without a shell | Sidebar contextual menu |
@@ -112,7 +115,7 @@ After a Debug build, run `./scripts/test-ssh-compat/run.sh` with Docker running.
 ### Workspaces
 | Feature | Status |
 |---|---|
-| Workspace switcher pill in the tab bar's trailing edge (current SF Symbol + name) | ✅ |
+| Workspace picker at the end of the tab strip or the top of the sidebar | ✅ |
 | Per-workspace saved connections, folders, and open tabs/splits | ✅ |
 | Picker grid of 24 curated SF Symbols when creating or renaming a workspace | ✅ |
 | Window frame preserved across workspace switches | ✅ |

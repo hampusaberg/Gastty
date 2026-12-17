@@ -1,5 +1,15 @@
 import Foundation
 
+enum LayoutPreference: String, Codable, CaseIterable {
+    case top, sidebar
+}
+
+enum SidebarRowDensity: String, Codable, CaseIterable {
+    case rich, minimal
+
+    var height: CGFloat { self == .rich ? 42 : 26 }
+}
+
 /// User-facing settings backed by JSON in Application Support.
 ///
 /// SettingsStore writes settings.json and the two Ghostty config layers
@@ -17,6 +27,8 @@ struct AppSettings: Codable, Equatable {
     var darkTheme = "TokyoNight Storm"
     var ligatures = true
     var agentIcons = true
+    var tabLayout: LayoutPreference = .top
+    var sidebarRowDensity: SidebarRowDensity = .rich
     var backgroundOpacity: Double = 1.0     // 0.2 … 1.0
     var blurLevel: BlurLevel = .off
     /// First-run flag. `false` means the onboarding window will run on
@@ -53,6 +65,8 @@ struct AppSettings: Codable, Equatable {
         darkTheme = (try? container.decode(String.self, forKey: .darkTheme)) ?? darkTheme
         ligatures = (try? container.decode(Bool.self, forKey: .ligatures)) ?? ligatures
         agentIcons = (try? container.decode(Bool.self, forKey: .agentIcons)) ?? agentIcons
+        tabLayout = (try? container.decode(LayoutPreference.self, forKey: .tabLayout)) ?? tabLayout
+        sidebarRowDensity = (try? container.decode(SidebarRowDensity.self, forKey: .sidebarRowDensity)) ?? sidebarRowDensity
         let opacity = (try? container.decode(Double.self, forKey: .backgroundOpacity)) ?? backgroundOpacity
         backgroundOpacity = min(1, max(0.2, opacity))
         blurLevel = (try? container.decode(BlurLevel.self, forKey: .blurLevel)) ?? blurLevel
