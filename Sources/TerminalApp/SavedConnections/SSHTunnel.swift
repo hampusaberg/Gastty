@@ -1,11 +1,10 @@
 import AppKit
 
-/// One foreground ssh -N process. The sidebar owns these for the lifetime
-/// of its window and releases them on explicit stop or connection removal.
+/// One foreground ssh -N process, independent of the window that started it.
 @MainActor
 final class SSHTunnel {
     let connection: SavedConnection
-    private let process = Process()
+    private let service: SSHService
     private let prompts: AskpassSession
 
     init(connection: SavedConnection, window: NSWindow, onExit: @escaping (SSHTunnel) -> Void) throws {
@@ -17,30 +16,72 @@ final class SSHTunnel {
         if let issue = connection.launchIssue(with: credential) { throw KeyFailure(issue) }
         let jump = connection.jumphostConnectionID.flatMap { SavedConnection.resolve($0, in: ConnectionStore.shared.allConnections) }
         let transport = try connection.applying(credential).transport(jump: jump, identities: KeyIdentity.load())
-        var args = [helper, "jump", transport.binary ?? "/usr/bin/ssh", "-N", "-T"]
+        var args = ["-N", "-T"]
         args += transport.options + transport.route
         args += try PortForward.arguments(connection.forwards)
         args += ["--", transport.destination]
         prompts = try connection.servicePrompts(jump: jump, destination: transport.destination, window: window)
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = args
-        process.environment = ProcessInfo.processInfo.environment.merging(prompts.environment) { _, value in value }
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.prompts.close()
-                onExit(self)
+        service = SSHService(launcher: helper, ssh: transport.binary ?? "/usr/bin/ssh", arguments: args,
+                             environment: prompts.environment)
+        do {
+            try service.start { [weak self, prompts] in
+                prompts.close()
+                if let self { onExit(self) }
             }
-        }
-        do { try process.run() } catch { prompts.close(); throw error }
+        } catch { prompts.close(); throw error }
     }
 
     func stop() {
+        service.stop()
         prompts.close()
-        if process.isRunning { process.terminate() }
+    }
+
+    deinit { service.stop() }
+}
+
+@MainActor
+final class TunnelRegistry: NSObject {
+    static let shared = TunnelRegistry()
+    static let changed = Notification.Name("GasttyTunnelsChanged")
+
+    private var running = [UUID: SSHTunnel]() {
+        didSet { NotificationCenter.default.post(name: Self.changed, object: self) }
+    }
+    var isEmpty: Bool { running.isEmpty }
+    func isRunning(_ id: UUID) -> Bool { running[id] != nil }
+
+    private override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(connectionsChanged),
+                                               name: ConnectionStore.changedNotification, object: nil)
+    }
+
+    @objc private func connectionsChanged() {
+        let connections = ConnectionStore.shared.connections
+        for (id, tunnel) in running where !connections.contains(tunnel.connection) { stop(id) }
+    }
+
+    func stop(_ id: UUID) {
+        running.removeValue(forKey: id)?.stop()
+    }
+
+    func stopAll() {
+        for tunnel in running.values { tunnel.stop() }
+        running.removeAll()
+    }
+
+    func start(_ connection: SavedConnection, window: NSWindow) throws {
+        let id = connection.id
+        guard running[id] == nil else { return }
+        running[id] = try SSHTunnel(connection: connection, window: window) { [weak self, weak window] tunnel in
+            guard let self, self.running[id] === tunnel else { return }
+            self.running.removeValue(forKey: id)
+            guard let parent = window?.isVisible == true ? window : NSApp.mainWindow else { return }
+            let alert = NSAlert()
+            alert.messageText = "Tunnel stopped for \(connection.displayName)"
+            alert.informativeText = "Check your SSH connection and that the listening ports are available."
+            alert.beginSheetModal(for: parent)
+        }
     }
 }
 

@@ -19,6 +19,21 @@ fi
 unset GASTTY_SSH_BIN
 mode=$1
 shift
+if [[ $mode == service ]]; then
+    # Darwin Process starts us as a group leader. Fail closed if that ever
+    # changes. The watcher stays in this group, pinning its ID until KILL.
+    exec 3<&2 2>/dev/null || exit 1
+    kill -0 -- "-$$" || exit 1
+    (
+        trap '' TERM HUP
+        IFS= read -r _ <&3
+        kill -TERM -- "-$$"
+        /bin/sleep 0.3
+        kill -KILL -- "-$$"
+    ) </dev/null >/dev/null &
+    exec 3<&-
+    mode=jump
+fi
 if [[ $mode == jump ]]; then
     ssh_bin=$1
     shift

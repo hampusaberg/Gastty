@@ -228,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `didSwitch`.
     @objc private func workspaceWillSwitch(_ note: Notification) {
         AppPersistence.save(snapshotState())
+        TunnelRegistry.shared.stopAll()
         pendingSwitchFrames = controllers.compactMap { $0.window?.frame }
     }
 
@@ -505,13 +506,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if controllers.isEmpty && !TunnelRegistry.shared.isEmpty { openNewWindow(nil) }
+        return true
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // The Connections window doesn't count — quit only when the user
-        // explicitly closes terminal windows.
-        return controllers.isEmpty
+        // A tunnel can keep Gastty running with no terminal windows.
+        return controllers.isEmpty && TunnelRegistry.shared.isEmpty
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !TunnelRegistry.shared.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Stop SSH tunnels and quit Gastty?"
+        alert.informativeText = "Quitting closes all tunnel connections and their forwarded ports."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Stop Tunnels and Quit")
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        TunnelRegistry.shared.stopAll()
         controllers.forEach { $0.stopSSHServices() }
         ConnectionStore.shared.flushPending()
         // Snapshot tabs / splits / cwds so the next launch can rebuild
@@ -681,7 +697,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controllers.remove(at: index)
         guard controllers.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
-            guard self?.controllers.isEmpty == true else { return }
+            guard self?.controllers.isEmpty == true, TunnelRegistry.shared.isEmpty else { return }
             NSApp.terminate(nil)
         }
     }

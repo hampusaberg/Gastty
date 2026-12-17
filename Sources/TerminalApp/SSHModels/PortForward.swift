@@ -38,8 +38,8 @@ struct PortForward: Codable, Hashable {
         guard !forwards.isEmpty else { return [] }
         // A shared master owns its mux clients' listeners even after a client
         // exits. Give forwarded logins a dedicated foreground transport.
-        var args = ["-o", "ExitOnForwardFailure=yes", "-o", "ControlPath=none", "-o", "ControlMaster=no",
-                    "-o", "ControlPersist=no", "-o", "ForkAfterAuthentication=no"]
+        var args = ["-o", "ClearAllForwardings=no", "-o", "ExitOnForwardFailure=yes", "-o", "ControlPath=none",
+                    "-o", "ControlMaster=no", "-o", "ControlPersist=no", "-o", "ForkAfterAuthentication=no"]
         var listeners = Set<String>()
         for item in forwards {
             let spec = try item.specification()
