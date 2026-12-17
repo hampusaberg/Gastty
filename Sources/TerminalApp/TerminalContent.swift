@@ -7,7 +7,7 @@ enum TerminalContent {
               let url = URL(string: value), url.password == nil else { return nil }
         switch url.scheme?.lowercased() {
         case "http", "https":
-            guard url.user == nil, url.host?.isEmpty == false else { return nil }
+            guard url.user == nil, let host = url.host, !host.isEmpty, host.utf8.count <= 253 else { return nil }
         case "mailto":
             guard !url.path.isEmpty else { return nil }
         case "ssh":
