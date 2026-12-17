@@ -155,10 +155,22 @@ final class CredentialStore {
             accounts[name] = id
         }
         // A manual hop has no approved credential. An identical prompt is ambiguous.
-        if let host = jump?.host ?? connection.jumpHost, host == connection.host { return nil }
+        let hops = jump.map { [$0.host] } ?? (connection.jumpHost ?? "").components(separatedBy: ",")
+        if hops.contains(where: { hopHost($0).caseInsensitiveCompare(connection.host) == .orderedSame }) { return nil }
         guard !accounts.isEmpty else { return nil }
         let viaJump = jump != nil || connection.jumpHost?.isEmpty == false
         return AskpassSession(target: connection.displayName, accounts: accounts, hopCount: viaJump ? 2 : 1,
                               window: window, helper: helper)
+    }
+
+    /// The host of one manual hop: `[user@]host[:port]` or `[user@][v6]:port`.
+    static func hopHost(_ hop: String) -> String {
+        var host = Substring(hop.trimmingCharacters(in: .whitespaces))
+        if let at = host.lastIndex(of: "@") { host = host[host.index(after: at)...] }
+        if host.hasPrefix("["), let close = host.firstIndex(of: "]") {
+            return String(host[host.index(after: host.startIndex)..<close])
+        }
+        if host.filter({ $0 == ":" }).count == 1, let colon = host.firstIndex(of: ":") { host = host[..<colon] }
+        return String(host)
     }
 }

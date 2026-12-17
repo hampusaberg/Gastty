@@ -84,6 +84,24 @@ final class CredentialStoreTests: XCTestCase {
         c.jumpHost = "host"
         XCTAssertNil(CredentialStore.promptSession(for: c, window: nil, account: { _ in "me" }))
     }
+
+    @MainActor func testAmbiguousHopInsideManualRoute() {
+        var c = SavedConnection(name: "", host: "target", user: "me")
+        c.credentialID = UUID()
+        c.jumpUser = "me"
+        for route in ["bastion,target", "target:2222", "bastion,admin@TARGET:2200", "[target]:22"] {
+            c.jumpHost = route
+            XCTAssertNil(CredentialStore.promptSession(for: c, window: nil, helper: "/usr/bin/true",
+                                                       account: { _ in "me" }), route)
+        }
+        c.jumpHost = "bastion,other:2222"
+        let session = CredentialStore.promptSession(for: c, window: nil, helper: "/usr/bin/true", account: { _ in "me" })
+        XCTAssertNotNil(session)
+        session?.close()
+        XCTAssertEqual(CredentialStore.hopHost("u@[::1]:22"), "::1")
+        XCTAssertEqual(CredentialStore.hopHost("::1"), "::1")
+        XCTAssertEqual(CredentialStore.hopHost("a@b@host:22"), "host")
+    }
 }
 
 extension CredentialStoreTests {
