@@ -37,8 +37,8 @@ final class OnboardingFlow {
         self.saved = saved
         themeKey = saved.matchesSystemAppearance ? (dark ? \.darkTheme : \.lightTheme) : \.theme
         theme = saved[keyPath: themeKey]
-        opacity = saved.hasCompletedOnboarding ? saved.windowOpacity : 0.2
-        blur = saved.hasCompletedOnboarding ? saved.backgroundBlur : true
+        opacity = saved.windowOpacity
+        blur = saved.backgroundBlur
     }
 
     var firstRun: Bool { !saved.hasCompletedOnboarding }

@@ -249,14 +249,27 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertTrue(flow.firstRun)
         XCTAssertEqual(flow.layout, .top)
         XCTAssertEqual(flow.density, .rich)
-        XCTAssertEqual(flow.opacity, 0.2)
-        XCTAssertTrue(flow.blur)
+        XCTAssertEqual(flow.opacity, 1)
+        XCTAssertFalse(flow.blur)
         for _ in OnboardingFlow.Step.allCases.dropLast() { flow.navigate(.next) }
         XCTAssertEqual(flow.step, .done)
         XCTAssertEqual(store.settings, AppSettings())
         flow.navigate(.next)
-        XCTAssertTrue(store.settings.hasCompletedOnboarding)
-        XCTAssertEqual(store.settings.windowOpacity, 0.5)
+        var expected = AppSettings()
+        expected.hasCompletedOnboarding = true
+        XCTAssertEqual(store.settings, expected)
+        XCTAssertEqual(store.settings.windowOpacity, 1)
+        XCTAssertFalse(store.settings.backgroundBlur)
+    }
+
+    @MainActor
+    func testFirstLaunchTranslucentChoiceUsesEightyFivePercentWithBlur() {
+        let store = SettingsStore(inMemory: AppSettings())
+        let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: true) { _, _ in }
+        flow.blur = true
+        XCTAssertEqual(flow.opacity, AppSettings.blurOpacity)
+        for _ in OnboardingFlow.Step.allCases { flow.navigate(.next) }
+        XCTAssertEqual(store.settings.windowOpacity, 0.85)
         XCTAssertTrue(store.settings.backgroundBlur)
     }
 

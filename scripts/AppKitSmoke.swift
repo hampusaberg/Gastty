@@ -356,6 +356,15 @@ struct Smoke {
             click("Sidebar")
             click("Continue")
             precondition(descendants(content).contains { $0 is NSSlider })
+            let tourSlider = descendants(content).compactMap { $0 as? NSSlider }.first { $0.identifier?.rawValue == "opacitySlider" }!
+            let tourBlur = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "blurCheckbox" }!
+            precondition(tourSlider.doubleValue == saved.windowOpacity && (tourBlur.state == .on) == saved.backgroundBlur)
+            precondition(tourSlider.minValue == 0.5 && tourSlider.allowsTickMarkValuesOnly)
+            if saved.windowOpacity == 1 && !saved.backgroundBlur {
+                tourBlur.performClick(nil)
+                precondition(tourSlider.doubleValue == AppSettings.blurOpacity)
+                tourBlur.performClick(nil)
+            }
             click("Continue")
             let demos = descendants(content).compactMap { $0 as? TourIllustration }
             precondition(demos.count == 3 && demos.allSatisfy { !$0.visibleRect.isEmpty })
