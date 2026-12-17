@@ -77,13 +77,19 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         super.init(window: window)
         window.delegate = self
 
-        backgroundEffect.frame = root.bounds
         backgroundEffect.autoresizingMask = [.width, .height]
         backgroundEffect.material = .hudWindow
         backgroundEffect.blendingMode = .behindWindow
         backgroundEffect.state = .inactive
         backgroundEffect.isHidden = true
-        root.addSubview(backgroundEffect)
+        if let content = window.contentView, content !== root {
+            // Quick Terminal: blur behind the resize grip too.
+            backgroundEffect.frame = content.bounds
+            content.addSubview(backgroundEffect, positioned: .below, relativeTo: nil)
+        } else {
+            backgroundEffect.frame = root.bounds
+            root.addSubview(backgroundEffect)
+        }
 
         // The split tree stays attached here across all chrome changes.
         surfaceContainer.wantsLayer = true
