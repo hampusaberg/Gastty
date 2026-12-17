@@ -472,7 +472,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func handleSurfaceClose(_ host: SurfaceHostView) {
         guard let session = host.session,
               tabBar.sessions.contains(where: { $0 === session }) else { return }
-        let wasHidden = host.superview == nil
+        // Panes behind zoom stay in their detached split views, so check the window.
+        let wasHidden = host.window == nil
         host.prepareForClose()
         let empty = session.remove(surface: host)
         if empty {
