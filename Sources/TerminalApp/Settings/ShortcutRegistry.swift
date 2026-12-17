@@ -85,12 +85,29 @@ struct ShortcutBinding: Codable, Hashable {
 
     var isBound: Bool { !key.isEmpty }
 
+    private static let keyLabels: [NSEvent.SpecialKey: String] = [
+        .carriageReturn: "↩", .enter: "⌤", .tab: "⇥", .backTab: "⇤", .backspace: "⌫", .delete: "⌫",
+        .upArrow: "↑", .downArrow: "↓", .leftArrow: "←", .rightArrow: "→",
+        .insert: "Insert", .deleteForward: "⌦", .home: "↖", .begin: "Begin", .end: "↘", .pageUp: "⇞", .pageDown: "⇟",
+        .printScreen: "Print Screen", .scrollLock: "Scroll Lock", .pause: "Pause", .sysReq: "Sys Req", .break: "Break",
+        .reset: "Reset", .stop: "Stop", .menu: "Menu", .user: "User", .system: "System", .print: "Print",
+        .clearLine: "Clear Line", .clearDisplay: "Clear Display", .insertLine: "Insert Line", .deleteLine: "Delete Line",
+        .insertCharacter: "Insert Character", .deleteCharacter: "Delete Character", .prev: "Previous", .next: "Next",
+        .select: "Select", .execute: "Execute", .undo: "Undo", .redo: "Redo", .find: "Find", .help: "Help", .modeSwitch: "Mode Switch",
+    ]
+
     /// Human-readable form, e.g. "⌘K", "⇧⌘D", or "—" when unbound.
     var displayString: String {
         guard isBound else { return "—" }
-        if key == "\u{f70d}" { return mods.displayString + "F10" }
-        let symbols = ["\r": "↩", "\u{f700}": "↑", "\u{f701}": "↓", "\u{f702}": "←", "\u{f703}": "→"]
-        return mods.displayString + (symbols[key] ?? key.uppercased())
+        guard key.unicodeScalars.count == 1, let scalar = key.unicodeScalars.first else {
+            return mods.displayString + key.uppercased()
+        }
+        let code = Int(scalar.value)
+        let first = NSEvent.SpecialKey.f1.rawValue
+        if (first...NSEvent.SpecialKey.f35.rawValue).contains(code) {
+            return mods.displayString + "F\(code - first + 1)"
+        }
+        return mods.displayString + (Self.keyLabels[.init(rawValue: code)] ?? key.uppercased())
     }
 }
 

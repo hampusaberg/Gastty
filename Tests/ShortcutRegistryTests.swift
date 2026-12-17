@@ -2,6 +2,22 @@ import AppKit
 import XCTest
 
 final class ShortcutRegistryTests: XCTestCase {
+    func testFunctionAndNavigationKeyLabels() throws {
+        for number in 1...35 {
+            let key = try XCTUnwrap(UnicodeScalar(0xf704 + number - 1))
+            XCTAssertEqual(ShortcutBinding(key: String(key), mods: .shift).displayString, "⇧F\(number)")
+        }
+        let labels: [NSEvent.SpecialKey: String] = [
+            .upArrow: "↑", .downArrow: "↓", .leftArrow: "←", .rightArrow: "→",
+            .home: "↖", .end: "↘", .pageUp: "⇞", .pageDown: "⇟", .deleteForward: "⌦", .menu: "Menu",
+        ]
+        for (key, label) in labels {
+            XCTAssertEqual(ShortcutBinding(key: String(key.unicodeScalar), mods: .command).displayString, "⌘" + label)
+        }
+        XCTAssertEqual(ShortcutBinding(key: "k", mods: .command).displayString, "⌘K")
+        XCTAssertEqual(ShortcutBinding.unbound.displayString, "—")
+    }
+
     func testDefaultShortcutsAreUnique() {
         let registry = ShortcutRegistry(overrides: [:])
         let ids = Set(registry.entries.map(\.id))
