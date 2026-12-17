@@ -70,6 +70,17 @@ The [YubiKey SSH prototype](docs/yubikey-demo/README.md) is available under **Fi
 | SSH jumphost / ProxyJump support per connection (with the `env`-prefix workaround for libghostty's `exec -l` argv[0] mangling) | ✅ |
 | A single connection can opt into multiple workspaces — manage memberships from the Connections settings | ✅ |
 
+[SSH pane guide](docs/SSH.md) covers disconnects, transfers, tunnels, snippets and broadcast input.
+
+| Action | How |
+|---|---|
+| Reconnect a disconnected saved pane | ⌘R or the inline banner |
+| Insert quoted paths or upload files | Drop, or ⌥-drop for SFTP to a saved SSH pane |
+| Configure local, remote or SOCKS forwards | Edit the connection → Port Forwards |
+| Start or stop a tunnel without a shell | Sidebar contextual menu |
+| Insert a global or connection snippet | ⇧⌘S |
+| Broadcast input to the current tab | ⇧⌘B |
+
 #### SSH compatibility
 
 Saved connections and plain `ssh host` in a Ghostty-integrated shell use **Automatic** by default. On the first login, Gastty checks for `xterm-ghostty` and uses `tic` to install a missing entry under the remote user’s `~/.terminfo`. Setup and login normally share one SSH connection. Gastty respects your SSH multiplexing settings. With `ControlPath none`, the first login may prompt twice because setup needs a separate connection. The login uses the account’s normal shell. If installation fails, Gastty uses `xterm-256color`. The server controls whether it accepts `COLORTERM`, `TERM_PROGRAM`, and `TERM_PROGRAM_VERSION` through `AcceptEnv`.

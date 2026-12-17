@@ -44,6 +44,14 @@ swiftc -parse-as-library -module-name Smoke -target "$arch-apple-macosx13.0" \
 # Permit the Kitty paste event's follow-up read on the private smoke pasteboard.
 printf '\nclipboard-read = ask\n' >> "$app/Resources/default.conf"
 cp scripts/smoke-clipboard.py "$tmp/gastty.py"
+# Two isolated destinations exercise Ghostty's real exit notifications.
+cat > "$tmp/fixture" <<'SH'
+case "${!#}" in
+    fixture@lost.invalid) echo disconnected; exit 255 ;;
+    fixture@clean.invalid) exit 0 ;;
+esac
+SH
+sed -i '' '/^unset GASTTY_SSH_BIN/r '"$tmp/fixture" "$app/Resources/gastty-ssh"
 codesign --force --sign - "$tmp/Smoke.app"
 env HISTFILE=/dev/null CFFIXED_USER_HOME="$tmp" HOME="$tmp" ZDOTDIR="$tmp" XDG_CONFIG_HOME="$tmp/config" \
   "$app/MacOS/Gastty"

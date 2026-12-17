@@ -24,7 +24,8 @@ mkdir "$TEST_HOME/.ssh"
 ln -s "$RESOURCES/terminfo" "$TEST_HOME/terminfo"
 ssh-keygen -q -t ed25519 -N '' -f "$TEST_HOME/test user's key"
 cp "$RESOURCES/gastty-ssh" "$TEST_HOME/"
-swiftc ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$TEST_HOME/saved"
+swiftc ../../Sources/TerminalApp/SSHModels/{PortForward,SFTPUpload}.swift ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift \
+    ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$TEST_HOME/saved"
 # Isolate the user's SSH config and log setup attempts separately from logins.
 cat > "$TEST_HOME/ssh" <<'SH'
 #!/bin/bash
@@ -220,6 +221,9 @@ result=$(printf 'input\n' | HOME="$TEST_HOME" PATH="$TEST_HOME:$PATH" \
     shell debian 'cat; echo once >> count; wc -l < count')
 [[ $result == $'input\n1' && ! -s $TEST_HOME/probes ]]
 echo "PASS remote command and stdin"
+"$TEST_HOME/saved" debian exercise
+docker exec "$(cat "$TEST_HOME/debian.id")" sh -c 'test "$(cat "/home/tester/quote '\'' [*] 雪")" = replacement'
+echo "PASS SFTP literal name, refused overwrite and atomic replacement"
 /usr/bin/expect regressions.exp "${stale_hosts[@]}"
 login alpine xterm xterm-256color 0
 for host in alpine debian bash3 old oldzsh dash tcsh; do
