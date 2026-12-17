@@ -4,7 +4,7 @@ Open a saved connection with **File → Quick Connect** (⌘K), double-click it 
 
 ## Disconnect and restore
 
-A clean exit closes the pane. Other exits leave the transcript available for scrolling and copying. An orange dot in the tab marks a disconnected selected pane. Disconnection clears the read-only lock. The transcript still rejects input, and a new connection starts unlocked. **File → Reconnect** (⌘R) replaces the disconnected pane with a fresh session using the current saved connection, jump host and credentials. Copy any output you need before reconnecting. Gastty never sends previous terminal input to the new session. If the connection was deleted, the banner stays available and you can close the pane.
+A clean exit closes the pane. Other exits leave the transcript available for scrolling and copying. An orange dot in the tab marks a disconnected selected pane. Disconnection clears the read-only lock. The transcript still rejects input, and a new connection starts unlocked. **File → Reconnect** (⌘R) replaces the disconnected pane with a fresh session using the current saved connection, jump host and credentials. Copy any output you need before reconnecting. Gastty never sends previous terminal input to the new session. Select a disconnected pane to see its exit status when known, **Reconnect** and **Close** above the terminal. If the connection was deleted, you can still close the pane from this header.
 
 Layout restore remembers the saved UUID and opens a disconnected placeholder. It does not authenticate, restore a transcript or start a local shell in a remote directory. Manually started SSH sessions have the lifecycle of the local shell.
 
@@ -41,6 +41,6 @@ Never put secrets in snippets. They are stored as plain text in `snippets.json` 
 
 ## Broadcast
 
-With at least two writable panes, choose **Edit → Broadcast Input to Tab** (⇧⌘B). Every receiving pane has a red border and a **Stop Broadcasting** button. Keystrokes and pasted text reach all writable panes in this tab, including local shells. Check each prompt first and turn broadcasting off before entering sensitive information. Snippet insertion and file drops target one pane.
+With at least two writable panes, choose **Edit → Broadcast Input to Tab** (⇧⌘B). Every receiving pane has a red border. A single **Stop Broadcasting** button appears above the terminal. Progress bars remain visible inside the border. Keystrokes and pasted text reach all writable panes in this tab, including local shells. Check each prompt first and turn broadcasting off before entering sensitive information. Snippet insertion and file drops target one pane.
 
 Broadcast is unavailable while zoomed. It starts off and turns off on zoom, tab changes, split changes, read-only changes, SSH disconnection or reconnect. When Gastty detects secure input in any pane, it stops broadcasting and shows a notice. You must turn broadcasting back on yourself. Some remote programs and full-screen prompts do not expose password entry to the local terminal. Other windows never receive mirrored input. Change these shortcuts in **Settings → Keyboard**.
