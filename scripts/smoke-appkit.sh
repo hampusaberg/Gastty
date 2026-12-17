@@ -31,13 +31,15 @@ while IFS= read -r file; do
   [[ "$file" == */TerminalApp.o ]] || inputs+=("$file")
 done < "$objects/Gastty.LinkFileList"
 
+# GhosttyKit has one macOS slice. The native and universal archives have different names.
+archive=$(plutil -extract AvailableLibraries.0.LibraryPath raw -o - Frameworks/GhosttyKit.xcframework/Info.plist)
 swiftc -parse-as-library -module-name Smoke -target "$arch-apple-macosx13.0" \
   -I "$products" -I "$products/include" -F "$products" \
   -framework Sparkle -framework Carbon -framework Metal -framework MetalKit \
   -framework MetalPerformanceShaders -framework QuartzCore -framework AppKit \
   -framework CoreText -framework UniformTypeIdentifiers -framework UserNotifications \
   -lc++ -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  scripts/AppKitSmoke.swift "${inputs[@]}" "$products/libghostty-internal-fat.a" \
+  scripts/AppKitSmoke.swift "${inputs[@]}" "$products/$archive" \
   -o "$app/MacOS/Gastty"
 codesign --force --sign - "$tmp/Smoke.app"
 env HISTFILE=/dev/null CFFIXED_USER_HOME="$tmp" HOME="$tmp" ZDOTDIR="$tmp" XDG_CONFIG_HOME="$tmp/config" \

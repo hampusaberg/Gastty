@@ -25,10 +25,11 @@ For rapid iteration: open `Gastty.xcodeproj` in Xcode and hit `⌘R`. Xcode rebu
 Requires: macOS 13+, Homebrew, Xcode 15+.
 
 ```sh
-brew install zig@0.15 xcodegen
+brew install xcodegen
 git clone --recursive git@github.com:hampusaberg/Gastty.git
 cd Gastty
-./scripts/build-libghostty.sh      # ~5 min first run, cached after
+zig_dir=$(./scripts/install-zig.sh)   # Verify Zig 0.17.0 in a private directory
+PATH="$zig_dir:$PATH" ./scripts/build-libghostty.sh
 xcodegen                            # generates Gastty.xcodeproj
 xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
            -derivedDataPath build/ -destination 'platform=macOS' build

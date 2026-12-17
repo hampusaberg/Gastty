@@ -187,6 +187,18 @@ struct Smoke {
         while !viewport().contains("gastty") && Date() < echo { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         precondition(viewport().contains("gastty"))
         print("Terminal input echoed")
+        // The 1.4 clipboard ABI passes byte counts. The embedded NUL must
+        // survive and the trailing bytes beyond the count must be ignored.
+        "text/plain".withCString { mime in
+            let expected = "a\0é"
+            (expected + "extra").withCString { data in
+                var entry = ghostty_clipboard_content_s(mime: mime, data: data, len: expected.utf8.count)
+                precondition(GhosttyRuntime.clipboardText(entry) == expected)
+                entry.len -= 1
+                precondition(GhosttyRuntime.clipboardText(entry) == nil)
+            }
+        }
+        print("Clipboard byte lengths and UTF-8 validation passed")
         for operation in [GhosttyRuntime.ClipboardOperation.paste, .read, .write] {
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(host)

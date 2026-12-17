@@ -160,50 +160,55 @@ final class GhosttyRuntime: ObservableObject {
                 return true
             }
         }
-        runtime.read_clipboard_cb = { userdata, _, state in
-            // userdata is the SurfaceHostView pointer we set on surface
-            // creation. Pull the bound surface_t off it and complete the
-            // request synchronously with whatever's on the system clipboard.
-            guard let userdata,
-                  let str = NSPasteboard.general.string(forType: .string) else {
-                return false
+        runtime.read_clipboard_cb = { userdata, location, state, mimes, count, list in
+            // Gastty only serves plain text from the general pasteboard.
+            guard let userdata, location == GHOSTTY_CLIPBOARD_STANDARD, !list else {
+                return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED
             }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
-            guard let surface = host.surface else { return false }
-            str.withCString { ptr in
-                ghostty_surface_complete_clipboard_request(surface, ptr, state, false)
+            guard let surface = host.surface, let mimes,
+                  (0..<count).contains(where: { mimes[$0].map { String(cString: $0) } == "text/plain" }),
+                  let value = NSPasteboard.general.string(forType: .string) else {
+                return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
             }
-            return true
+            GhosttyRuntime.completeClipboard(surface, state: state, text: value, confirmed: false)
+            return GHOSTTY_CLIPBOARD_READ_STARTED
         }
-        runtime.confirm_read_clipboard_cb = { userdata, text, state, request in
+        runtime.confirm_read_clipboard_cb = { userdata, confirm, state, request in
             guard let userdata else { return }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
-            let value = text.map { String(cString: $0) } ?? ""
-            let paste = request == GHOSTTY_CLIPBOARD_REQUEST_PASTE
-            // Retain the host until completion. The request belongs to this
-            // surface even if the user switches tabs while the sheet is up.
-            let finish: (Bool) -> Void = { allowed in
-                guard let surface = host.surface else { return }
-                (allowed ? value : "").withCString {
-                    ghostty_surface_complete_clipboard_request(surface, $0, state, true)
+            guard let surface = host.surface else { return }
+            // Copy the borrowed bytes now. Never re-read the pasteboard after approval.
+            guard let payload = confirm?.pointee, payload.contents_len == 1, payload.available_len == 0,
+                  let entry = payload.contents?.pointee, let value = GhosttyRuntime.clipboardText(entry) else {
+                ghostty_surface_deny_clipboard_request(surface, state)
+                return
+            }
+            let operation: ClipboardOperation
+            switch request {
+            case GHOSTTY_CLIPBOARD_REQUEST_PASTE: operation = .paste
+            case GHOSTTY_CLIPBOARD_REQUEST_OSC_52_READ, GHOSTTY_CLIPBOARD_REQUEST_KITTY_READ: operation = .read
+            case GHOSTTY_CLIPBOARD_REQUEST_KITTY_WRITE: operation = .write
+            default:
+                ghostty_surface_deny_clipboard_request(surface, state)
+                return
+            }
+            // Keep the host and its surface alive for the lifetime of the sheet.
+            DispatchQueue.main.async {
+                GhosttyRuntime.confirmClipboard(on: host, operation: operation, pasteText: value) { allowed in
+                    guard let surface = host.surface else { return }
+                    if allowed {
+                        GhosttyRuntime.completeClipboard(surface, state: state, text: value, confirmed: true)
+                    } else {
+                        ghostty_surface_deny_clipboard_request(surface, state)
+                    }
                 }
             }
-            DispatchQueue.main.async {
-                GhosttyRuntime.confirmClipboard(on: host, operation: paste ? .paste : .read,
-                                                pasteText: value, completion: finish)
-            }
         }
-        runtime.write_clipboard_cb = { userdata, _, content, len, confirm in
-            // content is an array of {mime, data} structs of length `len`.
-            // We only honor text/plain — image/file URLs are out of scope.
-            guard let content, len > 0 else { return }
+        runtime.write_clipboard_cb = { userdata, location, content, len, confirm in
+            guard location == GHOSTTY_CLIPBOARD_STANDARD, let content else { return }
             for i in 0..<len {
-                let entry = content[i]
-                guard let mimePtr = entry.mime,
-                      let dataPtr = entry.data else { continue }
-                let mime = String(cString: mimePtr)
-                guard mime == "text/plain" else { continue }
-                let str = String(cString: dataPtr)
+                guard let str = GhosttyRuntime.clipboardText(content[i]) else { continue }
                 let write: (Bool) -> Void = { allowed in
                     guard allowed else { return }
                     NSPasteboard.general.clearContents()
@@ -236,6 +241,26 @@ final class GhosttyRuntime: ObservableObject {
     deinit {
         if let app { ghostty_app_free(app) }
         if let config { ghostty_config_free(config) }
+    }
+
+    static func clipboardText(_ entry: ghostty_clipboard_content_s) -> String? {
+        guard let mime = entry.mime, String(cString: mime) == "text/plain", let data = entry.data else { return nil }
+        return String(bytes: UnsafeRawBufferPointer(start: data, count: entry.len), encoding: .utf8)
+    }
+
+    private static func completeClipboard(_ surface: ghostty_surface_t, state: UnsafeMutableRawPointer?,
+                                          text: String, confirmed: Bool) {
+        "text/plain".withCString { mime in
+            text.withCString { data in
+                var entry = ghostty_clipboard_content_s(mime: mime, data: data, len: text.utf8.count)
+                withUnsafePointer(to: &entry) { contents in
+                    var payload = ghostty_clipboard_complete_s(contents: contents, contents_len: 1,
+                                                               available: nil, available_len: 0,
+                                                               confirmed: confirmed, remember: false)
+                    ghostty_surface_complete_clipboard_request(surface, &payload, state)
+                }
+            }
+        }
     }
 
     /// Build a fresh `ghostty_config_t` from disk. Caller owns the returned
