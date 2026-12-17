@@ -69,6 +69,19 @@ final class QuickTerminalTests: XCTestCase {
         XCTAssertTrue(state.shouldOrderOut(after: last))
     }
 
+    func testHeldHotkeyAndMissingRelease() {
+        var presses = QuickTerminalKeyPresses()
+        XCTAssertTrue(presses.accept(down: true, time: 0, repeatDelay: 1.2))
+        XCTAssertFalse(presses.accept(down: true, time: 1.2, repeatDelay: 1.2))
+        for tick in 13...40 {
+            XCTAssertFalse(presses.accept(down: true, time: Double(tick) / 10, repeatDelay: 1.2))
+        }
+        // Losing the up event cannot block a subsequent press indefinitely.
+        XCTAssertTrue(presses.accept(down: true, time: 6, repeatDelay: 1.2))
+        XCTAssertFalse(presses.accept(down: false, time: 6.01, repeatDelay: 1.2))
+        XCTAssertTrue(presses.accept(down: true, time: 6.02, repeatDelay: 1.2))
+    }
+
     func testFrameAndDrag() {
         let laptop = CGRect(x: 0, y: 80, width: 1440, height: 900)
         let left = CGRect(x: -1920, y: -300, width: 1920, height: 1080)

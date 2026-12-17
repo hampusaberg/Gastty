@@ -10,7 +10,7 @@ final class QuickTerminalHotKey {
     private var handler: EventHandlerRef?
     private var hotKey: EventHotKeyRef?
     private var current: ShortcutBinding?
-    private var pressed = false
+    private var presses = QuickTerminalKeyPresses()
     private var action: (() -> Void)?
     private(set) var notice = "" {
         didSet { NotificationCenter.default.post(name: Self.changed, object: nil) }
@@ -32,7 +32,7 @@ final class QuickTerminalHotKey {
         if let hotKey { UnregisterEventHotKey(hotKey) }
         hotKey = nil
         current = nil
-        pressed = false
+        presses = QuickTerminalKeyPresses()
     }
 
     var recording = false {
@@ -68,7 +68,8 @@ final class QuickTerminalHotKey {
         if binding.mods.contains(.option) { flags |= optionKey }
         if binding.mods.contains(.shift) { flags |= shiftKey }
         let id = EventHotKeyID(signature: Self.signature, id: 1)
-        let result = RegisterEventHotKey(UInt32(code), UInt32(flags), id, GetApplicationEventTarget(), 0, &hotKey)
+        let result = RegisterEventHotKey(UInt32(code), UInt32(flags), id,
+                                         GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &hotKey)
         guard result == noErr else {
             notice = "\(binding.displayString) unavailable (\(result)). Try another shortcut."
             return
@@ -93,9 +94,10 @@ final class QuickTerminalHotKey {
                 guard id.signature == QuickTerminalHotKey.signature, id.id == 1 else { return OSStatus(eventNotHandledErr) }
                 let owner = QuickTerminalHotKey.shared
                 let down = GetEventKind(event) == kEventHotKeyPressed
-                let fire = down && !owner.pressed && owner.hotKey != nil
-                owner.pressed = down
-                if fire { owner.action?() }
+                if owner.hotKey != nil && owner.presses.accept(down: down, time: GetEventTime(event),
+                                                             repeatDelay: NSEvent.keyRepeatDelay) {
+                    owner.action?()
+                }
                 return noErr
             }
         }, 2, &events, nil, &handler) == noErr
