@@ -437,6 +437,48 @@ struct Smoke {
                 screenshot(preferences.window!, name: "settings")
                 preferences.close()
             }
+            if output != nil {
+                // Visual states for the GUI pass: tab overflow, broadcast, progress and disconnect.
+                func closeSession(_ session: Session) {
+                    for leaf in session.rootNode.allLeaves() { demo.handleSurfaceClose(leaf) }
+                }
+                func captureBoth(_ name: String) {
+                    for mode in [NSAppearance.Name.aqua, .darkAqua] {
+                        GhosttyRuntime.shared.applyAppearance(NSAppearance(named: mode)!)
+                        demo.applySettings(SettingsStore.shared.settings)
+                        screenshot(demoWindow, name: name + (mode == .aqua ? "-light" : "-dark"))
+                    }
+                }
+                let previous = tabs.activeSession!
+                let extra = (1...10).map { demo.addNewSession(title: "Overflow \($0)") }
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                screenshot(demoWindow, name: "overflow-wide")
+                let wide = demoWindow.frame
+                demoWindow.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 560, height: wide.height), display: true)
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                screenshot(demoWindow, name: "overflow-narrow")
+                demoWindow.setFrame(wide, display: true)
+                extra.forEach(closeSession)
+                let states = demo.addNewSession(title: "States")
+                let left = states.activeSurface
+                waitForWindow(demo) { left.workingDirectory != nil }
+                GhosttyRuntime.shared.performSplit(from: left, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT)
+                let right = states.activeSurface
+                precondition(right !== left)
+                waitForWindow(demo) { right.workingDirectory != nil }
+                enter("printf '\\033]9;4;1;40\\007'", on: left)
+                waitForWindow(demo) { left.progressBar?.progress?.percent == 40 }
+                states.broadcasting = true
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                captureBoth("broadcast-progress")
+                right.showDisconnected(status: 255)
+                precondition(!states.broadcasting)
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                captureBoth("disconnected")
+                closeSession(states)
+                tabs.setActive(session: previous)
+                precondition(tabs.activeSession === previous)
+            }
             // Only write to this smoke app's private XDG home.
             let configDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("config/ghostty")
             precondition(env["XDG_CONFIG_HOME"] == NSHomeDirectory() + "/config")
