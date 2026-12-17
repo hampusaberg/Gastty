@@ -1,0 +1,659 @@
+{
+  "date": "2026-12-17T01:21:01+0100",
+  "machine": {
+    "chip": "Apple M5",
+    "memory_bytes": 17179869184,
+    "macOS": "27.2",
+    "build": "26B123",
+    "power": "Now drawing from 'AC Power'"
+  },
+  "metrics": [
+    "idle",
+    "ten",
+    "throughput"
+  ],
+  "runs": 3,
+  "layout": "windows",
+  "can_post": false,
+  "settle_s": 5,
+  "idle_s": 10,
+  "apps": [
+    {
+      "name": "Gastty",
+      "id": "com.hampusaberg.Gastty",
+      "executable": "$REPO/build/Build/Products/Release/Gastty.app/Contents/MacOS/Gastty",
+      "version": "0.7.10",
+      "build": "20",
+      "trials": [
+        {
+          "values": {
+            "one_rss_MiB": 102.734375,
+            "one_physical_MiB": 103.73540496826172,
+            "one_threads": 12.0,
+            "one_cpu_pct": 0.9457633837416516,
+            "one_interrupt_wakeups_s": 148.6622068587402,
+            "one_pkg_idle_wakeups_s": 75.52999219435995,
+            "seq_s": 1.051852041,
+            "cat_s": 1.022625583,
+            "procs10_rss_MiB": 980.875,
+            "procs10_physical_MiB": 643.4011077880859,
+            "procs10_threads": 103.0,
+            "procs10_cpu_pct": 1.2374259074797846,
+            "procs10_interrupt_wakeups_s": 154.68953975410128,
+            "procs10_pkg_idle_wakeups_s": 86.1941714725503
+          },
+          "errors": [],
+          "pids": [
+            258,
+            511,
+            518,
+            661,
+            671,
+            691,
+            745,
+            777,
+            785,
+            794,
+            802
+          ],
+          "bounds_pt": {
+            "x": 450.0,
+            "y": 156.0,
+            "width": 900.0,
+            "height": 600.0
+          },
+          "grid": {
+            "columns": 111,
+            "lines": 31
+          },
+          "ten_geometry": [
+            {
+              "pid": 511,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 518,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 661,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 671,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 691,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 745,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 777,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 785,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 794,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 802,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            }
+          ]
+        },
+        {
+          "values": {
+            "one_rss_MiB": 111.984375,
+            "one_physical_MiB": 104.07917785644531,
+            "one_threads": 12.0,
+            "one_cpu_pct": 1.164163250506939,
+            "one_interrupt_wakeups_s": 139.95717719959725,
+            "one_pkg_idle_wakeups_s": 73.72476571970219,
+            "seq_s": 1.049913625000002,
+            "cat_s": 1.0222624160000038,
+            "procs10_rss_MiB": 958.609375,
+            "procs10_physical_MiB": 642.6822891235352,
+            "procs10_threads": 106.0,
+            "procs10_cpu_pct": 1.2947321981926223,
+            "procs10_interrupt_wakeups_s": 149.3114073306763,
+            "procs10_pkg_idle_wakeups_s": 48.17141789383265
+          },
+          "errors": [],
+          "pids": [
+            880,
+            1161,
+            1169,
+            1291,
+            1318,
+            1326,
+            1383,
+            1390,
+            1413,
+            1420,
+            1427
+          ],
+          "bounds_pt": {
+            "x": 450.0,
+            "y": 156.0,
+            "width": 900.0,
+            "height": 600.0
+          },
+          "grid": {
+            "columns": 111,
+            "lines": 31
+          },
+          "ten_geometry": [
+            {
+              "pid": 1161,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1169,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1291,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1318,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1326,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1383,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1390,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1413,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1420,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1427,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            }
+          ]
+        },
+        {
+          "values": {
+            "one_rss_MiB": 111.828125,
+            "one_physical_MiB": 104.43855285644531,
+            "one_threads": 12.0,
+            "one_cpu_pct": 1.0386387331978395,
+            "one_interrupt_wakeups_s": 160.41305747032087,
+            "one_pkg_idle_wakeups_s": 96.24783448219252,
+            "seq_s": 1.0475532909999998,
+            "cat_s": 1.0148324579999866,
+            "procs10_rss_MiB": 966.21875,
+            "procs10_physical_MiB": 643.3384475708008,
+            "procs10_threads": 109.0,
+            "procs10_cpu_pct": 1.1806808299363243,
+            "procs10_interrupt_wakeups_s": 153.4674718908686,
+            "procs10_pkg_idle_wakeups_s": 84.92666087710829
+          },
+          "errors": [],
+          "pids": [
+            1570,
+            1794,
+            1801,
+            1897,
+            1951,
+            1958,
+            2007,
+            2014,
+            2037,
+            2045,
+            2052
+          ],
+          "bounds_pt": {
+            "x": 450.0,
+            "y": 156.0,
+            "width": 900.0,
+            "height": 600.0
+          },
+          "grid": {
+            "columns": 111,
+            "lines": 31
+          },
+          "ten_geometry": [
+            {
+              "pid": 1794,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1801,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1897,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1951,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 1958,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 2007,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 2014,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 2037,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 2045,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            },
+            {
+              "pid": 2052,
+              "bounds_pt": {
+                "x": 450.0,
+                "y": 156.0,
+                "width": 900.0,
+                "height": 600.0
+              },
+              "grid": {
+                "columns": 111,
+                "lines": 31
+              }
+            }
+          ]
+        }
+      ],
+      "summary": {
+        "one_rss_MiB": {
+          "n": 3,
+          "median": 111.828125,
+          "p90": 111.984375,
+          "stddev": 5.295960774102593
+        },
+        "one_physical_MiB": {
+          "n": 3,
+          "median": 104.07917785644531,
+          "p90": 104.43855285644531,
+          "stddev": 0.35160279244533343
+        },
+        "one_threads": {
+          "n": 3,
+          "median": 12.0,
+          "p90": 12.0,
+          "stddev": 0.0
+        },
+        "one_cpu_pct": {
+          "n": 3,
+          "median": 1.0386387331978395,
+          "p90": 1.164163250506939,
+          "stddev": 0.10960591284642354
+        },
+        "one_interrupt_wakeups_s": {
+          "n": 3,
+          "median": 148.6622068587402,
+          "p90": 160.41305747032087,
+          "stddev": 10.265663390744438
+        },
+        "one_pkg_idle_wakeups_s": {
+          "n": 3,
+          "median": 75.52999219435995,
+          "p90": 96.24783448219252,
+          "stddev": 12.515167186046538
+        },
+        "seq_s": {
+          "n": 3,
+          "median": 1.049913625000002,
+          "p90": 1.051852041,
+          "stddev": 0.002152823136531691
+        },
+        "cat_s": {
+          "n": 3,
+          "median": 1.0222624160000038,
+          "p90": 1.022625583,
+          "stddev": 0.004398275484356337
+        },
+        "procs10_rss_MiB": {
+          "n": 3,
+          "median": 966.21875,
+          "p90": 980.875,
+          "stddev": 11.3171426649556
+        },
+        "procs10_physical_MiB": {
+          "n": 3,
+          "median": 643.3384475708008,
+          "p90": 643.4011077880859,
+          "stddev": 0.39815626816088756
+        },
+        "procs10_threads": {
+          "n": 3,
+          "median": 106.0,
+          "p90": 109.0,
+          "stddev": 3.0
+        },
+        "procs10_cpu_pct": {
+          "n": 3,
+          "median": 1.2374259074797846,
+          "p90": 1.2947321981926223,
+          "stddev": 0.05702591425806823
+        },
+        "procs10_interrupt_wakeups_s": {
+          "n": 3,
+          "median": 153.4674718908686,
+          "p90": 154.68953975410128,
+          "stddev": 2.819297514592583
+        },
+        "procs10_pkg_idle_wakeups_s": {
+          "n": 3,
+          "median": 84.92666087710829,
+          "p90": 86.1941714725503,
+          "stddev": 21.59584936809647
+        }
+      },
+      "warmup": {
+        "values": {
+          "window_ms": 182.876833,
+          "prompt_ms": 198.20579100000003
+        },
+        "errors": [],
+        "pids": [
+          181
+        ],
+        "bounds_pt": {
+          "x": 450.0,
+          "y": 156.0,
+          "width": 900.0,
+          "height": 600.0
+        },
+        "grid": {
+          "columns": 111,
+          "lines": 31
+        }
+      }
+    }
+  ]
+}
