@@ -113,3 +113,16 @@ struct AppSettings: Codable, Equatable {
         return lines.joined(separator: "\n") + "\n"
     }
 }
+
+struct WindowBackdrop: Equatable {
+    let opacity: Double
+    let blur: Bool
+
+    init(opacity: Double, blur: Bool, fullScreen: Bool, reduceTransparency: Bool, increaseContrast: Bool) {
+        let opaque = fullScreen || reduceTransparency || increaseContrast || opacity >= 1
+        self.opacity = opaque ? 1 : opacity
+        self.blur = !opaque && blur
+    }
+
+    var translucent: Bool { opacity < 1 }
+}

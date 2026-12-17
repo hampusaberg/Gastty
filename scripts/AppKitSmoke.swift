@@ -171,6 +171,15 @@ struct Smoke {
         wc.applySettings(settings)
         precondition(!window.isOpaque && settings.windowOpacity == 0.85)
         precondition(!window.contentView!.subviews.contains { $0 is NSVisualEffectView })
+        let accessibility = NSWorkspace.shared
+        if !accessibility.accessibilityDisplayShouldReduceTransparency && !accessibility.accessibilityDisplayShouldIncreaseContrast {
+            precondition(wc.backdrop.translucent && wc.backdrop.blur)
+            wc.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification, object: window))
+            precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1 && !wc.backdrop.blur)
+            precondition(bar.layer!.backgroundColor!.alpha == 1)
+            wc.windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification, object: window))
+            precondition(!window.isOpaque && abs(bar.layer!.backgroundColor!.alpha - 0.85) < 0.001)
+        }
         settings.backgroundBlur = false
         settings.windowOpacity = 1
         wc.applySettings(settings)
@@ -721,6 +730,27 @@ struct Smoke {
                 SettingsStore.shared.update { $0.backgroundBlur = false }
                 captureOpacity(0.85, name: "opacity-85-dark")
                 precondition(!demoWindow.isOpaque && abs(tabs.layer!.backgroundColor!.alpha - 0.85) < 0.001)
+                SettingsStore.shared.update { $0.windowOpacity = 0.85 }
+                GhosttyRuntime.shared.reloadConfig()
+                demo.applySettings(SettingsStore.shared.settings)
+                demoWindow.toggleFullScreen(nil)
+                let fullScreenDeadline = Date().addingTimeInterval(8)
+                while !demoWindow.styleMask.contains(.fullScreen) && Date() < fullScreenDeadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                }
+                if demoWindow.styleMask.contains(.fullScreen) {
+                    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+                    precondition(demoWindow.isOpaque && demoWindow.backgroundColor.alphaComponent == 1)
+                    screenshot(demoWindow, name: "fullscreen-opaque")
+                    demoWindow.toggleFullScreen(nil)
+                    let exitDeadline = Date().addingTimeInterval(8)
+                    while demoWindow.styleMask.contains(.fullScreen) && Date() < exitDeadline {
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                    }
+                    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+                } else {
+                    print("Full screen capture skipped")
+                }
                 captureOpacity(1, name: "opacity-100-dark")
                 precondition(demoWindow.isOpaque)
                 for mode in [NSAppearance.Name.aqua, .darkAqua] {

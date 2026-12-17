@@ -226,6 +226,21 @@ extension ModelTests {
         XCTAssertFalse(try JSONDecoder().decode(AppSettings.self, from: Data(both.utf8)).backgroundBlur)
     }
 
+    func testFullScreenAndAccessibilityForceAnOpaqueBackdrop() {
+        let normal = WindowBackdrop(opacity: 0.8, blur: true, fullScreen: false, reduceTransparency: false, increaseContrast: false)
+        XCTAssertEqual(normal.opacity, 0.8)
+        XCTAssertTrue(normal.blur && normal.translucent)
+        for (fullScreen, reduce, contrast) in [(true, false, false), (false, true, false), (false, false, true)] {
+            let forced = WindowBackdrop(opacity: 0.8, blur: true, fullScreen: fullScreen,
+                                        reduceTransparency: reduce, increaseContrast: contrast)
+            XCTAssertEqual(forced, WindowBackdrop(opacity: 1, blur: false, fullScreen: false,
+                                                  reduceTransparency: false, increaseContrast: false))
+            XCTAssertFalse(forced.translucent || forced.blur)
+        }
+        let opaque = WindowBackdrop(opacity: 1, blur: true, fullScreen: false, reduceTransparency: false, increaseContrast: false)
+        XCTAssertFalse(opaque.blur || opaque.translucent)
+    }
+
     func testEnablingBlurAtFullOpacityMovesToEightyFivePercent() {
         XCTAssertEqual(AppSettings.opacity(1, enablingBlur: true), 0.85)
         XCTAssertEqual(AppSettings.opacity(0.7, enablingBlur: true), 0.7)

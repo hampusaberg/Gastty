@@ -8,6 +8,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private let surfaceContainer = NSView()
     private let blur = WindowBlur()
     private var blurEnabled = false
+    private var appliedSettings = SettingsStore.shared.settings
+    private var fullScreen = false
     private let chromeSeparator = NSView()
     private var chromeColor = NSColor.windowBackgroundColor
     private var titleFill: NSView?
@@ -541,25 +543,36 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func applySettings(_ settings: AppSettings) {
         guard let window else { return }
+        appliedSettings = settings
         applyLayout(settings.tabLayout, density: settings.sidebarRowDensity)
         let themeBg = currentThemeBackground()
-        let translucent = settings.windowOpacity < 1
-        chromeColor = themeBg.withAlphaComponent(translucent ? CGFloat(settings.windowOpacity) : 1)
-
-        window.isOpaque = !translucent
-        window.backgroundColor = translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
-        window.hasShadow = true
-        blurEnabled = translucent && settings.backgroundBlur
+        let appearance: NSAppearance.Name = isLight(themeBg) ? .aqua : .darkAqua
+        if window.appearance?.name != appearance { window.appearance = NSAppearance(named: appearance) }
         blur.invalidate()
+        applyBackdrop(themeBg)
+        tabBar.sessions.forEach { $0.refreshPaneCues() }
+    }
+
+    var backdrop: WindowBackdrop {
+        let workspace = NSWorkspace.shared
+        return WindowBackdrop(opacity: appliedSettings.windowOpacity, blur: appliedSettings.backgroundBlur,
+                              fullScreen: fullScreen || window?.styleMask.contains(.fullScreen) == true,
+                              reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency,
+                              increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast)
+    }
+
+    private func applyBackdrop(_ themeBg: NSColor? = nil) {
+        guard let window else { return }
+        let themeBg = themeBg ?? currentThemeBackground()
+        let backdrop = backdrop
+        chromeColor = themeBg.withAlphaComponent(CGFloat(backdrop.opacity))
+        if window.isOpaque == backdrop.translucent { window.isOpaque = !backdrop.translucent }
+        window.backgroundColor = backdrop.translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
+        window.hasShadow = true
+        blurEnabled = backdrop.blur
         syncBlur()
         terminalHeader?.applyChromeColor(chromeColor)
         grip?.applyChromeColor(chromeColor)
-
-        let appearance: NSAppearance.Name = isLight(themeBg) ? .aqua : .darkAqua
-        if window.appearance?.name != appearance { window.appearance = NSAppearance(named: appearance) }
-
-        tabBar.sessions.forEach { $0.refreshPaneCues() }
-
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             tintNavigation()
             tintSeparators()
@@ -573,8 +586,18 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     @objc private func displayOptionsChanged() {
+        applyBackdrop()
         tabBar.sessions.forEach { $0.refreshPaneCues() }
     }
+
+    private func setFullScreen(_ value: Bool) {
+        fullScreen = value
+        applyBackdrop()
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) { setFullScreen(true) }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { setFullScreen(false) }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { setFullScreen(true) }
 
     private func currentThemeBackground() -> NSColor {
         guard let bg = runtime.background else { return NSColor.controlBackgroundColor }
@@ -594,7 +617,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func windowDidResize(_ notification: Notification) { updateWindowLayout() }
     func windowDidEnterFullScreen(_ notification: Notification) { tabBar.needsLayout = true }
-    func windowDidExitFullScreen(_ notification: Notification) { tabBar.needsLayout = true }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        tabBar.needsLayout = true
+        setFullScreen(false)
+    }
 
     func windowDidChangeScreen(_ notification: Notification) {
         installedSurfaces.forEach { $0.syncDisplay() }
