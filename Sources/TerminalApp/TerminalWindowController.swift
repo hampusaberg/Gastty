@@ -7,7 +7,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private let root = NSView()
     private let surfaceContainer = NSView()
     private let blur = WindowBlur()
-    private var blurEnabled = false
     private var appliedSettings = SettingsStore.shared.settings
     private var fullScreen = false
     private let chromeSeparator = NSView()
@@ -545,17 +544,27 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let themeBg = currentThemeBackground()
         let appearance: NSAppearance.Name = isLight(themeBg) ? .aqua : .darkAqua
         if window.appearance?.name != appearance { window.appearance = NSAppearance(named: appearance) }
-        blur.invalidate()
         applyBackdrop(themeBg)
         tabBar.sessions.forEach { $0.refreshPaneCues() }
     }
 
     var backdrop: WindowBackdrop {
         let workspace = NSWorkspace.shared
-        return WindowBackdrop(opacity: appliedSettings.windowOpacity, blur: appliedSettings.backgroundBlur,
+        return WindowBackdrop(opacity: appliedSettings.windowOpacity, blurRadius: appliedSettings.backgroundBlurRadius,
                               fullScreen: fullScreen || window?.styleMask.contains(.fullScreen) == true,
                               reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency,
                               increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast)
+    }
+
+    func previewBackdrop(opacity: Double, blurRadius: Int) {
+        let opacityChanged = appliedSettings.windowOpacity != opacity
+        appliedSettings.windowOpacity = opacity
+        appliedSettings.backgroundBlurRadius = blurRadius
+        if opacityChanged {
+            applyBackdrop()
+        } else {
+            syncBlur()
+        }
     }
 
     private func applyBackdrop(_ themeBg: NSColor? = nil) {
@@ -566,8 +575,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         if window.isOpaque == backdrop.translucent { window.isOpaque = !backdrop.translucent }
         window.backgroundColor = backdrop.translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
         window.hasShadow = true
-        blurEnabled = backdrop.blur
-        syncBlur()
+        surfaceContainer.layer?.backgroundColor = runtime.previewingOpacity ? chromeColor.cgColor : nil
+        blur.sync(window, radius: backdrop.blurRadius)
         terminalHeader?.applyChromeColor(chromeColor)
         grip?.applyChromeColor(chromeColor)
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -579,7 +588,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     private func syncBlur() {
         guard let window else { return }
-        blur.sync(window, enabled: blurEnabled, app: runtime.app)
+        blur.sync(window, radius: backdrop.blurRadius)
     }
 
     @objc private func displayOptionsChanged() {

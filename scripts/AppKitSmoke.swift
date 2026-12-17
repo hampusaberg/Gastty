@@ -164,7 +164,7 @@ struct Smoke {
         precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1)
         precondition(bar.layer!.backgroundColor!.alpha == 1)
         precondition(!window.contentView!.subviews.contains { $0 is SearchBar })
-        settings.backgroundBlur = true
+        settings.backgroundBlurRadius = 55
         wc.applySettings(settings)
         precondition(window.isOpaque && !window.contentView!.subviews.contains { $0 is NSVisualEffectView })
         settings.windowOpacity = AppSettings.opacity(settings.windowOpacity, enablingBlur: true)
@@ -173,14 +173,24 @@ struct Smoke {
         precondition(!window.contentView!.subviews.contains { $0 is NSVisualEffectView })
         let accessibility = NSWorkspace.shared
         if !accessibility.accessibilityDisplayShouldReduceTransparency && !accessibility.accessibilityDisplayShouldIncreaseContrast {
-            precondition(wc.backdrop.translucent && wc.backdrop.blur)
+            precondition(wc.backdrop.translucent && wc.backdrop.blurRadius == 55)
             wc.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification, object: window))
-            precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1 && !wc.backdrop.blur)
+            precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1 && wc.backdrop.blurRadius == 0)
             precondition(bar.layer!.backgroundColor!.alpha == 1)
             wc.windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification, object: window))
             precondition(!window.isOpaque && abs(bar.layer!.backgroundColor!.alpha - 0.85) < 0.001)
+            precondition(wc.backdrop.blurRadius == 55)
+            let saved = SettingsStore.shared.settings
+            GhosttyRuntime.shared.beginOpacityPreview()
+            precondition(GhosttyRuntime.shared.previewingOpacity)
+            wc.previewBackdrop(opacity: 0.55, blurRadius: 55)
+            precondition(window.alphaValue == 1 && abs(bar.layer!.backgroundColor!.alpha - 0.55) < 0.001)
+            wc.previewBackdrop(opacity: 0.55, blurRadius: 0)
+            precondition(wc.backdrop.blurRadius == 0 && wc.backdrop.opacity == 0.55)
+            precondition(SettingsStore.shared.settings == saved)
+            GhosttyRuntime.shared.cancelOpacityPreview()
         }
-        settings.backgroundBlur = false
+        settings.backgroundBlurRadius = 0
         settings.windowOpacity = 1
         wc.applySettings(settings)
         precondition(window.isOpaque)
@@ -355,16 +365,15 @@ struct Smoke {
             waitForWindow { !bar.isVertical }
             click("Sidebar")
             click("Continue")
-            precondition(descendants(content).contains { $0 is NSSlider })
-            let tourSlider = descendants(content).compactMap { $0 as? NSSlider }.first { $0.identifier?.rawValue == "opacitySlider" }!
-            let tourBlur = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "blurCheckbox" }!
-            precondition(tourSlider.doubleValue == saved.windowOpacity && (tourBlur.state == .on) == saved.backgroundBlur)
-            precondition(tourSlider.minValue == 0.5 && tourSlider.allowsTickMarkValuesOnly)
-            if saved.windowOpacity == 1 && !saved.backgroundBlur {
-                tourBlur.performClick(nil)
-                precondition(tourSlider.doubleValue == AppSettings.blurOpacity)
-                tourBlur.performClick(nil)
-            }
+            let tourSliders = descendants(content).compactMap { $0 as? NSSlider }
+            let tourSlider = tourSliders.first { $0.identifier?.rawValue == "opacitySlider" }!
+            let tourBlur = tourSliders.first { $0.identifier?.rawValue == "blurSlider" }!
+            precondition(abs(tourSlider.doubleValue - saved.windowOpacity) < 0.001 && tourBlur.integerValue == saved.backgroundBlurRadius)
+            precondition(tourSlider.minValue == 0.2 && tourSlider.numberOfTickMarks == 17 && tourSlider.allowsTickMarkValuesOnly)
+            precondition(tourBlur.minValue == 0 && tourBlur.maxValue == 64 && tourBlur.allowsTickMarkValuesOnly)
+            click("Try translucent")
+            precondition(abs(tourSlider.doubleValue - 0.85) < 0.001 && tourBlur.integerValue == 20)
+            precondition(SettingsStore.shared.settings == saved)
             click("Continue")
             let demos = descendants(content).compactMap { $0 as? TourIllustration }
             precondition(demos.count == 3 && demos.allSatisfy { !$0.visibleRect.isEmpty })
@@ -442,6 +451,9 @@ struct Smoke {
             precondition(!quick.tabBar.isVertical && quick.tabBar.frame.height == TerminalLayout.stripHeight)
             let grip = panel.contentView!.subviews.compactMap { $0 as? QuickTerminalGrip }.first!
             precondition(quick.tabBar.superview!.frame.minY == grip.frame.maxY)
+            quick.previewBackdrop(opacity: 0.55, blurRadius: 55)
+            precondition(quick.backdrop.opacity == 0.55 && quick.backdrop.blurRadius == 55 && panel.alphaValue == 1)
+            quick.applySettings(SettingsStore.shared.settings)
             let original = shell.surface!
             let calls = shell.presentationCalls.visibility
             delegate.toggleQuickTerminal(nil)
@@ -650,6 +662,29 @@ struct Smoke {
             precondition(!prod.pinned && prod.toPersisted().tabColor == .red)
             let savedSettings = SettingsStore.shared.settings
             let preferences = SettingsWindowController()
+            let controls = descendants(preferences.window!.contentView!)
+            let sliders = controls.compactMap { $0 as? NSSlider }
+            let opacity = sliders.first { $0.identifier?.rawValue == "opacitySlider" }!
+            let blur = sliders.first { $0.identifier?.rawValue == "blurSlider" }!
+            precondition(opacity.minValue == 0.2 && opacity.maxValue == 1 && opacity.numberOfTickMarks == 17)
+            precondition(blur.minValue == 0 && blur.maxValue == 64 && blur.numberOfTickMarks == 65)
+            precondition(blur.isContinuous && opacity.isContinuous)
+            let values = controls.compactMap { $0 as? NSTextField }
+            let opacityValue = values.first { $0.identifier?.rawValue == "opacityValue" }!
+            let blurValue = values.first { $0.identifier?.rawValue == "blurValue" }!
+            precondition(blurValue.stringValue == "Off" && opacityValue.stringValue == "100%")
+            blur.integerValue = 55
+            blur.sendAction(blur.action, to: blur.target)
+            precondition(SettingsStore.shared.settings.backgroundBlurRadius == 55 && SettingsStore.shared.settings.windowOpacity == 0.85)
+            precondition(blurValue.stringValue == "55" && opacityValue.stringValue == "85%")
+            opacity.doubleValue = 0.55
+            opacity.sendAction(opacity.action, to: opacity.target)
+            precondition(SettingsStore.shared.settings.windowOpacity == 0.55)
+            blur.integerValue = 0
+            blur.sendAction(blur.action, to: blur.target)
+            precondition(SettingsStore.shared.settings.backgroundBlurRadius == 0 && SettingsStore.shared.settings.windowOpacity == 0.55)
+            precondition(blurValue.stringValue == "Off" && opacityValue.stringValue == "55%")
+            SettingsStore.shared.update { $0 = savedSettings }
             let fonts = preferences.fontPopup
             precondition(fonts.titleOfSelectedItem == MonospaceFonts.builtInTitle
                          && fonts.selectedItem?.representedObject as? String == "")
@@ -746,22 +781,22 @@ struct Smoke {
                 closeSession(states)
                 tabs.setActive(session: previous)
                 precondition(tabs.activeSession === previous)
-                func captureOpacity(_ value: Double, name: String) {
-                    SettingsStore.shared.update { $0.windowOpacity = value }
+                func captureOpacity(_ value: Double, blurRadius: Int = 0, name: String) {
+                    SettingsStore.shared.update {
+                        $0.windowOpacity = value
+                        $0.backgroundBlurRadius = blurRadius
+                    }
                     GhosttyRuntime.shared.reloadConfig()
                     demo.applySettings(SettingsStore.shared.settings)
                     demoWindow.contentView!.layoutSubtreeIfNeeded()
                     screenshot(demoWindow, name: name)
                 }
                 GhosttyRuntime.shared.applyAppearance(NSAppearance(named: .darkAqua)!)
-                SettingsStore.shared.update { $0.backgroundBlur = true }
-                captureOpacity(0.85, name: "opacity-85-blur-dark")
-                SettingsStore.shared.update { $0.backgroundBlur = false }
+                captureOpacity(0.55, blurRadius: 55, name: "opacity-55-blur-55-dark")
+                captureOpacity(0.55, name: "opacity-55-dark")
+                captureOpacity(0.85, blurRadius: 20, name: "opacity-85-blur-dark")
                 captureOpacity(0.85, name: "opacity-85-dark")
                 precondition(!demoWindow.isOpaque && abs(tabs.layer!.backgroundColor!.alpha - 0.85) < 0.001)
-                SettingsStore.shared.update { $0.windowOpacity = 0.85 }
-                GhosttyRuntime.shared.reloadConfig()
-                demo.applySettings(SettingsStore.shared.settings)
                 demoWindow.toggleFullScreen(nil)
                 let fullScreenDeadline = Date().addingTimeInterval(8)
                 while !demoWindow.styleMask.contains(.fullScreen) && Date() < fullScreenDeadline {

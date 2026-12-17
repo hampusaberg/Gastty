@@ -26,8 +26,12 @@ struct AppSettings: Codable, Equatable {
     var agentIcons = true
     var tabLayout: LayoutPreference = .top
     var sidebarRowDensity: SidebarRowDensity = .rich
-    var windowOpacity: Double = 1.0
-    var backgroundBlur = false
+    var windowOpacity: Double = 1.0 {
+        didSet { windowOpacity = Self.snappedOpacity(windowOpacity) }
+    }
+    var backgroundBlurRadius = 0 {
+        didSet { backgroundBlurRadius = Self.clampedBlurRadius(backgroundBlurRadius) }
+    }
     var hasCompletedOnboarding: Bool = false
 
     enum CursorStyle: String, Codable, CaseIterable {
@@ -45,7 +49,14 @@ struct AppSettings: Codable, Equatable {
         String(format: "%g", snappedFontSize(value))
     }
 
-    static let opacityRange = 0.5...1.0
+    static let opacityRange = 0.2...1.0
+    static let opacityTickCount = 17
+    static let blurRange = 0...64
+    static let translucentBlurRadius = 20
+
+    static func clampedBlurRadius(_ radius: Int) -> Int {
+        min(blurRange.upperBound, max(blurRange.lowerBound, radius))
+    }
 
     static func snappedOpacity(_ value: Double) -> Double {
         guard value.isFinite else { return 1 }
@@ -64,7 +75,7 @@ struct AppSettings: Codable, Equatable {
     }
 
     private enum LegacyKeys: String, CodingKey {
-        case backgroundOpacity, blurLevel
+        case backgroundOpacity, blurLevel, backgroundBlur
     }
 
     init() {}
@@ -93,10 +104,12 @@ struct AppSettings: Codable, Equatable {
         } else if let opacity = try? legacy.decode(Double.self, forKey: .backgroundOpacity) {
             windowOpacity = Self.migratedOpacity(legacy: opacity)
         }
-        if let blur = try? container.decode(Bool.self, forKey: .backgroundBlur) {
-            backgroundBlur = blur
+        if let radius = try? container.decode(Int.self, forKey: .backgroundBlurRadius) {
+            backgroundBlurRadius = Self.clampedBlurRadius(radius)
+        } else if let blur = try? legacy.decode(Bool.self, forKey: .backgroundBlur) {
+            backgroundBlurRadius = blur ? Self.translucentBlurRadius : 0
         } else if let level = try? legacy.decode(String.self, forKey: .blurLevel) {
-            backgroundBlur = level != "off"
+            backgroundBlurRadius = ["light": 10, "medium": 20, "strong": 40][level] ?? 0
         }
         hasCompletedOnboarding = (try? container.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? hasCompletedOnboarding
     }
@@ -126,19 +139,19 @@ struct AppSettings: Codable, Equatable {
         lines.append("cursor-style = \(cursorStyle.rawValue)")
         if !ligatures { lines.append("font-feature = -calt,-liga,-dlig") }
         lines.append("background-opacity = \(String(format: "%.2f", windowOpacity))")
-        lines.append("background-blur = \(backgroundBlur)")
+        lines.append("background-blur = \(backgroundBlurRadius == 0 ? "false" : String(backgroundBlurRadius))")
         return lines.joined(separator: "\n") + "\n"
     }
 }
 
 struct WindowBackdrop: Equatable {
     let opacity: Double
-    let blur: Bool
+    let blurRadius: Int
 
-    init(opacity: Double, blur: Bool, fullScreen: Bool, reduceTransparency: Bool, increaseContrast: Bool) {
+    init(opacity: Double, blurRadius: Int, fullScreen: Bool, reduceTransparency: Bool, increaseContrast: Bool) {
         let opaque = fullScreen || reduceTransparency || increaseContrast || opacity >= 1
         self.opacity = opaque ? 1 : opacity
-        self.blur = !opaque && blur
+        self.blurRadius = opaque ? 0 : AppSettings.clampedBlurRadius(blurRadius)
     }
 
     var translucent: Bool { opacity < 1 }

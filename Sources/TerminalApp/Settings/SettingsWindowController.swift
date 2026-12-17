@@ -1,5 +1,47 @@
 import AppKit
 
+final class BackdropSlider: NSSlider {
+    private(set) var trackingDrag = false
+    var dragEnded: (() -> Void)?
+
+    func configure(target: AnyObject, action: Selector) {
+        allowsTickMarkValuesOnly = true
+        isContinuous = true
+        self.target = target
+        self.action = action
+    }
+
+    static func opacity() -> BackdropSlider {
+        let slider = BackdropSlider()
+        slider.minValue = AppSettings.opacityRange.lowerBound
+        slider.maxValue = AppSettings.opacityRange.upperBound
+        slider.numberOfTickMarks = AppSettings.opacityTickCount
+        slider.identifier = NSUserInterfaceItemIdentifier("opacitySlider")
+        slider.setAccessibilityLabel("Opacity")
+        return slider
+    }
+
+    static func blur() -> BackdropSlider {
+        let slider = BackdropSlider()
+        slider.minValue = Double(AppSettings.blurRange.lowerBound)
+        slider.maxValue = Double(AppSettings.blurRange.upperBound)
+        slider.numberOfTickMarks = AppSettings.blurRange.count
+        slider.identifier = NSUserInterfaceItemIdentifier("blurSlider")
+        slider.setAccessibilityLabel("Blur")
+        slider.setAccessibilityHelp(blurHelp)
+        return slider
+    }
+
+    static let blurHelp = "Adding blur at 100% opacity sets opacity to 85%."
+
+    override func mouseDown(with event: NSEvent) {
+        trackingDrag = true
+        super.mouseDown(with: event)
+        trackingDrag = false
+        dragEnded?()
+    }
+}
+
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMenuDelegate {
     let fontPopup = NSPopUpButton()
     let fontPreview = FontPreviewView()
@@ -17,9 +59,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
     private let agentIcons = NSButton(checkboxWithTitle: "Show coding agent icons in tabs", target: nil, action: nil)
     private let layoutSegments = NSSegmentedControl(labels: ["Top", "Sidebar"], trackingMode: .selectOne, target: nil, action: nil)
     private let densitySegments = NSSegmentedControl(labels: ["Rich", "Minimal"], trackingMode: .selectOne, target: nil, action: nil)
-    private let opacitySlider = NSSlider()
+    private let opacitySlider = BackdropSlider.opacity()
     private let opacityLabel = NSTextField(labelWithString: "100%")
-    private let blurCheckbox = NSButton(checkboxWithTitle: "Blur background", target: nil, action: nil)
+    private let blurSlider = BackdropSlider.blur()
+    private let blurLabel = NSTextField(labelWithString: "Off")
 
     init() {
         let window = NSWindow(
@@ -152,30 +195,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
         hint.textColor = .secondaryLabelColor
         grid.addRow(with: [NSGridCell.emptyContentView, hint])
 
-        opacitySlider.minValue = AppSettings.opacityRange.lowerBound
-        opacitySlider.maxValue = AppSettings.opacityRange.upperBound
-        opacitySlider.numberOfTickMarks = 11
-        opacitySlider.allowsTickMarkValuesOnly = true
-        opacitySlider.isContinuous = true
-        opacitySlider.setAccessibilityLabel("Opacity")
-        opacitySlider.target = self
-        opacitySlider.action = #selector(opacityChanged(_:))
-        opacityLabel.alignment = .right
-        opacityLabel.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        let opacityRow = NSStackView(views: [opacitySlider, opacityLabel])
-        opacityRow.orientation = .horizontal
-        opacityRow.spacing = 8
-        opacitySlider.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        grid.addRow(with: [NSTextField(labelWithString: "Opacity:"), opacityRow])
-
-        blurCheckbox.target = self
-        blurCheckbox.action = #selector(blurChanged(_:))
-        grid.addRow(with: [NSGridCell.emptyContentView, blurCheckbox])
-        let blurHint = NSTextField(wrappingLabelWithString:
-            "Blurs what is behind a translucent window. Turning it on at 100% sets opacity to 85%.")
+        for (title, slider, label) in [("Opacity", opacitySlider, opacityLabel), ("Blur", blurSlider, blurLabel)] {
+            slider.configure(target: self, action: #selector(backdropChanged(_:)))
+            slider.dragEnded = { [weak self] in self?.commitBackdrop() }
+            slider.widthAnchor.constraint(equalToConstant: 280).isActive = true
+            label.identifier = NSUserInterfaceItemIdentifier(title.lowercased() + "Value")
+            label.alignment = .right
+            label.widthAnchor.constraint(equalToConstant: 48).isActive = true
+            let row = NSStackView(views: [slider, label])
+            row.orientation = .horizontal
+            row.spacing = 8
+            grid.addRow(with: [NSTextField(labelWithString: title + ":"), row])
+        }
+        let blurHint = NSTextField(labelWithString: BackdropSlider.blurHelp)
         blurHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         blurHint.textColor = .secondaryLabelColor
-        blurHint.preferredMaxLayoutWidth = 320
         grid.addRow(with: [NSGridCell.emptyContentView, blurHint])
 
         for column in 0..<grid.numberOfColumns {
@@ -195,6 +229,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
         layoutSegments.selectedSegment = settings.tabLayout == .sidebar ? 1 : 0
         densitySegments.selectedSegment = settings.sidebarRowDensity == .minimal ? 1 : 0
         fontPreview.render(settings)
+        opacitySlider.doubleValue = settings.windowOpacity
+        blurSlider.integerValue = settings.backgroundBlurRadius
+        updateBackdropLabels()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -227,9 +264,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
         themeButton.isEnabled = !s.matchesSystemAppearance
         lightButton.isEnabled = s.matchesSystemAppearance
         darkButton.isEnabled = s.matchesSystemAppearance
-        opacitySlider.doubleValue = s.windowOpacity
-        opacityLabel.stringValue = Self.percent(s.windowOpacity)
-        blurCheckbox.state = s.backgroundBlur ? .on : .off
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -317,22 +351,40 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     static func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
 
-    @objc private func opacityChanged(_ sender: Any?) {
-        let value = AppSettings.snappedOpacity(opacitySlider.doubleValue)
-        opacityLabel.stringValue = Self.percent(value)
-        let tracking = [.leftMouseDown, .leftMouseDragged].contains(NSApp.currentEvent?.type)
-        guard !tracking else { return }
-        SettingsStore.shared.update { $0.windowOpacity = value }
+    private func updateBackdropLabels() {
+        opacityLabel.stringValue = Self.percent(opacitySlider.doubleValue)
+        blurLabel.stringValue = blurSlider.integerValue == 0 ? "Off" : String(blurSlider.integerValue)
     }
 
-    @objc private func blurChanged(_ sender: Any?) {
-        let enabled = blurCheckbox.state == .on
-        SettingsStore.shared.update {
-            $0.backgroundBlur = enabled
-            $0.windowOpacity = AppSettings.opacity($0.windowOpacity, enablingBlur: enabled)
+    @objc private func backdropChanged(_ sender: BackdropSlider) {
+        if sender === blurSlider {
+            let opacity = AppSettings.snappedOpacity(opacitySlider.doubleValue)
+            opacitySlider.doubleValue = AppSettings.opacity(opacity, enablingBlur: blurSlider.integerValue > 0)
         }
-        let opacity = SettingsStore.shared.settings.windowOpacity
-        opacitySlider.doubleValue = opacity
-        opacityLabel.stringValue = Self.percent(opacity)
+        updateBackdropLabels()
+        guard sender.trackingDrag else {
+            commitBackdrop()
+            return
+        }
+        let opacity = AppSettings.snappedOpacity(opacitySlider.doubleValue)
+        if opacity != SettingsStore.shared.settings.windowOpacity {
+            GhosttyRuntime.shared.beginOpacityPreview()
+        }
+        for window in NSApp.windows {
+            (window.windowController as? TerminalWindowController)?.previewBackdrop(opacity: opacity, blurRadius: blurSlider.integerValue)
+        }
+    }
+
+    private func commitBackdrop() {
+        SettingsStore.shared.update {
+            $0.windowOpacity = opacitySlider.doubleValue
+            $0.backgroundBlurRadius = blurSlider.integerValue
+        }
+        if GhosttyRuntime.shared.previewingOpacity {
+            GhosttyRuntime.shared.cancelOpacityPreview()
+            for window in NSApp.windows {
+                (window.windowController as? TerminalWindowController)?.applySettings(SettingsStore.shared.settings)
+            }
+        }
     }
 }

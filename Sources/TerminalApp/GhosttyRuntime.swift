@@ -22,6 +22,7 @@ final class GhosttyRuntime {
 
     let app: ghostty_app_t?
     private(set) var config: ghostty_config_t?
+    @MainActor private(set) var previewingOpacity = false
     private var showsAgentIcons = SettingsStore.shared.settings.agentIcons
     private var scheme: ghostty_color_scheme_e?
     private(set) var background: ghostty_config_color_s?
@@ -591,9 +592,26 @@ extension GhosttyRuntime {
         }
     }
 
+    func beginOpacityPreview() {
+        guard !previewingOpacity, let app, let config,
+              let path = Bundle.main.path(forResource: "opacity-preview", ofType: "conf"),
+              let preview = ghostty_config_clone(config) else { return }
+        defer { ghostty_config_free(preview) }
+        ghostty_config_load_file(preview, path)
+        ghostty_app_update_config(app, preview)
+        previewingOpacity = true
+    }
+
+    func cancelOpacityPreview() {
+        guard previewingOpacity, let app, let config else { return }
+        ghostty_app_update_config(app, config)
+        previewingOpacity = false
+    }
+
     func reloadConfig() {
         guard let app else { return }
         guard let newConfig = Self.buildConfig() else { return }
+        previewingOpacity = false
         ghostty_app_update_config(app, newConfig)
         applyInputSettings(newConfig)
         let icons = SettingsStore.shared.settings.agentIcons

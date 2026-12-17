@@ -291,7 +291,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let layout = flow.layout == .top ? "Top tabs" : "Sidebar with \(flow.density.rawValue) rows"
         let selected = flow.theme.isEmpty ? "Default theme" : flow.theme
         let theme = flow.themeKey == \.theme ? selected : selected + (flow.themeKey == \.darkTheme ? " (dark)" : " (light)")
-        let summary = "\(layout)  ·  \(theme)\n\(Int((flow.opacity * 100).rounded()))% opacity  ·  Blur \(flow.blur ? "on" : "off")"
+        let blur = flow.blurRadius == 0 ? "off" : String(flow.blurRadius)
+        let summary = "\(layout)  ·  \(theme)\n\(SettingsWindowController.percent(flow.opacity)) opacity  ·  Blur \(blur)"
         let stack = hero("checkmark.circle.fill", "You’re all set", summary)
         let hint = flow.shortcut("commandPalette").map { "Open Command Palette anytime with \($0)." }
             ?? "Open Command Palette anytime from View."
@@ -550,8 +551,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         controls.spacing = 24
         controls.distribution = .fillEqually
 
-        controls.addArrangedSubview(makeOpacityControl())
-        controls.addArrangedSubview(makeBlurControl())
+        controls.addArrangedSubview(makeSliderControl("Background opacity", slider: opacitySlider, value: opacityValueLabel))
+        controls.addArrangedSubview(makeSliderControl("Background blur", slider: blurSlider, value: blurValueLabel))
+        refreshBackdrop()
         stack.addArrangedSubview(controls)
 
         for view in [subtitle, controls, browseRow] {
@@ -579,6 +581,11 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
         row.addArrangedSubview(button)
         row.addArrangedSubview(selection)
+        row.addArrangedSubview(NSView())
+        let translucent = NSButton(title: "Try translucent", target: self, action: #selector(chooseTranslucent))
+        translucent.controlSize = .small
+        translucent.toolTip = "85% opacity with a blur radius of 20"
+        row.addArrangedSubview(translucent)
         return row
     }
 
@@ -601,79 +608,46 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func makeOpacityControl() -> NSView {
-        let box = NSStackView()
-        box.orientation = .vertical
-        box.alignment = .leading
-        box.spacing = 6
+    private let opacitySlider = BackdropSlider.opacity()
+    private let blurSlider = BackdropSlider.blur()
+    private let opacityValueLabel = NSTextField(labelWithString: "")
+    private let blurValueLabel = NSTextField(labelWithString: "")
 
-        let label = NSTextField(labelWithString: "Background opacity")
-        label.font = .systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-
-        let valueLabel = NSTextField(labelWithString: "\(Int((flow.opacity * 100).rounded()))%")
-        valueLabel.font = .systemFont(ofSize: 12)
-        valueLabel.textColor = .secondaryLabelColor
-
-        let header = NSStackView(views: [label, NSView(), valueLabel])
-        header.distribution = .fill
-        header.translatesAutoresizingMaskIntoConstraints = false
-
-        let slider = NSSlider(value: flow.opacity, minValue: AppSettings.opacityRange.lowerBound,
-                              maxValue: AppSettings.opacityRange.upperBound, target: nil, action: nil)
+    private func makeSliderControl(_ title: String, slider: BackdropSlider, value: NSTextField) -> NSView {
+        let heading = label(title, size: 12, weight: .semibold, color: .secondaryLabelColor)
+        value.font = .systemFont(ofSize: 12)
+        value.textColor = .secondaryLabelColor
+        let header = NSStackView(views: [heading, NSView(), value])
         slider.controlSize = .small
-        slider.target = self
-        slider.action = #selector(opacityChanged(_:))
-        slider.identifier = NSUserInterfaceItemIdentifier("opacitySlider")
-        slider.setAccessibilityLabel("Background opacity")
-        slider.numberOfTickMarks = 11
-        slider.allowsTickMarkValuesOnly = true
-        opacityValueLabel = valueLabel
-        opacitySlider = slider
-
-        box.addArrangedSubview(header)
-        box.addArrangedSubview(slider)
-
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            slider.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-            slider.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-        ])
-        return box
-    }
-
-    private weak var opacityValueLabel: NSTextField?
-    private weak var opacitySlider: NSSlider?
-
-    @objc private func opacityChanged(_ sender: NSSlider) {
-        flow.opacity = AppSettings.snappedOpacity(sender.doubleValue)
-        opacityValueLabel?.stringValue = "\(Int((flow.opacity * 100).rounded()))%"
-    }
-
-    private func makeBlurControl() -> NSView {
-        let box = NSStackView()
+        slider.configure(target: self, action: #selector(backdropChanged(_:)))
+        let box = NSStackView(views: [header, slider])
         box.orientation = .vertical
         box.alignment = .leading
         box.spacing = 6
-
-        let label = NSTextField(labelWithString: "Background blur")
-        label.font = .systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-
-        let checkbox = NSButton(checkboxWithTitle: "Blur background", target: self, action: #selector(blurChanged(_:)))
-        checkbox.identifier = NSUserInterfaceItemIdentifier("blurCheckbox")
-        checkbox.state = flow.blur ? .on : .off
-
-        box.addArrangedSubview(label)
-        box.addArrangedSubview(checkbox)
+        header.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
+        slider.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
         return box
     }
 
-    @objc private func blurChanged(_ sender: NSButton) {
-        flow.blur = sender.state == .on
-        opacitySlider?.doubleValue = flow.opacity
-        opacityValueLabel?.stringValue = "\(Int((flow.opacity * 100).rounded()))%"
+    private func refreshBackdrop() {
+        opacitySlider.doubleValue = flow.opacity
+        blurSlider.integerValue = flow.blurRadius
+        opacityValueLabel.stringValue = SettingsWindowController.percent(flow.opacity)
+        blurValueLabel.stringValue = flow.blurRadius == 0 ? "Off" : String(flow.blurRadius)
+    }
+
+    @objc private func chooseTranslucent() {
+        flow.chooseTranslucent()
+        refreshBackdrop()
+    }
+
+    @objc private func backdropChanged(_ sender: BackdropSlider) {
+        if sender === blurSlider {
+            flow.blurRadius = sender.integerValue
+        } else {
+            flow.opacity = AppSettings.snappedOpacity(sender.doubleValue)
+        }
+        refreshBackdrop()
     }
 
 }

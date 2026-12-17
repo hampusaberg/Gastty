@@ -60,6 +60,8 @@ targets:
         buildPhase: resources
       - path: Resources/default.conf
         buildPhase: resources
+      - path: Resources/opacity-preview.conf
+        buildPhase: resources
       - path: Resources/AppIcon.icns
         buildPhase: resources
       - path: Resources/terminfo
