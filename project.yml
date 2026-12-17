@@ -144,6 +144,7 @@ targets:
       - Sources/TerminalApp/Settings/AppSettings.swift
       - Sources/TerminalApp/Settings/SettingsStore.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
+      - Sources/TerminalApp/Onboarding/OnboardingFlow.swift
       - Sources/TerminalApp/Persistence
       - Sources/TerminalApp/Workspaces/Workspace.swift
       - Sources/TerminalApp/Workspaces/WorkspaceStore.swift

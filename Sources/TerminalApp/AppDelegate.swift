@@ -543,11 +543,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// First-run onboarding. The `completion` callback runs after the
-    /// window closes (whether the user finished or dismissed), at which
-    /// point the caller opens the actual terminal window. We hold a
-    /// strong reference to the controller until then via
-    /// `self.onboardingWindow` so it isn't deallocated mid-flow.
+    @objc private func showWelcomeTour(_ sender: Any?) {
+        if let onboardingWindow {
+            onboardingWindow.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        // First launch owns the appcast probe and the restore continuation.
+        guard SettingsStore.shared.settings.hasCompletedOnboarding else { return }
+        showOnboarding {}
+    }
+
     private func showOnboarding(completion: @escaping () -> Void) {
         let controller = OnboardingWindowController { [weak self] in
             self?.onboardingWindow = nil
@@ -712,6 +717,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// otherwise close the tab. If it was the last tab, the window closes too.
     @objc func closeActiveSession(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "closeActive")
+        if let window = onboardingWindow?.window, window.isKeyWindow || window.attachedSheet?.isKeyWindow == true {
+            (window.attachedSheet ?? window).performClose(sender)
+            return
+        }
         if palette?.isKeyWindow == true {
             palette?.dismiss()
             return
@@ -1040,6 +1049,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.tag = i - 1
         }
 
+        let helpItem = NSMenuItem()
+        main.addItem(helpItem)
+        let help = NSMenu(title: "Help")
+        helpItem.submenu = help
+        help.addItem(withTitle: "Show Welcome Tour…", action: #selector(showWelcomeTour(_:)), keyEquivalent: "").target = self
+        NSApp.helpMenu = help
         return main
     }
 }
@@ -1082,6 +1097,9 @@ extension AppDelegate: NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(showWelcomeTour(_:)) {
+            return onboardingWindow != nil || SettingsStore.shared.settings.hasCompletedOnboarding
+        }
         if item.action == #selector(showCommandPalette(_:)) {
             guard let window = focusedWindow, window.attachedSheet == nil, !window.isSheet else { return false }
             return window.windowController is TerminalWindowController || window is CommandPalette
