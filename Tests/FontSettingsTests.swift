@@ -40,6 +40,12 @@ final class FontSettingsTests: XCTestCase {
         XCTAssertFalse(settings.renderConfigFile().contains("font-family"))
     }
 
+    func testSelectedFontReplacesInheritedFamilies() {
+        var settings = AppSettings()
+        settings.fontFamily = "Fira Code"
+        XCTAssertTrue(settings.renderConfigFile().contains("font-family = \"\"\nfont-family = Fira Code\n"))
+    }
+
     func testMonospaceFilterKeepsVisibleFixedPitchFamiliesSorted() {
         let candidates = [
             MonospaceFonts.Candidate(family: "Menlo", fixedPitch: true),
