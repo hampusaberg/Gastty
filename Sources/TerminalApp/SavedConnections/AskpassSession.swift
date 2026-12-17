@@ -40,6 +40,29 @@ struct SavedPasswordSubmissions {
     }
 }
 
+/// A fast SSH child can launch askpass before Process.run() returns.
+/// Only the prompt queue waits here. Never infer a hop from an unknown PID.
+final class SSHTargetProcess: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var pid: Int32?
+
+    func started(_ pid: Int32) {
+        condition.lock()
+        defer { condition.unlock() }
+        self.pid = pid
+        condition.broadcast()
+    }
+
+    func isDestination(_ parentPID: Int32, until deadline: Date = Date().addingTimeInterval(2)) -> Bool? {
+        condition.lock()
+        defer { condition.unlock() }
+        while pid == nil {
+            if !condition.wait(until: deadline) { return nil }
+        }
+        return pid == parentPID
+    }
+}
+
 /// One short-lived capability per SSH invocation. A shared serial queue lets
 /// only one prompt reach AppKit at a time, including across saved sessions.
 final class AskpassSession: NSObject, NSTextFieldDelegate {
@@ -51,7 +74,8 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     private var inbox = AskpassMessage.Inbox()
     private var pins: PINSubmissions
     private var currentAttempts: Int?
-    var targetPID: Int32?
+    private let targetProcess: SSHTargetProcess?
+    let timeoutInterval: TimeInterval
     private var expectsPIN = false
     @MainActor func controlTextDidChange(_ notification: Notification) {
         guard let field = notification.object as? NSSecureTextField, let button = sheet?.buttons.first else { return }
@@ -74,10 +98,13 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     }
 
     init?(target: String, accounts: [String: UUID], attempts: Int? = nil, jumpAttempts: Int? = nil,
-          hopCount: Int = 1, window: NSWindow? = nil,
+          hopCount: Int = 1, targetProcess: SSHTargetProcess? = nil, timeoutInterval: TimeInterval = 60,
+          window: NSWindow? = nil,
           helper: String? = AskpassSession.bundledHelper) {
         guard Thread.isMainThread, let helper, FileManager.default.isExecutableFile(atPath: helper) else { return nil }
         self.target = target
+        self.targetProcess = hopCount > 1 ? targetProcess : nil
+        self.timeoutInterval = timeoutInterval
         passwords = SavedPasswordSubmissions(accounts: accounts)
         self.attempts = attempts
         self.jumpAttempts = jumpAttempts
@@ -96,7 +123,8 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         CFMessagePortSetDispatchQueue(local, Self.queue)
         environment = ["SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "GASTTY_PROMPT_PORT": name,
                        "GASTTY_PROMPT_KEY": key.withUnsafeBytes { Data($0).base64EncodedString() }]
-        let timeout = Timer(timeInterval: 60, repeats: false) { [weak self] _ in
+        environment["GASTTY_PROMPT_TIMEOUT"] = String(timeoutInterval)
+        let timeout = Timer(timeInterval: timeoutInterval, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         }
         self.timeout = timeout
@@ -127,9 +155,17 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
 
     private func receive(_ data: Data) -> Data? {
         guard let request = inbox.receive(data, with: key) else { return nil }
+        let destination: Bool
+        if let targetProcess {
+            guard let match = targetProcess.isDestination(request.parentPID) else { return nil }
+            destination = match
+        } else {
+            // Terminal launches provide no process handle or card attempt counts.
+            destination = true
+        }
         let answer = Reply()
-        DispatchQueue.main.async { self.present(request, answer: answer) }
-        guard answer.ready.wait(timeout: .now() + 61) == .success else { return nil }
+        DispatchQueue.main.async { self.present(request, destination: destination, answer: answer) }
+        guard answer.ready.wait(timeout: .now() + timeoutInterval + 1) == .success else { return nil }
         let reply = AskpassMessage(id: request.id, text: answer.value ?? "", hint: "", cancelled: answer.value == nil)
         return try? reply.encode(with: key, reply: true)
     }
@@ -156,7 +192,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         return ([key, main].compactMap { $0 } + ordered).first { $0.isVisible && !$0.isSheet && $0.canBecomeKey }
     }
 
-    @MainActor private func present(_ request: AskpassMessage, answer: Reply) {
+    @MainActor private func present(_ request: AskpassMessage, destination: Bool, answer: Reply) {
         guard port != nil, !cancelled else { answer.finish(nil); return }
         if request.authenticated {
             answer.finish("")
@@ -166,7 +202,6 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         let kind = request.classify(accounts: passwords.availableAccounts(for: request.parentPID))
         if kind == .notification { answer.finish(""); return }
         if kind == .changedHost { cancelled = true; answer.finish(nil); return }
-        let destination = pins.hopCount == 1 || request.parentPID == targetPID
         let attempts = destination ? self.attempts : jumpAttempts
         if kind == .pin && (!pins.allows(request.parentPID) || attempts == 0) { answer.finish(nil); return }
         NSApp.activate(ignoringOtherApps: true)
@@ -184,7 +219,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             if kind == .pin {
                 currentAttempts = attempts
                 let remaining = attempts.map { $0 == 1 ? "1 attempt left" : "\($0) attempts left" } ?? "attempts unknown"
-                let hop = pins.hopCount == 1 || targetPID == nil ? "" : (destination ? " for destination" : " for jump host")
+                let hop = pins.hopCount == 1 || targetProcess == nil ? "" : (destination ? " for destination" : " for jump host")
                 alert.messageText = "YubiKey PIN" + hop + " — " + remaining
                 alert.informativeText = target + "\n" + request.text
                 if attempts == 1 { alert.alertStyle = .critical; alert.informativeText += "\nLast attempt. A wrong PIN will block it." }

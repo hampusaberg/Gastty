@@ -57,6 +57,8 @@ struct InstallTarget {
 }
 
 enum KeyInstaller {
+    static let sshTimeout: TimeInterval = 115
+
     // One fixed command, one or two canonical public lines on stdin. The
     // login shell sees no newlines, apostrophes or history expansion tokens.
     static let remote = "exec sh -c " + KeyTools.quote(#"""

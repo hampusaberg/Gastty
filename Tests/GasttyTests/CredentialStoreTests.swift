@@ -154,3 +154,21 @@ extension CredentialStoreTests {
         }
     }
 }
+
+extension CredentialStoreTests {
+    func testEarlyPromptWaitsForTargetPIDAndUnknownFailsClosed() {
+        let process = SSHTargetProcess()
+        XCTAssertNil(process.isDestination(42, until: .distantPast))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { process.started(42) }
+        XCTAssertEqual(process.isDestination(42), true)
+        XCTAssertEqual(process.isDestination(43), false)
+    }
+
+    @MainActor func testInstallerPromptTimeoutReachesHelperAndRunner() throws {
+        let session = try XCTUnwrap(AskpassSession(target: "target", accounts: [:], timeoutInterval: KeyInstaller.sshTimeout,
+                                                   helper: "/usr/bin/true"))
+        defer { session.close() }
+        XCTAssertEqual(session.timeoutInterval, 115)
+        XCTAssertEqual(session.environment["GASTTY_PROMPT_TIMEOUT"].flatMap(TimeInterval.init), session.timeoutInterval)
+    }
+}

@@ -110,13 +110,14 @@ final class SecurityKeysWindow: NSWindowController {
         let id = UUID()
         request = id
         message = status
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: timeout * 1_000_000_000)
+        let watchdog = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: timeout * 1_000_000_000) } catch { return }
             guard let self, self.busy, self.request == id else { return }
             self.cancel()
         }
         let previous = operation
         operation = Task {
+            defer { watchdog.cancel() }
             await previous?.value
             guard request == id else { return }
             do {
@@ -131,7 +132,8 @@ final class SecurityKeysWindow: NSWindowController {
                 busy = false
                 operation = nil
                 if invalidateOnFailure { devices = []; residents = nil }
-                message = (error as? KeyFailure)?.message ?? "Operation failed. Refresh to check the device and attempts before trying again."
+                message = (error as? KeyFailure)?.message
+                    ?? "Operation failed. Refresh to check the device and attempts before trying again."
             }
         }
     }
@@ -314,11 +316,12 @@ final class SecurityKeysWindow: NSWindowController {
         let attempts = try remaining(destination)
         let jumpAttempts = try remaining(server.jumpCard)
         try Task.checkCancellation()
+        let process = SSHTargetProcess()
         guard let session = AskpassSession(target: server.label + server.hop,
                                             accounts: verifying ? [:] : server.accounts,
                                             attempts: attempts, jumpAttempts: jumpAttempts,
-                                            hopCount: server.hopCount,
-                                            window: window) else {
+                                            hopCount: server.hopCount, targetProcess: process,
+                                            timeoutInterval: KeyInstaller.sshTimeout, window: window) else {
             throw KeyFailure("Native prompts unavailable. Use a terminal tab for this account.")
         }
         promptSession = session
@@ -328,7 +331,9 @@ final class SecurityKeysWindow: NSWindowController {
             environment["KEYCHAIN_CERTIFICATES"] = selector
         }
         let result = try await KeyCommandRunner().run(args[0], Array(args.dropFirst()), input: input,
-                                                       timeout: 115, environment: environment) { session.targetPID = $0 }
+                                                       timeout: session.timeoutInterval, environment: environment) { pid in
+            process.started(pid)
+        }
         if session.cancelled { throw CancellationError() }
         return result
     }
