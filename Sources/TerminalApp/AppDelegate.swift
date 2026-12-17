@@ -175,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidResignActive(_ notification: Notification) {
         syncAppFocus()
+        controllers.forEach { $0.syncSurfacePresentation() }
     }
 
     private func syncAppFocus() {
@@ -183,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openInitialWindows() {
+    func openInitialWindows() {
         if let saved = AppPersistence.load(), !saved.windows.isEmpty {
             restoreWindows(from: saved)
         } else {
@@ -317,7 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func flushPendingConflictsIfPossible() {
         guard !pendingConflictDiagnostics.isEmpty,
               !didShowConflictDiagnostic,
-              let window = NSApp.keyWindow ?? controllers.first?.window else {
+              let window = NSApp.keyWindow ?? controllers.last?.window else {
             return
         }
         let conflicts = pendingConflictDiagnostics
@@ -533,11 +534,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func restoreWindows(from state: PersistedAppState) {
-        for windowState in state.windows {
-            let controller = TerminalWindowController(runtime: .shared, restoring: windowState)
-            controllers.append(controller)
-            controller.window?.makeKeyAndOrderFront(nil)
-        }
+        let restored = state.windows.map { TerminalWindowController(runtime: .shared, restoring: $0) }
+        controllers.append(contentsOf: restored)
+        restored.last?.present(nil, over: Array(restored.dropLast()))
         // Once we have a window, attach any pending shortcut-conflict
         // diagnostics — same hook openNewWindow uses.
         flushPendingConflictsIfPossible()
@@ -549,7 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         conflictDetector.noteActionFired(for: "newWindow")
         let controller = TerminalWindowController(runtime: .shared)
         controllers.append(controller)
-        controller.window?.makeKeyAndOrderFront(sender)
+        controller.present(sender)
         // First window of the session is the cue to surface any
         // shortcut conflicts the detector found at launch.
         flushPendingConflictsIfPossible()
@@ -666,7 +665,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = currentTerminalController() ?? {
             let new = TerminalWindowController(runtime: .shared)
             controllers.append(new)
-            new.window?.makeKeyAndOrderFront(nil)
+            new.present(nil)
             return new
         }()
         controller.openConnection(connection)

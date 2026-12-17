@@ -20,6 +20,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private let sidebarOpenWidth: CGFloat = 240
     private(set) var isSidebarVisible: Bool = false
     private var installedSurfaces: Set<SurfaceHostView> = []
+    private var initialPresentationFallback: DispatchWorkItem?
     private var activeSurfaceConstraints: [NSLayoutConstraint] = []
     private let restoreState: PersistedWindowState?
 
@@ -169,6 +170,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
         applySettings(SettingsStore.shared.settings)
 
+        // A fully covered window may never receive an occlusion or key notification.
+        let fallback = DispatchWorkItem { [weak self] in self?.syncSurfacePresentation() }
+        initialPresentationFallback = fallback
+
         if let restoreState {
             if let frame = restoreState.frame?.rect {
                 window.setFrame(frame, display: false)
@@ -188,9 +193,18 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         } else {
             addNewSession()
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(300), execute: fallback)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Restore in saved order without making each background window key.
+    func present(_ sender: Any?, over backgroundWindows: [TerminalWindowController] = []) {
+        for controller in backgroundWindows { controller.window?.orderFront(nil) }
+        window?.makeKeyAndOrderFront(sender)
+        for controller in backgroundWindows { controller.syncAfterOrdering() }
+        syncAfterOrdering()
+    }
 
     // MARK: - Sessions
 
@@ -351,7 +365,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         defer {
             installedSurfaces = Set(incoming)
             for host in affected {
-                host.defersPresentation = false
+                // A tab can be replaced before the window appears (Quick Connect).
+                host.defersPresentation = initialPresentationFallback != nil && installedSurfaces.contains(host)
                 host.syncPresentation()
             }
         }
@@ -522,11 +537,37 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         syncSurfacePresentation()
     }
 
+    func windowDidMiniaturize(_ notification: Notification) {
+        syncSurfacePresentation()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        syncSurfacePresentation()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        syncSurfacePresentation()
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         refreshSurfaceFocus()
     }
 
-    private func syncSurfacePresentation() {
+    private func syncAfterOrdering() {
+        // AppKit can still report empty occlusion at didBecomeKey and even
+        // after makeKeyAndOrderFront returns. Wait for the first occlusion
+        // update in that case, or the fallback if the window stays covered.
+        if initialPresentationFallback == nil || window?.occlusionState.contains(.visible) == true {
+            syncSurfacePresentation()
+        }
+    }
+
+    func syncSurfacePresentation() {
+        if let fallback = initialPresentationFallback {
+            fallback.cancel()
+            initialPresentationFallback = nil
+            installedSurfaces.forEach { $0.defersPresentation = false }
+        }
         installedSurfaces.forEach { $0.syncPresentation() }
     }
 
@@ -537,6 +578,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
            (window.firstResponder as? NSTextView)?.isFieldEditor != true {
             window.makeFirstResponder(active.activeSurface)
         }
-        syncSurfacePresentation()
+        syncAfterOrdering()
     }
 }

@@ -6,8 +6,8 @@ struct SurfacePresentation {
     let isVisible: Bool
     let isFocused: Bool
 
-    init(occlusion: NSWindow.OcclusionState?, isKeyWindow: Bool, isFirstResponder: Bool) {
-        isVisible = occlusion?.contains(.visible) == true
+    init(occlusion: NSWindow.OcclusionState?, isMiniaturized: Bool, isKeyWindow: Bool, isFirstResponder: Bool) {
+        isVisible = !isMiniaturized && occlusion?.contains(.visible) == true
         isFocused = isVisible && isKeyWindow && isFirstResponder
     }
 }
