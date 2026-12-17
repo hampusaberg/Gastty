@@ -10,8 +10,21 @@ final class PaletteSearchTests: XCTestCase {
         let results = PaletteSearch().results(items, query: "nt")
         XCTAssertEqual(results.map(\.item.title), ["NT", "New Tab", "Network Tools", "Enter", "Internet"])
         XCTAssertEqual(results[1].titleHits, [0, 4])
+        XCTAssertEqual(results.map(\.score), [108, 77, 73, 11, 11])
         XCTAssertEqual(PaletteSearch().results([item("Output Project")], query: "op").first?.titleHits, [0, 7])
         XCTAssertTrue(PaletteSearch().results(items, query: "tnn").isEmpty)
+    }
+
+    func testLongQueryAcrossLargeList() {
+        let query = String(repeating: "ab", count: 120) + "z"
+        let nearMiss = String(repeating: "a-b", count: 130)
+        var items = (0..<2000).map { item("\($0) " + nearMiss) }
+        let scattered = String(repeating: "a-b", count: 120) + "z"
+        items.append(item(scattered))
+        items.append(item(query.uppercased()))
+        let results = PaletteSearch().results(items, query: query)
+        XCTAssertEqual(results.map(\.item.title), [query.uppercased(), scattered])
+        XCTAssertEqual(results.last?.titleHits, (0..<120).flatMap { [$0 * 3, $0 * 3 + 2] } + [360])
     }
 
     func testUnicodeAndDetail() {
