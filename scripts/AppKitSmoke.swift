@@ -308,7 +308,16 @@ struct Smoke {
             [view] + view.subviews.flatMap(descendants)
         }
 
+        func restoreTerminalFocus() {
+            // Programmatic sheet dismissal can leave no key window, so restore it first.
+            if !app.isActive { app.activate(ignoringOtherApps: true) }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(host)
+            waitForWindow { window.isKeyWindow && window.firstResponder === host }
+        }
+
         do {
+            restoreTerminalFocus()
             // openInitialWindows bypasses first launch in this private home.
             SettingsStore.shared.update { $0.hasCompletedOnboarding = true }
             let saved = SettingsStore.shared.settings
@@ -345,6 +354,7 @@ struct Smoke {
         }
 
         do {
+            restoreTerminalFocus()
             precondition(delegate.palette == nil && delegate.quickTerminal == nil)
             let command = menu.first { $0.title == "Command Palette…" }!
             precondition(command.keyEquivalent == "p" && command.keyEquivalentModifierMask.contains([.command, .shift]))
@@ -600,7 +610,9 @@ struct Smoke {
                 let item = descendants(tabs).compactMap { $0 as? TabItemView }.first { $0.session === fixture }!
                 demoWindow.contentView!.layoutSubtreeIfNeeded()
                 item.scrollToVisible(item.bounds)
-                precondition(item.frame.width == TabStripMetrics.minimum && item.visibleRect.width == item.bounds.width)
+                let tabClip = item.enclosingScrollView!.contentView
+                precondition(item.frame.width == TabStripMetrics.minimum
+                             && tabClip.convert(item.bounds, from: item).intersection(tabClip.bounds).width == item.bounds.width)
                 precondition(item.toolTip?.contains("Needs attention") == true)
                 screenshot(demoWindow, name: "indicators-minimum")
                 tabs.applyContrast(true)
@@ -656,6 +668,25 @@ struct Smoke {
                 precondition(!states.broadcasting)
                 demoWindow.contentView!.layoutSubtreeIfNeeded()
                 captureBoth("disconnected")
+                // Sidebar layouts, with the disconnected header still showing.
+                func useLayout(_ layout: LayoutPreference, _ density: SidebarRowDensity) {
+                    demo.applyLayout(layout, density: density)
+                    SettingsStore.shared.update { $0.tabLayout = layout; $0.sidebarRowDensity = density }
+                    demoWindow.contentView!.layoutSubtreeIfNeeded()
+                }
+                useLayout(.sidebar, .rich)
+                captureBoth("sidebar-rich")
+                useLayout(.sidebar, .minimal)
+                captureBoth("sidebar-minimal")
+                demo.toggleTabRail()
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                screenshot(demoWindow, name: "sidebar-collapsed-dark")
+                demo.toggleTabRail()
+                demoWindow.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 640, height: wide.height), display: true)
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                screenshot(demoWindow, name: "sidebar-narrow-dark")
+                demoWindow.setFrame(wide, display: true)
+                useLayout(.top, .rich)
                 closeSession(states)
                 tabs.setActive(session: previous)
                 precondition(tabs.activeSession === previous)
@@ -891,8 +922,10 @@ struct Smoke {
         let clip = bar.subviews.compactMap { $0 as? NSScrollView }.first!.contentView
         clip.scroll(to: NSPoint(x: 90, y: 0))
         precondition(clip.bounds.minX > 0)
-        let visibleTabs = tabs().filter { !$0.visibleRect.isEmpty }
-        precondition(!visibleTabs.isEmpty && visibleTabs.allSatisfy { $0.visibleRect.width == $0.bounds.width })
+        // visibleRect isn't clipped to a view's own bounds when clipsToBounds is false.
+        func shown(_ tab: TabItemView) -> NSRect { clip.convert(tab.bounds, from: tab).intersection(clip.bounds) }
+        let visibleTabs = tabs().filter { !shown($0).isEmpty }
+        precondition(!visibleTabs.isEmpty && visibleTabs.allSatisfy { shown($0).width == $0.bounds.width })
         let regrab = tabs().first { $0.session === bar.sessions[2] }!
         let start = regrab.convert(regrab.bounds, to: bar)
         bar.beginDrag(regrab, mouseLocationInWindow: .zero)
