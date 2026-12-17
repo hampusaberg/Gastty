@@ -239,7 +239,7 @@ final class TabBarView: NSView {
     private func scroll(by delta: CGFloat) {
         let clip = scrollView.clip
         let offset = isVertical ? NSPoint(x: 0, y: clip.bounds.minY + delta) : NSPoint(x: clip.bounds.minX + delta, y: 0)
-        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: offset, size: clip.bounds.size)).origin)
+        clip.scroll(to: offset)
         scrollView.reflectScrolledClipView(clip)
     }
 

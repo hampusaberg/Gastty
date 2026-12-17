@@ -304,9 +304,10 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
-        if frame.size != newSize { pointer.clearPreview() }
+        let changed = frame.size != newSize
+        if changed { pointer.clearPreview() }
         super.setFrameSize(newSize)
-        applyScaleAndSize()
+        if changed { applyScaleAndSize() }
     }
 
     override func viewDidChangeBackingProperties() {

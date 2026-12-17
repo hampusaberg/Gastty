@@ -170,11 +170,17 @@ struct Smoke {
         window.miniaturize(nil)
         waitForWindow { window.isMiniaturized && host.presentation?.isVisible == false }
         precondition(host.presentation?.isFocused == false)
+        let hiddenSizeCalls = host.sizeCalls
+        wc.applyLayout(.sidebar, density: .minimal)
+        precondition(!bar.isVertical && host.sizeCalls == hiddenSizeCalls)
         window.deminiaturize(nil)
         window.makeKeyAndOrderFront(nil)
         waitForWindow { app.keyWindow === window && host.presentation?.isFocused == true }
         precondition(host.presentation?.isVisible == true)
-        print("Minimize and restore forwarded to surface")
+        precondition(bar.isVertical)
+        wc.applyLayout(.top, density: .rich)
+        window.contentView!.layoutSubtreeIfNeeded()
+        print("Minimize and restore forwarded to surface and deferred tab layout")
 
         // Type the test script's filename through the isolated surface.
         let surface = host.surface!
@@ -710,6 +716,8 @@ struct Smoke {
         let clip = bar.subviews.compactMap { $0 as? NSScrollView }.first!.contentView
         clip.scroll(to: NSPoint(x: 90, y: 0))
         precondition(clip.bounds.minX > 0)
+        let visibleTabs = tabs().filter { !$0.visibleRect.isEmpty }
+        precondition(!visibleTabs.isEmpty && visibleTabs.allSatisfy { $0.visibleRect.width == $0.bounds.width })
         let regrab = tabs().first { $0.session === bar.sessions[2] }!
         let start = regrab.convert(regrab.bounds, to: bar)
         bar.beginDrag(regrab, mouseLocationInWindow: .zero)
@@ -743,11 +751,13 @@ struct Smoke {
         window.contentView!.layoutSubtreeIfNeeded()
         let originalViews = session.rootNode.allLeaves()
         let originalParent = host.superview
+        let originalTab = tabs().first!
         for layout in [LayoutPreference.sidebar, .top] {
             let before = originalViews.map { ($0.surface, $0.presentationCalls, $0.sizeCalls) }
             wc.applyLayout(layout, density: .rich)
             window.contentView!.layoutSubtreeIfNeeded()
             precondition(wc.tabBar.isVertical == (layout == .sidebar))
+            precondition(tabs().first === originalTab)
             precondition(bar.activeSession === session && session.activeSurface === second)
             precondition(window.firstResponder === second && host.superview === originalParent)
             let panes = session.rootNode.allLeaves()

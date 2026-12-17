@@ -5,6 +5,11 @@ import AppKit
 final class TabClipView: NSClipView {
     var stride: CGFloat = 0
 
+    override func scroll(to newOrigin: NSPoint) {
+        let proposed = NSRect(origin: newOrigin, size: bounds.size)
+        super.scroll(to: constrainBoundsRect(proposed).origin)
+    }
+
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var rect = super.constrainBoundsRect(proposedBounds)
         if stride > 0 { rect.origin.x = (rect.origin.x / stride).rounded() * stride }
@@ -37,7 +42,7 @@ final class TabScrollView: NSScrollView {
         guard steps != 0 else { return }
         accumulated -= threshold * steps
         let proposed = clip.bounds.offsetBy(dx: steps * clip.stride, dy: 0)
-        clip.scroll(to: clip.constrainBoundsRect(proposed).origin)
+        clip.scroll(to: proposed.origin)
         reflectScrolledClipView(clip)
     }
 }

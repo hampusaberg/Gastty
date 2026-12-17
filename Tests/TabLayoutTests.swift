@@ -96,7 +96,8 @@ extension TabLayoutTests {
         for position in [-10, 0, 60, 90, 400, 2_500] {
             var proposal = clip.bounds
             proposal.origin.x = CGFloat(position)
-            let rect = clip.constrainBoundsRect(proposal)
+            clip.scroll(to: proposal.origin)
+            let rect = clip.bounds
             XCTAssertGreaterThanOrEqual(rect.minX, 0)
             XCTAssertLessThanOrEqual(rect.maxX, stack.bounds.width)
             let slots = (0..<13).map { stack.slot($0) }.filter { rect.intersects($0) }

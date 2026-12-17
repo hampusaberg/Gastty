@@ -16,6 +16,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private let searchBar = SearchBar()
     private var sidebar: ConnectionsSidebar?
     private var collapsedFolders = Set<UUID>()
+    private var overlayDismiss: NSButton?
     private var terminalHeader: TerminalHeader?
     private var preference: LayoutPreference = .top
     private var rowDensity: SidebarRowDensity = .rich
@@ -260,7 +261,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         updateWindowLayout()
     }
 
-    func toggleTabRail() {
+    @objc func toggleTabRail() {
         guard preference == .sidebar else { return }
         railCollapsed.toggle()
         updateWindowLayout()
@@ -292,7 +293,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// The root owns manually positioned siblings. Only the single final
     /// container frame reaches the split tree, preserving focus and scrollback.
     private func updateWindowLayout() {
-        guard let window, window.occlusionState.contains(.visible), let root = window.contentView else { return }
+        guard let window, !window.isMiniaturized, window.occlusionState.contains(.visible), let root = window.contentView else { return }
         let layout = TerminalLayout(size: root.bounds.size, preference: preference, collapsed: railCollapsed,
                                     density: rowDensity, connections: isSidebarVisible, header: terminalHeader != nil)
         guard layout != lastLayout else { return }
@@ -306,6 +307,21 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             : NSRect(x: 0, y: height - strip, width: width, height: strip)
         chromeSeparator.frame = layout.expanded ? NSRect(x: rail, y: 0, width: 1, height: height)
             : NSRect(x: 0, y: height - strip - 1, width: width, height: 1)
+        if layout.overlay {
+            if overlayDismiss == nil {
+                let dismiss = NSButton(title: "", target: self, action: #selector(toggleTabRail))
+                dismiss.isBordered = false
+                dismiss.setAccessibilityLabel("Dismiss tab sidebar")
+                dismiss.wantsLayer = true
+                dismiss.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
+                root.addSubview(dismiss, positioned: .below, relativeTo: tabBar)
+                overlayDismiss = dismiss
+            }
+            overlayDismiss?.frame = NSRect(x: rail + 1, y: 0, width: width - rail - 1, height: height - strip)
+        } else {
+            overlayDismiss?.removeFromSuperview()
+            overlayDismiss = nil
+        }
         if layout.connectionsHeight > 0 {
             let panel = sidebar ?? makeConnections(in: root)
             panel.frame = NSRect(x: 0, y: layout.expanded ? 32 : 0, width: rail, height: layout.connectionsHeight)
@@ -335,7 +351,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func refreshTerminalHeader() {
-        guard let window, window.occlusionState.contains(.visible),
+        guard let window, !window.isMiniaturized, window.occlusionState.contains(.visible),
               let root = window.contentView, let session = tabBar.activeSession else { return }
         let pane = session.activeSurface
         let state = TerminalHeaderState(zoomed: session.isZoomed, disconnected: pane.disconnected,
@@ -343,7 +359,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         if state.isVisible {
             if terminalHeader == nil {
                 let header = TerminalHeader()
-                root.addSubview(header, positioned: .below, relativeTo: tabBar)
+                root.addSubview(header, positioned: .below, relativeTo: overlayDismiss ?? tabBar)
                 terminalHeader = header
             }
             terminalHeader?.show(state, for: pane)
@@ -442,6 +458,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func showSearchBar(for host: SurfaceHostView) {
         guard host.window === window, host.session === tabBar.activeSession else { return }
+        if lastLayout?.overlay == true { toggleTabRail() }
         searchBar.present(over: host)
     }
 
@@ -513,8 +530,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         // standard light glyphs.
         window.appearance = NSAppearance(named: isLight(themeBg) ? .aqua : .darkAqua)
 
-        // Tab bar tracks the same chrome color. The chromeSeparator and
-        // title bar both blend with it for the uniform top-of-window look.
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             tintNavigation()
             let separator = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
