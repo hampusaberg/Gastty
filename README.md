@@ -118,12 +118,16 @@ project.yml                       XcodeGen config
 .github/dependabot.yml            Auto-PRs for actions & submodule bumps
 .swiftlint.yml                    Lint rules (enforced in CI)
 scripts/build-libghostty.sh       Builds the xcframework + resources
+scripts/bench/                    Terminal benchmark harness and its unit tests
 vendor/ghostty/                   Submodule pinned to ghostty-org/ghostty
 Frameworks/                       Generated xcframework (gitignored)
 Resources/
   default.conf                    Bundled defaults loaded before user config
+  gastty-ssh                      SSH launcher, host confirmation and terminfo negotiation
   terminfo/                       Build-script generated (gitignored)
   ghostty/                        Build-script generated (gitignored)
+Sources/Askpass/                  GasttyAskpass executable for OpenSSH prompts
+Sources/Auth/                     Authenticated messages shared by the app and helper
 Sources/TerminalApp/
   TerminalApp.swift               @main + Settings scene
   AppDelegate.swift               Menu bar, window/tab lifecycle, app icon, onboarding launch
@@ -131,15 +135,19 @@ Sources/TerminalApp/
   GhosttyRuntime.swift            Singleton libghostty app + callbacks (incl. command-finished)
   SurfaceHostView.swift           NSView hosting a ghostty_surface_t
   SurfaceInput.swift              Mouse + keyboard forwarding (PUA function-key carve-out)
+  SurfacePresentation.swift       Window visibility and pane focus
+  TerminalContent.swift           Link handling, title filtering and paste previews
   Session.swift                   Tab model (owns a SplitNode tree)
   Splits/SplitNode.swift          Binary tree of surfaces + custom NSView split view (hover, equalize, ratio persistence)
   TabBar/                         Custom tab bar (drag-reorder, rename, per-tab close)
   SavedConnections/               Connection store (global + per-workspace refs), folders, sidebar (⌘S), Quick Connect (⌘K)
+  SecurityKeys/                   Security key UI, device access and SSH key installation
   Settings/                       AppSettings, settings window, searchable theme browser
   Onboarding/                     First-run welcome flow
   Workspaces/                     Workspace store + per-workspace persistence, switcher pill, icon/name editor
   Search/SearchBar.swift          ⌘F find bar
   Persistence/AppPersistence.swift Session-restore state schema + IO
+  Persistence/PrivateStorage.swift Private directories, reads and atomic file replacement
 ```
 
 ## Distribution
