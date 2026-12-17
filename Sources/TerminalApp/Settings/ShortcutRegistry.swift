@@ -11,7 +11,7 @@ import AppKit
 /// User overrides live in `UserDefaults` under `GasttyShortcutOverrides`
 /// as a `[String: ShortcutBinding]` keyed by the registry entry's
 /// stable `id` (e.g. `"quickConnect"`). System-level shortcuts (Quit,
-/// Hide, Copy/Paste, tab-switch ⌘1-9, settings ⌘,) intentionally aren't
+/// Hide, Copy/Paste, tab-switch ⌘1-9) intentionally aren't
 /// in the registry — those are macOS conventions we don't want users to
 /// be able to reassign and break muscle memory across the OS.
 
@@ -128,6 +128,9 @@ final class ShortcutRegistry {
     /// Adding a new menu item? Add it here too and pull its binding
     /// via `binding(for:)` when building the menu.
     let entries: [ShortcutEntry] = [
+        .init(id: "settings", menuTitle: "Settings…", default: .init(key: ",", mods: .command), category: "Gastty"),
+        .init(id: "toggleTabLayout", menuTitle: "Use Tab Sidebar",
+              default: .init(key: "s", mods: [.command, .option]), category: "View"),
         .init(id: "openConfig", menuTitle: "Open Ghostty Config…", default: .unbound, category: "Gastty"),
         .init(id: "reloadConfig", menuTitle: "Reload Config",
               default: .init(key: ",", mods: [.command, .shift]), category: "Gastty"),

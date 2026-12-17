@@ -6,7 +6,7 @@ final class ShortcutRegistryTests: XCTestCase {
         let registry = ShortcutRegistry(overrides: [:])
         let ids = Set(registry.entries.map(\.id))
         XCTAssertEqual(ids.count, registry.entries.count)
-        for id in ["secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast",
+        for id in ["toggleTabLayout", "settings", "secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast",
                    "toggleSplitZoom", "equalizeSplits", "previousPrompt", "nextPrompt"] {
             XCTAssertTrue(ids.contains(id), id)
         }
@@ -22,7 +22,7 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertEqual(registry.conflict(for: original.default, excluding: original.id)?.id, "openConfig")
         XCTAssertNil(registry.conflict(for: reload, excluding: "openConfig"))
         XCTAssertNil(registry.conflict(for: .unbound, excluding: "openConfig"))
-        XCTAssertNil(registry.conflict(for: .init(key: ",", mods: .command), excluding: "openConfig"))
+        XCTAssertEqual(registry.conflict(for: .init(key: ",", mods: .command), excluding: "openConfig")?.id, "settings")
         XCTAssertEqual(registry.conflict(for: .init(key: "t", mods: .command), excluding: "readOnly")?.id, "newTab")
     }
 
