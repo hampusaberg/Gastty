@@ -13,8 +13,10 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
 
     init() {
         let size = NSRect(x: 0, y: 0, width: 580, height: 390)
-        super.init(contentRect: size, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        super.init(contentRect: size, styleMask: [.borderless], backing: .buffered, defer: true)
         title = "Command Palette"
+        hidesOnDeactivate = false
+        collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
         isReleasedWhenClosed = false
         isRestorable = false
         isExcludedFromWindowsMenu = true
@@ -108,6 +110,11 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
         table.sizeLastColumnToFit()
         field.stringValue = ""
         reload()
+        if owner is QuickTerminalPanel {
+            collectionBehavior.insert(.canJoinAllSpaces)
+        } else {
+            collectionBehavior.remove(.canJoinAllSpaces)
+        }
         owner.addChildWindow(self, ordered: .above)
         makeKeyAndOrderFront(nil)
         makeFirstResponder(field)
@@ -122,16 +129,19 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
         let host = pane
         pane = nil
         let owner = parent
+        // Restore the responder chain while the palette is still attached.
+        // Ordering it out first can make an unrelated regular window key.
+        if restore, let owner, owner.isVisible, let host, host.window === owner, !host.closing {
+            owner.makeKeyAndOrderFront(nil)
+            owner.makeFirstResponder(host)
+        }
         owner?.removeChildWindow(self)
-        if !restore { (owner as? QuickTerminalPanel)?.checkAutoHide() }
         orderOut(nil)
+        if !restore { (owner as? QuickTerminalPanel)?.checkAutoHide() }
         items.removeAll()
         results.removeAll()
         table.reloadData()
         field.stringValue = ""
-        guard restore, let owner, owner.isVisible, let host, host.window === owner, !host.closing else { return }
-        owner.makeKeyAndOrderFront(nil)
-        owner.makeFirstResponder(host)
     }
 
     private func reload() {
@@ -197,7 +207,10 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
         let item = results[index].item
         dismiss()
         guard let owner = host.window, owner.isKeyWindow, owner.firstResponder === host,
-              host.session?.owner?.tabBar.activeSession?.activeSurface === host, !host.closing else { return }
+              host.session?.owner?.tabBar.activeSession?.activeSurface === host, !host.closing else {
+            NSSound.beep()
+            return
+        }
         search.record(item.id)
         item.run()
     }

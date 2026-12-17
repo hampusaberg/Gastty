@@ -214,6 +214,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var focusedWindow: NSWindow? { focusedPanel ?? NSApp.keyWindow }
 
+    // Resolve the owner before presenting another panel changes the key window.
+    var focusedTerminalWindow: NSWindow? {
+        let focused = focusedWindow
+        return (focused as? CommandPalette)?.parent ?? focused
+    }
+
     private func syncAppFocus() {
         SecureKeyboard.shared.panelFocused = focusedPanel != nil
         SecureKeyboard.shared.update()
@@ -752,23 +758,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showQuickConnect(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "quickConnect")
-        quickConnectOwner = focusedWindow?.windowController as? TerminalWindowController
+        quickConnectOwner = focusedTerminalWindow?.windowController as? TerminalWindowController
         if quickConnectPanel == nil {
             quickConnectPanel = QuickConnectPanel(
                 onPick: { [weak self] connection in
-                    if let owner = self?.quickConnectOwner, let panel = owner.window as? QuickTerminalPanel {
-                        panel.reveal()
-                        owner.openConnection(connection)
-                    } else {
+                    guard let owner = self?.quickConnectOwner, let window = owner.window else {
                         self?.openConnection(connection)
+                        return
                     }
+                    if let panel = window as? QuickTerminalPanel { panel.reveal() } else { window.makeKeyAndOrderFront(nil) }
+                    owner.openConnection(connection)
                 },
                 onManageConnections: { [weak self] in
                     self?.showConnectionsWindow(nil)
                 }
             )
         }
-        quickConnectPanel?.present()
+        quickConnectPanel?.present(over: quickConnectOwner?.window)
     }
 
     /// Inject `reset\n` into the focused surface. Use case: a TUI that
@@ -839,10 +845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func currentTerminalController() -> TerminalWindowController? {
-        if let palette = focusedWindow as? CommandPalette {
-            return palette.parent?.windowController as? TerminalWindowController
-        }
-        return focusedWindow?.windowController as? TerminalWindowController ?? controllers.last
+        focusedTerminalWindow?.windowController as? TerminalWindowController ?? controllers.last
     }
 
     // MARK: - Menu construction

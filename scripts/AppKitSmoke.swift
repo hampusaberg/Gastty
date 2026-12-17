@@ -313,6 +313,8 @@ struct Smoke {
             let palette = delegate.palette!
             waitForWindow { palette.isKeyWindow && palette.firstResponder is NSTextView }
             precondition(palette.parent === window && host.presentation?.isFocused == false)
+            precondition(delegate.focusedTerminalWindow === window)
+            precondition(!palette.hidesOnDeactivate && palette.collectionBehavior.contains(.fullScreenAuxiliary))
             delegate.showCommandPalette(nil)
             waitForWindow { window.firstResponder === host && host.presentation?.isFocused == true }
 
@@ -335,6 +337,8 @@ struct Smoke {
 
             delegate.showCommandPalette(nil)
             waitForWindow(quick) { palette.isKeyWindow && palette.parent === panel }
+            precondition(delegate.focusedTerminalWindow === panel)
+            precondition(palette.collectionBehavior.contains(.canJoinAllSpaces))
             let regularCount = wc.sessionCount
             delegate.newTabInCurrentWindow(nil)
             precondition(quick.sessionCount == 2 && wc.sessionCount == regularCount)
