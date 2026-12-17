@@ -534,8 +534,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // A tunnel can keep Gastty running with no terminal windows.
-        return controllers.isEmpty && TunnelRegistry.shared.isEmpty
+        activity.canTerminate
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -722,11 +721,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         terminateIfIdle()
     }
 
+    private var activity: AppActivity {
+        let tunnels = TunnelRegistry.shared
+        return AppActivity(hasTerminals: !controllers.isEmpty, hasTunnels: !tunnels.isEmpty,
+                           hasWindows: NSApp.windows.contains { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) },
+                           hasModal: NSApp.modalWindow != nil, pendingTunnelAlerts: tunnels.pendingAlertCount)
+    }
+
     private func terminateIfIdle() {
         guard controllers.isEmpty else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard self?.controllers.isEmpty == true, TunnelRegistry.shared.isEmpty else { return }
-            NSApp.terminate(nil)
+        // Recheck after willClose and outside any nested modal event loop.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard self?.activity.canTerminate == true else { return }
+                NSApp.terminate(nil)
+            }
         }
     }
 
