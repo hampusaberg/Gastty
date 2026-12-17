@@ -420,11 +420,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let themeBg = currentThemeBackground()
         let chromeColor = themeBg.withAlphaComponent(CGFloat(settings.backgroundOpacity))
 
-        // We always allow transparency so libghostty's `background-opacity`
-        // actually reads through. `window.backgroundColor` carries the
-        // theme color at the slider's alpha — keeps the chrome tinted with
-        // the same color as the terminal instead of going see-through.
-        window.isOpaque = false
+        // WindowServer can only occlude windows behind opaque content.
+        window.isOpaque = settings.backgroundOpacity == 1 && settings.blurLevel == .off
         window.backgroundColor = chromeColor
         window.hasShadow = true
 
@@ -497,30 +494,34 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     // MARK: - NSWindowDelegate
 
-    /// Force-push surface focus to libghostty whenever the window
-    /// becomes key. Without this, after a deep sleep AppKit may not
-    /// re-make the surface view the firstResponder, so libghostty
-    /// stays in "unfocused" state — the cursor stops highlighting,
-    /// and the kitty keyboard protocol behaves differently (Ctrl+W
-    /// in particular ends up echoing the tail of its CSI encoding
-    /// as literal text instead of acting as delete-word).
+    func windowDidChangeScreen(_ notification: Notification) {
+        tabBar.activeSession?.rootNode.allLeaves().forEach { $0.syncDisplay() }
+    }
+
+    // AppKit also changes occlusion when minimizing, hiding or ordering out.
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        syncSurfacePresentation()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        syncSurfacePresentation()
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         refreshSurfaceFocus()
     }
 
-    /// Re-assert focus on the active session's surface. Called from
-    /// windowDidBecomeKey and from AppDelegate on wake/become-active
-    /// so the libghostty focus state is always synced with what the
-    /// user sees.
+    private func syncSurfacePresentation() {
+        tabBar.activeSession?.rootNode.allLeaves().forEach { $0.syncPresentation() }
+    }
+
+    /// Restore the responder after wake without taking focus from Find or
+    /// inline tab renaming. A non-key window can still have a first responder.
     func refreshSurfaceFocus() {
-        // AppKit uses a shared field editor for Find and inline tab renaming.
-        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor { return }
-        guard let active = tabBar.activeSession else { return }
-        if let surface = active.activeSurface.surface {
-            ghostty_surface_set_focus(surface, true)
+        if let window, window.isKeyWindow, let active = tabBar.activeSession,
+           (window.firstResponder as? NSTextView)?.isFieldEditor != true {
+            window.makeFirstResponder(active.activeSurface)
         }
-        // Also kick AppKit into making the surface view the
-        // firstResponder so keyDown events route correctly.
-        window?.makeFirstResponder(active.activeSurface)
+        syncSurfacePresentation()
     }
 }

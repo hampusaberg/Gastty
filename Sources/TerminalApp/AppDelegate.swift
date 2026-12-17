@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.mainMenu = makeMainMenu()
         _ = SettingsStore.shared               // generates runtime.conf early
-        _ = GhosttyRuntime.shared              // loads runtime.conf during init
+        syncAppFocus()                         // initializes libghostty with runtime.conf
         _ = WorkspaceStore.shared              // bootstrap workspaces + migrate
         _ = ConnectionStore.shared             // loads from active workspace
 
@@ -167,6 +167,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didBecomeActiveNotification,
             object: nil
         )
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        syncAppFocus()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        syncAppFocus()
+    }
+
+    private func syncAppFocus() {
+        if let app = GhosttyRuntime.shared.app {
+            ghostty_app_set_focus(app, NSApp.isActive)
+        }
     }
 
     private func openInitialWindows() {

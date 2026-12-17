@@ -39,14 +39,32 @@ struct Smoke {
         print("Modifier forwarded")
 
         app.activate(ignoringOtherApps: true)
-        let deadline = Date().addingTimeInterval(2)
-        while app.keyWindow !== window && Date() < deadline {
-            if let event = app.nextEvent(matching: .any, until: deadline, inMode: .default, dequeue: true) {
-                app.sendEvent(event)
+        window.makeKeyAndOrderFront(nil)
+        func waitForWindow(line: UInt = #line, _ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(4)
+            while !condition() && Date() < deadline {
+                if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05),
+                                             inMode: .default, dequeue: true) {
+                    app.sendEvent(event)
+                }
+            }
+            guard condition() else {
+                print("Window state timed out at line \(line), key=\(window.isKeyWindow), " +
+                      "miniaturized=\(window.isMiniaturized), presentation=\(String(describing: host.presentation))")
+                exit(1)
             }
         }
-        precondition(app.keyWindow === window)
+        waitForWindow { app.keyWindow === window && host.presentation?.isFocused == true }
         precondition(window.firstResponder === host)
+        precondition(host.presentation?.isVisible == true)
+        window.miniaturize(nil)
+        waitForWindow { window.isMiniaturized && host.presentation?.isVisible == false }
+        precondition(host.presentation?.isFocused == false)
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { app.keyWindow === window && host.presentation?.isFocused == true }
+        precondition(host.presentation?.isVisible == true)
+        print("Minimize and restore forwarded to surface")
         // Send only printable keys directly to this isolated surface. Verify
         // the echoed text via libghostty without touching the system clipboard.
         let surface = host.surface!
@@ -239,6 +257,8 @@ struct Smoke {
         manager.window!.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         print("Folder context target passed")
 
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { window.isKeyWindow && host.presentation?.isFocused == true }
         let second = session.split(activeFrom: host, direction: .horizontal, placeNewAfter: true, runtime: .shared)!
         wc.refreshActiveSessionTree()
         window.contentView!.layoutSubtreeIfNeeded()
@@ -252,10 +272,18 @@ struct Smoke {
 
         precondition(changes == 0)
         precondition(window.firstResponder === second)
+        precondition(host.presentation?.isVisible == true && host.presentation?.isFocused == false)
+        precondition(second.presentation?.isFocused == true)
         let other = wc.addNewSession(title: "Other")
         precondition(host.window == nil)
+        precondition([host, second].allSatisfy { $0.presentation?.isVisible == false && $0.presentation?.isFocused == false })
+        precondition(other.activeSurface.presentation?.isFocused == true)
         wc.activateTab(at: 0)
         precondition(window.firstResponder === second)
+        precondition(other.activeSurface.presentation?.isVisible == false)
+        precondition([host, second].allSatisfy { $0.presentation?.isVisible == true })
+        precondition(host.presentation?.isFocused == false && second.presentation?.isFocused == true)
+        print("Background tab occlusion and split focus passed")
         session.scheduleTitleUpdate(to: "Old", controller: wc)
         session.scheduleTitleUpdate(to: session.title, controller: wc)
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
