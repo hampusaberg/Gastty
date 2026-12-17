@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <libproc.h>
+#import <unistd.h>
 #import <sys/proc.h>
 #import <mach/mach_time.h>
 
@@ -26,11 +27,12 @@ int locate(const char *identifier, char *path, int size) {
 uint64_t birth(pid_t pid, pid_t parent) {
     struct proc_bsdinfo info;
     if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)
-        || info.pbi_status == SZOMB || (parent && info.pbi_ppid != parent)) return 0;
+        || info.pbi_status == SZOMB || info.pbi_uid != getuid()
+        || (parent && info.pbi_ppid != (uint32_t)parent)) return 0;
     return info.pbi_start_tvsec * 1000000 + info.pbi_start_tvusec;
 }
 
-int window_id(pid_t pid) {
+int window_id(pid_t pid, double *bounds) {
     @autoreleasepool {
         NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
             kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
@@ -40,8 +42,15 @@ int window_id(pid_t pid) {
                 [w[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
             CGRect frame;
             if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &frame)
-                && frame.size.width >= 160 && frame.size.height >= 100)
+                && frame.size.width >= 160 && frame.size.height >= 100) {
+                if (bounds) {
+                    bounds[0] = frame.origin.x;
+                    bounds[1] = frame.origin.y;
+                    bounds[2] = frame.size.width;
+                    bounds[3] = frame.size.height;
+                }
                 return [w[(id)kCGWindowNumber] intValue];
+            }
         }
         return 0;
     }
@@ -58,7 +67,8 @@ int sample(pid_t pid, double *out) {
     out[1] = r.ri_phys_footprint / 1048576.;
     out[2] = task.pti_threadnum;
     out[3] = (r.ri_user_time + r.ri_system_time) * 1e-9 * tb.numer / tb.denom;
-    out[4] = r.ri_pkg_idle_wkups;
+    out[4] = r.ri_interrupt_wkups;
+    out[5] = r.ri_pkg_idle_wkups;
     return 1;
 }
 
@@ -90,7 +100,7 @@ int capture_window(CGWindowID wid) {
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
             __block SCWindow *match;
             [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
-                completionHandler:^(SCShareableContent *content, NSError *error) {
+                completionHandler:^(SCShareableContent *content, NSError * __unused error) {
                     for (SCWindow *w in content.windows) if (w.windowID == wid) match = w;
                     dispatch_semaphore_signal(done);
                 }];
@@ -111,7 +121,7 @@ int color(void) {
             __block int result = 0;
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
             [SCScreenshotManager captureImageWithFilter:filter configuration:config
-                completionHandler:^(CGImageRef image, NSError *error) {
+                completionHandler:^(CGImageRef image, NSError * __unused error) {
                     if (image) {
                         uint8_t pixels[64][64][4] = {};
                         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
