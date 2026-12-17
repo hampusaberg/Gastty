@@ -4,7 +4,7 @@ Open a saved connection with **File → Quick Connect** (⌘K), double-click it 
 
 ## Disconnect and restore
 
-A clean exit closes the pane. Other exits leave the transcript available for scrolling and copying. An orange dot in the tab marks a disconnected selected pane. **File → Reconnect** (⌘R) replaces the disconnected pane with a fresh session using the current saved connection, jump host and credentials. Copy any output you need before reconnecting. Gastty never sends previous terminal input to the new session. If the connection was deleted, the banner stays available and you can close the pane.
+A clean exit closes the pane. Other exits leave the transcript available for scrolling and copying. An orange dot in the tab marks a disconnected selected pane. Disconnection clears the read-only lock. The transcript still rejects input, and a new connection starts unlocked. **File → Reconnect** (⌘R) replaces the disconnected pane with a fresh session using the current saved connection, jump host and credentials. Copy any output you need before reconnecting. Gastty never sends previous terminal input to the new session. If the connection was deleted, the banner stays available and you can close the pane.
 
 Layout restore remembers the saved UUID and opens a disconnected placeholder. It does not authenticate, restore a transcript or start a local shell in a remote directory. Manually started SSH sessions have the lifecycle of the local shell.
 

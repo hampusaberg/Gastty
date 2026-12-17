@@ -16,12 +16,11 @@ final class SurfaceHostView: NSView {
     var workingDirectory: String?
     var badgeBottom: CGFloat = 8
     var connectionID: UUID?
-    var disconnected = false
-    var acceptsInput: Bool { !disconnected && !isReadOnly }
+    var inputMode = PaneInputMode.writable
+    var acceptsInput: Bool { inputMode == .writable }
     var safeToMirror = true
     private(set) var showsBroadcast = false
     func showBroadcast(_ enabled: Bool) { showsBroadcast = enabled }
-    var isReadOnly = false
     var commandStatus: CommandStatus?
     var agent: CodingAgent? { didSet { onAgentUpdate?() } }
     var onAgentUpdate: (() -> Void)?
@@ -32,7 +31,7 @@ final class SurfaceHostView: NSView {
         self.init(frame: .zero)
         initialWorkingDirectory = workingDirectory
         connectionID = launch?.connection.id ?? restoredID
-        disconnected = restoredID != nil
+        if restoredID != nil { inputMode = .disconnected }
     }
 }
 
@@ -91,7 +90,7 @@ final class SessionTests: XCTestCase {
         let owner = TerminalWindowController()
         session.owner = owner
         owner.tabBar.activeSession = Session(runtime: runtime)
-        session.activeSurface.disconnected = true
+        session.activeSurface.inputMode = .disconnected
         let pane = try XCTUnwrap(session.split(activeFrom: session.activeSurface, direction: .horizontal,
                                                placeNewAfter: true, runtime: runtime))
         let item = TabItemView(session: session, tabBar: owner.tabBar)
@@ -104,11 +103,27 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(item.toolTip, "SSH disconnected")
     }
 
+    @MainActor func testDisconnectReplacesReadOnlyLockAndIgnoresLateCallbacks() {
+        let session = Session(runtime: GhosttyRuntime())
+        let host = session.activeSurface
+        host.isReadOnly = true
+        let item = TabItemView(session: session, tabBar: TabBarView())
+        XCTAssertEqual(item.toolTip, "Read-only pane")
+        host.inputMode = .disconnected
+        for locked in [true, false] {
+            host.isReadOnly = locked
+            item.refreshIndicators()
+            XCTAssertFalse(host.isReadOnly)
+            XCTAssertFalse(host.acceptsInput)
+            XCTAssertEqual(item.toolTip, "SSH disconnected")
+        }
+    }
+
     @MainActor func testDisconnectedAndAttentionShareOneDotAndReportBothLabels() {
         let session = Session(runtime: GhosttyRuntime())
         let host = session.activeSurface
         host.commandStatus = .failure(7)
-        host.disconnected = true
+        host.inputMode = .disconnected
         session.setAttention(true)
         let item = TabItemView(session: session, tabBar: TabBarView())
         XCTAssertEqual(TabStatusDot(attention: true, disconnected: true, status: .failure(7)), .disconnected)

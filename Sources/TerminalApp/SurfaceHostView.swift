@@ -33,9 +33,9 @@ final class SurfaceHostView: NSView, SecureInputHost {
         SecureKeyboard.shared.focus(self, active: false)
     }
 
-    var isReadOnly = false {
+    var inputMode = PaneInputMode.writable {
         didSet {
-            guard isReadOnly != oldValue else { return }
+            guard inputMode != oldValue else { return }
             // Never silently change the recipients of an active broadcast.
             session?.broadcasting = false
             refreshIndicators()
@@ -96,7 +96,6 @@ final class SurfaceHostView: NSView, SecureInputHost {
     weak var prompts: AskpassSession?
     let connectionID: UUID?
     let launch: SSHLaunch?
-    var disconnected = false
     var upload: UploadIndicator? {
         didSet {
             for case let badge as PaneBadge in subviews { badge.position(in: self) }
@@ -104,7 +103,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
     var badgeBottom: CGFloat { upload.map { $0.height + 16 } ?? 8 }
     var broadcastBadge: NSView?
-    var acceptsInput: Bool { surface != nil && !disconnected && !isReadOnly && !closing }
+    var acceptsInput: Bool { surface != nil && inputMode == .writable && !closing }
 
     /// Optional working directory the new shell should start in. Set when
     /// restoring a session so a fresh shell lands in the same folder as
@@ -132,11 +131,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
                                                             .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
                                        owner: self, userInfo: nil))
         registerForDraggedTypes([.fileURL])
-        if restoredID != nil {
-            wantsLayer = true
-            layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            showDisconnected(status: nil)
-        }
+        if restoredID != nil { showDisconnected(status: nil) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -151,6 +146,19 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
 
     // MARK: - Lifecycle
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshOverlayColors()
+    }
+
+    func refreshOverlayColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            // Leave the live terminal's Metal layer to Ghostty.
+            if disconnected && surface == nil { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
+            if broadcastBadge != nil { layer?.borderColor = NSColor.systemRed.cgColor }
+        }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

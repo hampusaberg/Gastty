@@ -20,6 +20,22 @@ struct SSHLaunch {
     }
 }
 
+/// Resolve dynamic colors under the overlay's own appearance on each redraw.
+final class PaneOverlayStack: NSStackView {
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        super.updateLayer()
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.cornerRadius = 9
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
 extension SurfaceHostView {
     func childExited(_ reported: UInt32) {
         prompts?.close()
@@ -36,9 +52,12 @@ extension SurfaceHostView {
 
     func showDisconnected(status: UInt32?) {
         guard !disconnected else { return }
-        disconnected = true
+        inputMode = .disconnected
         requestsSecureInput = false
-        refreshIndicators()
+        if surface == nil {
+            wantsLayer = true
+            refreshOverlayColors()
+        }
         let message = status.map { "Disconnected (exit \($0))" } ?? "Disconnected"
         let label = NSTextField(labelWithString: message)
         label.lineBreakMode = .byTruncatingTail
@@ -47,11 +66,9 @@ extension SurfaceHostView {
         let title = binding.isBound ? "Reconnect \(binding.displayString)" : "Reconnect"
         let reconnect = NSButton(title: title, target: self, action: #selector(reconnectSSH(_:)))
         let close = NSButton(title: "Close", target: self, action: #selector(closeDisconnected))
-        let banner = NSStackView(views: [label, reconnect, close])
+        let banner = PaneOverlayStack(views: [label, reconnect, close])
         banner.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         banner.wantsLayer = true
-        banner.layer?.cornerRadius = 9
-        banner.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         banner.translatesAutoresizingMaskIntoConstraints = false
         addSubview(banner)
         NSLayoutConstraint.activate([
@@ -131,8 +148,6 @@ extension SurfaceHostView {
         broadcastBadge = nil
         layer?.borderWidth = enabled ? 3 : 0
         guard enabled else { return }
-        let red = NSColor.systemRed.cgColor
-        layer?.borderColor = red
         let badge = NSButton(title: "Stop Broadcasting", target: self, action: #selector(toggleBroadcast(_:)))
         badge.bezelStyle = .rounded
         badge.bezelColor = .systemRed
@@ -143,6 +158,7 @@ extension SurfaceHostView {
             badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4)
         ])
         broadcastBadge = badge
+        refreshOverlayColors()
     }
 }
 
