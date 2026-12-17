@@ -16,10 +16,6 @@ enum PrivateStorage {
         }
     }
 
-    static func resetSupportDirectory() {
-        support.withLock { $0 = nil }
-    }
-
     static func workspace(_ id: UUID, under base: URL) -> URL {
         let parent = base.appendingPathComponent("workspaces", isDirectory: true)
         let directory = parent.appendingPathComponent(id.uuidString, isDirectory: true)
