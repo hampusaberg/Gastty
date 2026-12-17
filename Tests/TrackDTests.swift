@@ -82,6 +82,23 @@ final class QuickTerminalTests: XCTestCase {
         XCTAssertTrue(state.shouldOrderOut(after: last))
     }
 
+    func testOnlyCurrentRevealCanActivateOrRetryFocus() {
+        var state = QuickTerminalVisibility()
+        let first = state.begin(showing: true)
+        XCTAssertTrue(state.shouldFocus(after: first))
+        state.cancelFocus()
+        XCTAssertTrue(state.showing)
+        XCTAssertFalse(state.shouldFocus(after: first))
+        let hide = state.begin(showing: false)
+        state.cancelFocus()
+        XCTAssertTrue(state.shouldOrderOut(after: hide))
+        let next = state.begin(showing: true)
+        XCTAssertFalse(state.shouldFocus(after: first))
+        XCTAssertTrue(state.shouldFocus(after: next))
+        state.begin(showing: false)
+        XCTAssertFalse(state.shouldFocus(after: next))
+    }
+
     func testHeldHotkeyAndMissingRelease() {
         var presses = QuickTerminalKeyPresses()
         XCTAssertTrue(presses.accept(down: true, time: 0, repeatDelay: 1.2))

@@ -323,7 +323,13 @@ struct Smoke {
             let panel = quick.window as! QuickTerminalPanel
             precondition(panel.styleMask.contains(.nonactivatingPanel))
             let shell = quick.tabBar.activeSession!.activeSurface
-            waitForWindow(quick) { panel.isKeyWindow && shell.presentation?.isFocused == true && panel.alphaValue == 1 }
+            waitForWindow(quick) {
+                app.isActive && app.keyWindow === panel && panel.level == .floating && shell.presentation?.isFocused == true
+            }
+            for title in ["Paste", "Split Right", "Read-Only Pane"] {
+                let item = menu.first { $0.title == title }!
+                precondition(app.target(forAction: item.action!, to: nil, from: item) as? NSResponder === shell)
+            }
             precondition(SecureKeyboard.shared.panelFocused)
             let original = shell.surface!
             let calls = shell.presentationCalls.visibility
@@ -332,7 +338,9 @@ struct Smoke {
             precondition(shell.presentation?.isFocused == false && shell.presentationCalls.visibility > calls)
             precondition(!SecureKeyboard.shared.panelFocused)
             delegate.toggleQuickTerminal(nil)
-            waitForWindow(quick) { shell.presentation?.isFocused == true }
+            waitForWindow(quick) {
+                app.isActive && app.keyWindow === panel && panel.level == .floating && shell.presentation?.isFocused == true
+            }
             precondition(shell.surface == original && delegate.quickTerminal === quick)
 
             delegate.showCommandPalette(nil)
