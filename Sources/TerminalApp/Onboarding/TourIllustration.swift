@@ -60,7 +60,7 @@ final class TourIllustration: NSView {
     }
 
     func stop() {
-        for view in subviews { view.layer?.removeAllAnimations() }
+        for motion in motions { motion.drawing.layer?.removeAnimation(forKey: motion.key) }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -71,6 +71,7 @@ final class TourIllustration: NSView {
     func refreshColors() {
         needsDisplay = true
         for view in subviews { view.needsDisplay = true }
+        for motion in motions { motion.drawing.needsDisplay = true }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -215,9 +216,8 @@ final class TourIllustration: NSView {
                 d.text("Build", 15, 12)
                 d.text("Logs", 152, 12)
                 d.code("$ make release", 15, 42)
-                d.box(15, 73, 230, 5, .separatorColor)
             }
-            drawPart(after: 0.1, x: -155) { $0.box(15, 73, 176, 5, .controlAccentColor) }
+            drawProgressTrack()
             drawPart(after: 0.76) { $0.box(193, 16, 9, 9, .systemBlue) }
         case .input:
             drawPart { d in
@@ -230,6 +230,22 @@ final class TourIllustration: NSView {
             drawPart(after: 0.3) { $0.icon("shield.fill", 84, 12, .linkColor) }
             drawPart(after: 0.85) { $0.icon("lock.fill", 222, 12) }
         }
+    }
+
+    private func drawProgressTrack() {
+        // The clip stays fixed while the colored fill slides underneath it.
+        let track = Drawing(frame: NSRect(x: 15, y: 73, width: 230, height: 5))
+        track.wantsLayer = true
+        track.layer?.cornerRadius = track.bounds.height / 2
+        track.layer?.masksToBounds = true
+        track.paint = { $0.box(0, 0, 230, 5, .separatorColor) }
+        addSubview(track)
+
+        let fill = Drawing(frame: NSRect(x: 0, y: 0, width: 176, height: 5))
+        fill.wantsLayer = true
+        fill.paint = { $0.box(0, 0, 176, 5, .controlAccentColor) }
+        track.addSubview(fill)
+        motions.append(Motion(drawing: fill, key: "transform.translation.x", from: -155, delay: 0.1))
     }
 
     private func drawLayout() {
@@ -291,9 +307,12 @@ private final class Drawing: NSView {
     }
 
     func icon(_ name: String, _ x: CGFloat, _ y: CGFloat, _ color: NSColor = .labelColor) {
-        let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(paletteColors: [color]))
-        symbol?.draw(in: NSRect(x: x, y: y, width: 15, height: 15), from: .zero, operation: .sourceOver,
-                     fraction: 1, respectFlipped: true, hints: nil)
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [color])) else { return }
+        let size = symbol.size
+        let scale = 15 / max(size.width, size.height)
+        let frame = NSRect(x: x, y: y, width: 15, height: 15)
+            .insetBy(dx: (15 - size.width * scale) / 2, dy: (15 - size.height * scale) / 2)
+        symbol.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }

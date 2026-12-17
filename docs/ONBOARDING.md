@@ -28,6 +28,6 @@ These are default shortcuts. The tour reads your bindings from **Settings → Ke
 
 ## Navigate and finish
 
-Use Back and Continue, the left and right arrows, or Return to advance. Focused controls use their normal keys. With Keyboard Navigation enabled, Tab and Shift-Tab move between controls and Space selects a button. Escape dismisses the theme browser first if it is open.
+Use Back and Continue or the left and right arrows to move between pages. Return advances. On the final page, Right Arrow leaves the summary open. Use Return, Space or the confirmation button to save. Focused controls use their normal keys. With Keyboard Navigation enabled, Tab and Shift-Tab move between controls and Space selects a button. Escape dismisses the theme browser first if it is open.
 
 Review the shortcuts page and the final summary. Choose **Start Using Gastty** on first launch or **Done** on later visits to save. On first launch, skipping also opens the initial terminal. The existing `hasCompletedOnboarding` setting controls automatic presentation, so upgrading a completed installation does not restart the tour.

@@ -242,11 +242,17 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     override func cancelOperation(_ sender: Any?) { navigate(.cancel) }
 
     override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else {
+            super.keyDown(with: event)
+            return
+        }
         switch event.keyCode {
         case 53: navigate(.cancel)
         case 36, 76: advance()
+        case 49 where flow.step == .done: advance()
         case 123: goBack()
-        case 124: advance()
+        case 124:
+            if flow.step != .done { advance() }
         default: super.keyDown(with: event)
         }
     }
@@ -439,7 +445,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let title = label("Shortcuts to remember", size: 25, weight: .semibold)
         let subtitle = label("Change these in Settings → Keyboard.", color: .secondaryLabelColor)
         let groups = [
-            ["newWindow", "newTab", "closeActive", "focusTabs", "toggleTabLayout", "settings"],
+            ["newWindow", "newTab", "closeActive", "broadcast", "toggleTabLayout", "settings"],
             ["splitRight", "splitDown", "toggleSplitZoom", "equalizeSplits", "quickConnect", "commandPalette"],
         ]
         let columns = groups.map { ids in
@@ -448,6 +454,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
                 let keys = label(flow.shortcut(id) ?? "", weight: .semibold)
                 keys.alignment = .right
                 keys.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+                keys.setContentCompressionResistancePriority(.required, for: .horizontal)
                 let row = NSStackView(views: [label(entry.menuTitle), keys])
                 row.spacing = 10
                 return row
@@ -497,10 +504,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     ]
 
     private var themeTiles: [ThemeTileView] = []
-    /// Status text shown next to the "Browse all themes…" link. Hidden
-    /// when one of the 6 recommended tiles is the active selection;
-    /// reveals "Custom: <name>" when the user picks a theme via the
-    /// browser that isn't one of the tiles.
+    /// Shows the browser selection beside “Browse all themes…” when no tile matches.
     private weak var customThemeLabel: NSTextField?
 
     private func makeAppearanceStep() -> NSView {
@@ -600,9 +604,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Show "Custom: <name>" when the active selection isn't one of the
-    /// six recommended tiles. When it is, the label is empty so the row
-    /// stays clean.
     private func refreshCustomThemeLabel() {
         let isTile = Self.themeOptions.contains { $0.name == flow.theme }
         if isTile {
@@ -732,6 +733,7 @@ private final class ThemeTileView: NSButton {
         isBordered = false
         title = ""
         setButtonType(.toggle)
+        focusRingType = .exterior
         target = self
         action = #selector(pick)
         setAccessibilityLabel(option.displayName + (option.recommended ? ", recommended" : ""))
@@ -768,6 +770,7 @@ private final class ThemeTileView: NSButton {
         bg.addSubview(accentBar)
 
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.setAccessibilityElement(false)
         nameLabel.stringValue = option.displayName
         nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
         nameLabel.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -775,6 +778,7 @@ private final class ThemeTileView: NSButton {
         addSubview(nameLabel)
 
         recommendedBadge.translatesAutoresizingMaskIntoConstraints = false
+        recommendedBadge.setAccessibilityElement(false)
         recommendedBadge.font = .systemFont(ofSize: 11, weight: .medium)
         recommendedBadge.textColor = .secondaryLabelColor
         recommendedBadge.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -819,6 +823,12 @@ private final class ThemeTileView: NSButton {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var focusRingMaskBounds: NSRect { card.frame }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 8, yRadius: 8).fill()
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         super.hitTest(point) == nil ? nil : self
