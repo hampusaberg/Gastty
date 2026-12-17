@@ -3,20 +3,24 @@ import XCTest
 
 final class SSHPowerTests: XCTestCase {
     func testDropRoundTripsPOSIXWords() throws {
-        let paths = ["/tmp/a b", "/tmp/O'Hare", "/tmp/雪 🧑‍💻", "/tmp/\nfirst\n", "/tmp/$(echo nope); *?[x]!",
+        let paths = ["-leading", "$HOME", "`pwd`", "\\\\", "/tmp/a b", "/tmp/O'Hare", "/tmp/雪 🧑‍💻", "/tmp/\nfirst\n", "/tmp/$(echo nope); *?[x]!",
                      "/tmp/\t\r\u{1b}[201~", "/tmp/\\'\""]
         let text = DropPaths.text(paths)
         XCTAssertFalse(text.contains("\u{1b}"))
-        let sh = Process()
-        let pipe = Pipe()
-        sh.executableURL = URL(fileURLWithPath: "/bin/sh")
-        sh.arguments = ["-c", "printf '%s\\0' " + text]
-        sh.standardOutput = pipe
-        try sh.run()
-        let output = try pipe.fileHandleForReading.readToEnd()
-        sh.waitUntilExit()
-        XCTAssertEqual(sh.terminationStatus, 0)
-        XCTAssertEqual(output, Data((paths.joined(separator: "\0") + "\0").utf8))
+        let shells = ["/bin/sh", "/bin/bash", "/bin/zsh", "/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish"]
+        for shell in shells where FileManager.default.isExecutableFile(atPath: shell) {
+            let sh = Process()
+            let pipe = Pipe()
+            sh.executableURL = URL(fileURLWithPath: shell)
+            let flags = shell.hasSuffix("fish") ? ["--no-config"] : shell.hasSuffix("zsh") ? ["-f"] : []
+            sh.arguments = flags + ["-c", "printf '%s\\0' " + text]
+            sh.standardOutput = pipe
+            try sh.run()
+            let output = try pipe.fileHandleForReading.readToEnd()
+            sh.waitUntilExit()
+            XCTAssertEqual(sh.terminationStatus, 0, shell)
+            XCTAssertEqual(output, Data((paths.joined(separator: "\0") + "\0").utf8), shell)
+        }
     }
 
     func testDestinationIsLiteralAndNeverAnAuthority() throws {
@@ -39,6 +43,7 @@ final class SSHPowerTests: XCTestCase {
         ]
         let args = try PortForward.arguments(rules)
         XCTAssertEqual(Array(args.suffix(6)), ["-L", "127.0.0.1:8080:db:80", "-R", "[::1]:443:[2001:db8::1]:8443", "-D", "127.0.0.1:1080"])
+        XCTAssertTrue(args.contains("ClearAllForwardings=no"))
         XCTAssertTrue(args.contains("ControlPath=none"))
         XCTAssertTrue(args.contains("ExitOnForwardFailure=yes"))
         XCTAssertTrue(try PortForward.arguments([]).isEmpty)
@@ -118,6 +123,8 @@ final class SSHPowerTests: XCTestCase {
         for command in ["echo \"{{folder}}\"", "ls '{{folder}}'", "ls prefix{{folder}}", "ls {{folder}}suffix"] {
             XCTAssertThrowsError(try Snippet(name: "List", command: command).filling("a' b"))
         }
+        XCTAssertThrowsError(try Snippet(name: "List", command: #"echo $'a\' {{folder}} b'"#).filling("x"))
+        XCTAssertEqual(try Snippet(name: "List", command: #"echo $'a\' b' {{folder}}"#).filling("x"), #"echo $'a\' b' 'x'"#)
         item.command = try item.filling("a' b")
         XCTAssertEqual(item.command, #"ls 'a'\'' b' 'a'\'' b' {{other}}"#)
         XCTAssertEqual(item.placeholder, "other")
@@ -132,7 +139,106 @@ final class SSHPowerTests: XCTestCase {
             Broadcast.peers(of: pane, in: leaves, window: { windows[$0] }, acceptsInput: { $0 !== offline })
         }
         XCTAssertEqual(peers(source), [peer])
+        XCTAssertTrue(peers(offline).isEmpty)
         XCTAssertTrue(peers(hidden).isEmpty)
         XCTAssertTrue(peers(outside).isEmpty)
+    }
+}
+
+final class SFTPTests: XCTestCase {
+    private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var file: URL { directory.appendingPathComponent("source") }
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try Data("data".utf8).write(to: file)
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: directory)
+    }
+
+    private func start(pause: Bool = false) throws -> SFTPUpload {
+        let fixture = root.appendingPathComponent("scripts/test-ssh-compat/sftp-fixture.py")
+        let transport = SavedConnection.Transport(binary: fixture.path, options: [], route: [], destination: "test.invalid")
+        var environment = ["SFTP_TEST_DIR": directory.path]
+        if pause { environment["PAUSE_OPEN"] = "1" }
+        let upload = SFTPUpload(transport: transport, environment: environment,
+                                launcher: root.appendingPathComponent("Resources/gastty-ssh").path)
+        try upload.start()
+        return upload
+    }
+
+    private func requests() throws -> [Int] {
+        try String(contentsOf: directory.appendingPathComponent("requests"), encoding: .utf8)
+            .split(separator: "\n").compactMap { Int($0) }
+    }
+
+    func testServiceStopEscalatesToKillForProxyGroup() throws {
+        let marker = directory.appendingPathComponent("pids")
+        let command = """
+        trap '' TERM
+        /bin/sleep 15 &
+        echo "$$ $!" > "$MARKER"
+        wait
+        """
+        let service = SSHService(launcher: root.appendingPathComponent("Resources/gastty-ssh").path,
+                                 ssh: "/bin/bash", arguments: ["-c", command], environment: ["MARKER": marker.path])
+        try service.start()
+        defer { service.stop() }
+        let deadline = Date().addingTimeInterval(3)
+        var pids = [Int32]()
+        while pids.count < 2 && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+            let data = (try? String(contentsOf: marker, encoding: .utf8)) ?? ""
+            pids = data.split(whereSeparator: { $0.isWhitespace }).compactMap { Int32($0) }
+        }
+        let group = try XCTUnwrap(pids.first)
+        XCTAssertEqual(pids.count, 2)
+        XCTAssertEqual(getpgid(try XCTUnwrap(pids.last)), group)
+        service.stop()
+        let timeout = Date().addingTimeInterval(1)
+        while kill(-group, 0) == 0 && Date() < timeout { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertEqual(kill(-group, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testInvalidLocalFilesNeverCheckRemoteOrPrompt() throws {
+        let link = directory.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        for url in [link, directory] {
+            let upload = try start()
+            XCTAssertThrowsError(try upload.send([url], directory: "~", confirm: { _ in
+                XCTFail("Unexpected overwrite prompt")
+                return false
+            }, progress: { _ in }))
+            XCTAssertEqual(try requests(), [1])
+        }
+    }
+
+    func testUnsupportedAtomicRenameRefusesReplacement() throws {
+        let upload = try start()
+        XCTAssertThrowsError(try upload.send([file], directory: "~", confirm: { _ in true }, progress: { _ in })) {
+            XCTAssertTrue($0.localizedDescription.contains("does not support safe replacement"))
+        }
+        XCTAssertEqual(try requests(), [1, 7, 3, 6, 4, 200, 13])
+    }
+
+    func testCancelClosesRemoteHandleBeforeRemovingStagingFile() throws {
+        let upload = try start(pause: true)
+        let finished = expectation(description: "cancelled during OPEN")
+        DispatchQueue.global().async {
+            let deadline = Date().addingTimeInterval(4)
+            while (try? self.requests().last) != 3 && Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
+            upload.cancel()
+            try? Data().write(to: self.directory.appendingPathComponent("cancelled"))
+            finished.fulfill()
+        }
+        XCTAssertThrowsError(try upload.send([file], directory: "~", confirm: { _ in true }, progress: { _ in })) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        wait(for: [finished], timeout: 5)
+        XCTAssertEqual(try requests(), [1, 7, 3, 4, 13])
     }
 }

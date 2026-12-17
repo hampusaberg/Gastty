@@ -44,11 +44,22 @@ swiftc -parse-as-library -module-name Smoke -target "$arch-apple-macosx13.0" \
 # Permit the Kitty paste event's follow-up read on the private smoke pasteboard.
 printf '\nclipboard-read = ask\n' >> "$app/Resources/default.conf"
 cp scripts/smoke-clipboard.py "$tmp/gastty.py"
-# Two isolated destinations exercise Ghostty's real exit notifications.
+# Leave a TERM-resistant proxy in the SSH group to exercise escalation.
+cat > "$tmp/tunnel" <<'SH'
+#!/bin/bash
+if [[ $1 == -G ]]; then exit 0; fi
+trap '' TERM
+/bin/sleep 15 &
+echo "$$ $!" >> "$HOME/tunnel-pids"
+wait
+SH
+chmod +x "$tmp/tunnel"
+# Isolated destinations exercise Ghostty's real exit notifications.
 cat > "$tmp/fixture" <<'SH'
 case "${!#}" in
     fixture@lost.invalid) echo disconnected; exit 255 ;;
     fixture@clean.invalid) exit 0 ;;
+    fixture@tunnel.invalid) set -- service "$HOME/tunnel" "${@:3}" ;;
 esac
 SH
 sed -i '' '/^unset GASTTY_SSH_BIN/r '"$tmp/fixture" "$app/Resources/gastty-ssh"

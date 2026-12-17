@@ -494,6 +494,44 @@ struct Smoke {
         second.toggleBroadcast(nil)
         precondition(second.broadcastPeers == [host] && host.broadcastBadge != nil)
         waitForWindow { !viewport(second.surface!).isEmpty }
+        // Exercise libghostty's actual PTY password detection and action callback.
+        try! second.insert(Snippet(name: "No echo", command: "stty icanon -echo; sleep 1; stty echo; echo ECHO-$((7*7))", run: true))
+        waitForWindow { second.secureInput }
+        precondition(!session.broadcasting && host.broadcastBadge == nil && second.broadcastBadge == nil)
+        second.toggleBroadcast(nil)
+        precondition(!session.broadcasting && second.broadcastPeers.isEmpty)
+        waitForWindow { !second.secureInput && viewport(second.surface!).contains("ECHO-49") }
+        precondition(!session.broadcasting)
+        print("PTY secure input stopped broadcast and blocked re-enabling until echo returned")
+        for (index, text) in ["blockedLF\n", "blockedESC\u{1b}"].enumerated() {
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(second)
+            waitForWindow { window.isKeyWindow && window.firstResponder === second }
+            second.toggleBroadcast(nil)
+            board.clearContents()
+            precondition(board.setString(text, forType: .string))
+            second.paste(nil)
+            waitForWindow { window.attachedSheet?.isKeyWindow == true }
+            let prompt = window.attachedSheet!
+            precondition(descendants(prompt.contentView!).compactMap { $0 as? NSTextField }
+                .contains { $0.stringValue == "Paste into all 2 terminals?" })
+            if index == 0 {
+                window.endSheet(prompt, returnCode: .alertFirstButtonReturn)
+                second.toggleBroadcast(nil)
+            } else {
+                host.secureInputChanged(on: true)
+                precondition(!session.broadcasting && !session.canBroadcast)
+                window.endSheet(prompt, returnCode: .alertSecondButtonReturn)
+                host.secureInputChanged(on: false)
+            }
+            waitForWindow { window.attachedSheet == nil }
+        }
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { window.isKeyWindow }
+        precondition(!viewport().contains("blocked") && !viewport(second.surface!).contains("blocked"))
+        print("Broadcast confirmed newline and escape pastes and invalidated approval after a secure peer")
+        window.makeFirstResponder(second)
+        second.toggleBroadcast(nil)
         board.clearContents()
         precondition(board.setString("mirrortest", forType: .string))
         second.paste(nil)
@@ -624,8 +662,22 @@ struct Smoke {
         print("Immediate command tab received focus once and left the initial pane hidden")
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         precondition(AppPersistence.load()?.windows.count == 3)
+        let tunnels = TunnelRegistry.shared
+        var route = SavedConnection(name: "Fixture", host: "tunnel.invalid", user: "fixture")
+        route.forwards = [PortForward(kind: .dynamic, port: 1080)]
+        try! tunnels.start(route, window: owned)
+        try! tunnels.start(route, window: window)
+        let pidFile = NSHomeDirectory() + "/tunnel-pids"
+        waitForWindow { (try? String(contentsOfFile: pidFile, encoding: .utf8).hasSuffix("\n")) == true }
+        let pids = try! String(contentsOfFile: pidFile, encoding: .utf8).split(whereSeparator: { $0.isWhitespace })
+            .compactMap { Int32($0) }
+        precondition(pids.count == 2 && getpgid(pids[1]) == pids[0])
         owned.close()
+        precondition(tunnels.isRunning(route.id))
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        waitForWindow { kill(-pids[0], 0) == -1 && errno == ESRCH }
+        precondition(tunnels.isEmpty)
+        print("Shared tunnel survived owner window close and quit killed its TERM-resistant group")
         precondition(AppPersistence.load()?.windows.count == 2)
         print("Hidden window snapshot and closed window removal passed")
 

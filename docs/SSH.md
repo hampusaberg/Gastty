@@ -29,7 +29,7 @@ The default bind address is `127.0.0.1`. Other computers may reach a service bou
 
 Opening a connection applies its forwards. A failed listener setup fails the login. To tie listener lifetime to the pane, Gastty requests a dedicated foreground SSH connection for saved forwards. These logins bypass shared control sockets, so the first terminfo setup can require separate authentication. The setup probe never opens the saved listeners.
 
-For a tunnel without a shell, use **Start Tunnel Only** in the sidebar contextual menu. A green network icon and **Tunnel** label indicate that the SSH process is running, including while it connects. **Stop Tunnel**, closing that window, changing or removing the connection, switching workspaces or quitting stops the tunnel. Stop it before opening a login that would need the same ports.
+For a tunnel without a shell, use **Start Tunnel Only** in the sidebar contextual menu. A green network icon and **Tunnel** label indicate that the SSH process is running, including while it connects. Every window shows the same running tunnels. Closing the last window leaves Gastty running while a tunnel is active. Choose **Stop Tunnel** in any sidebar to stop it. Editing or removing the connection or switching workspaces also stops the tunnel. Gastty asks before quitting with active tunnels. Stop it before opening a login that would need the same ports.
 
 ## Snippets
 
@@ -43,4 +43,4 @@ Never put secrets in snippets. They are stored as plain text in `snippets.json` 
 
 With at least two live panes, choose **Edit → Broadcast Input to Tab** (⇧⌘B). Every receiving pane has a red border and a **Stop Broadcasting** button. Keystrokes and pasted text reach all live panes in this tab, including local shells. Check each prompt first and turn broadcasting off before entering sensitive information. Snippet insertion and file drops target one pane.
 
-Broadcast starts off and turns off on tab changes, split changes, SSH disconnection or reconnect. Other windows never receive mirrored input. Change these shortcuts in **Settings → Keyboard**.
+Broadcast starts off and turns off on tab changes, split changes, SSH disconnection or reconnect. When Gastty detects secure input in any pane, it stops broadcasting and shows a notice. You must turn broadcasting back on yourself. Some remote programs and full-screen prompts do not expose password entry to the local terminal. Other windows never receive mirrored input. Change these shortcuts in **Settings → Keyboard**.
