@@ -28,6 +28,11 @@ final class QuickTerminalPanel: NSPanel {
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
+    deinit {
+        for (center, observer) in focusObservers { center.removeObserver(observer) }
+        NotificationCenter.default.removeObserver(self)
+    }
+
     private static func targetFrame(on screen: NSScreen?) -> NSRect {
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 900, height: 600)
         return QuickTerminalGeometry.frame(in: area, percent: SettingsStore.shared.settings.quickTerminalHeight)
