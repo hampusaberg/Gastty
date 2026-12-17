@@ -1,0 +1,971 @@
+{
+  "date": "2026-12-17T01:06:01+0100",
+  "machine": {
+    "chip": "Apple M5",
+    "memory_bytes": 17179869184,
+    "macOS": "27.2",
+    "build": "26B123",
+    "power": "Now drawing from 'AC Power'"
+  },
+  "metrics": [
+    "launch",
+    "idle",
+    "ten",
+    "throughput",
+    "scrollback",
+    "latency"
+  ],
+  "runs": 3,
+  "layout": "windows",
+  "can_post": false,
+  "settle_s": 5,
+  "idle_s": 10,
+  "apps": [
+    {
+      "name": "Terminal",
+      "id": "com.apple.Terminal",
+      "executable": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+      "version": "2.15",
+      "build": "488.9",
+      "trials": [
+        {
+          "values": {
+            "window_ms": 197.578708,
+            "prompt_ms": 197.6545830000003,
+            "one_rss_MiB": 58.8125,
+            "one_physical_MiB": 40.813232421875,
+            "one_threads": 9.0,
+            "one_cpu_pct": 0.03286263454033161,
+            "one_interrupt_wakeups_s": 1.0988898693663818,
+            "one_pkg_idle_wakeups_s": 0.0,
+            "seq_s": 1.0400089580000014,
+            "after_1M_rss_MiB": 76.703125,
+            "growth_rss_MiB": 17.875,
+            "after_1M_physical_MiB": 58.531982421875,
+            "growth_physical_MiB": 17.71875,
+            "cat_s": 2.6520863329999997,
+            "fifo_pixel_ms": 56.53104199999959,
+            "procs10_rss_MiB": 641.75,
+            "procs10_physical_MiB": 455.88207244873047,
+            "procs10_threads": 88.0,
+            "procs10_cpu_pct": 1.3838441042817184,
+            "procs10_interrupt_wakeups_s": 11.89657150683327,
+            "procs10_pkg_idle_wakeups_s": 0.0
+          },
+          "errors": [],
+          "pids": [
+            86001,
+            86220,
+            86228,
+            86236,
+            86248,
+            86262,
+            86270,
+            86278,
+            86288,
+            86297,
+            86305
+          ],
+          "bounds_pt": {
+            "x": 22.0,
+            "y": 53.0,
+            "width": 860.0,
+            "height": 499.0
+          },
+          "grid": {
+            "columns": 120,
+            "lines": 30
+          },
+          "ten_geometry": [
+            {
+              "pid": 86220,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86228,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86236,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86248,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86262,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86270,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86278,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86288,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86297,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86305,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            }
+          ]
+        },
+        {
+          "values": {
+            "window_ms": 201.97358299999735,
+            "prompt_ms": 202.05429099999606,
+            "one_rss_MiB": 47.296875,
+            "one_physical_MiB": 40.641334533691406,
+            "one_threads": 9.0,
+            "one_cpu_pct": 0.07032690449994031,
+            "one_interrupt_wakeups_s": 1.2988500955391666,
+            "one_pkg_idle_wakeups_s": 0.0,
+            "seq_s": 1.0146881669999956,
+            "after_1M_rss_MiB": 60.0,
+            "growth_rss_MiB": 12.640625,
+            "after_1M_physical_MiB": 58.469459533691406,
+            "growth_physical_MiB": 17.828125,
+            "cat_s": 2.672576250000006,
+            "fifo_pixel_ms": 59.661000000005515,
+            "procs10_rss_MiB": 641.796875,
+            "procs10_physical_MiB": 461.9757080078125,
+            "procs10_threads": 89.0,
+            "procs10_cpu_pct": 1.1811410879223947,
+            "procs10_interrupt_wakeups_s": 11.487942064160825,
+            "procs10_pkg_idle_wakeups_s": 0.599370890304043
+          },
+          "errors": [],
+          "pids": [
+            86484,
+            86659,
+            86667,
+            86685,
+            86692,
+            86699,
+            86706,
+            86713,
+            86720,
+            86727,
+            86734
+          ],
+          "bounds_pt": {
+            "x": 22.0,
+            "y": 53.0,
+            "width": 860.0,
+            "height": 499.0
+          },
+          "grid": {
+            "columns": 120,
+            "lines": 30
+          },
+          "ten_geometry": [
+            {
+              "pid": 86659,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86667,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86685,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86692,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86699,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86706,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86713,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86720,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86727,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 86734,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            }
+          ]
+        },
+        {
+          "values": {
+            "window_ms": 199.59566699999698,
+            "prompt_ms": 199.70004200000346,
+            "one_rss_MiB": 64.65625,
+            "one_physical_MiB": 40.90693664550781,
+            "one_threads": 9.0,
+            "one_cpu_pct": 0.044639785664581905,
+            "one_interrupt_wakeups_s": 1.2986846002899552,
+            "one_pkg_idle_wakeups_s": 0.09989881540691964,
+            "seq_s": 1.0164695830000028,
+            "after_1M_rss_MiB": 81.265625,
+            "growth_rss_MiB": 16.578125,
+            "after_1M_physical_MiB": 57.39131164550781,
+            "growth_physical_MiB": 16.484375,
+            "cat_s": 2.6556113749999923,
+            "fifo_pixel_ms": 56.04079199999035,
+            "procs10_rss_MiB": 645.296875,
+            "procs10_physical_MiB": 469.3820495605469,
+            "procs10_threads": 87.0,
+            "procs10_cpu_pct": 1.4346190158894656,
+            "procs10_interrupt_wakeups_s": 11.887593562905982,
+            "procs10_pkg_idle_wakeups_s": 0.0
+          },
+          "errors": [],
+          "pids": [
+            86887,
+            87111,
+            87118,
+            87126,
+            87133,
+            87140,
+            87157,
+            87165,
+            87173,
+            87181,
+            87188
+          ],
+          "bounds_pt": {
+            "x": 22.0,
+            "y": 53.0,
+            "width": 860.0,
+            "height": 499.0
+          },
+          "grid": {
+            "columns": 120,
+            "lines": 30
+          },
+          "ten_geometry": [
+            {
+              "pid": 87111,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 87118,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 87126,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 87133,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 87140,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 87157,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 87165,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 87173,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 87181,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            },
+            {
+              "pid": 87188,
+              "bounds_pt": {
+                "x": 22.0,
+                "y": 53.0,
+                "width": 860.0,
+                "height": 499.0
+              },
+              "grid": {
+                "columns": 120,
+                "lines": 30
+              }
+            }
+          ]
+        }
+      ],
+      "summary": {
+        "window_ms": {
+          "n": 3,
+          "median": 199.59566699999698,
+          "p90": 201.97358299999735,
+          "stddev": 2.1999066031814536
+        },
+        "prompt_ms": {
+          "n": 3,
+          "median": 199.70004200000346,
+          "p90": 202.05429099999606,
+          "stddev": 2.2016592742704644
+        },
+        "one_rss_MiB": {
+          "n": 3,
+          "median": 58.8125,
+          "p90": 64.65625,
+          "stddev": 8.832769795801598
+        },
+        "one_physical_MiB": {
+          "n": 3,
+          "median": 40.813232421875,
+          "p90": 40.90693664550781,
+          "stddev": 0.1347057579132769
+        },
+        "one_threads": {
+          "n": 3,
+          "median": 9.0,
+          "p90": 9.0,
+          "stddev": 0.0
+        },
+        "one_cpu_pct": {
+          "n": 3,
+          "median": 0.044639785664581905,
+          "p90": 0.07032690449994031,
+          "stddev": 0.01915768290735118
+        },
+        "one_interrupt_wakeups_s": {
+          "n": 3,
+          "median": 1.2986846002899552,
+          "p90": 1.2988500955391666,
+          "stddev": 0.1153993457120186
+        },
+        "one_pkg_idle_wakeups_s": {
+          "n": 3,
+          "median": 0.0,
+          "p90": 0.09989881540691964,
+          "stddev": 0.05767660796690979
+        },
+        "seq_s": {
+          "n": 3,
+          "median": 1.0164695830000028,
+          "p90": 1.0400089580000014,
+          "stddev": 0.0141328109684616
+        },
+        "after_1M_rss_MiB": {
+          "n": 3,
+          "median": 76.703125,
+          "p90": 81.265625,
+          "stddev": 11.195516942480817
+        },
+        "growth_rss_MiB": {
+          "n": 3,
+          "median": 16.578125,
+          "p90": 17.875,
+          "stddev": 2.7259393688613716
+        },
+        "after_1M_physical_MiB": {
+          "n": 3,
+          "median": 58.469459533691406,
+          "p90": 58.531982421875,
+          "stddev": 0.6412802040189717
+        },
+        "growth_physical_MiB": {
+          "n": 3,
+          "median": 17.71875,
+          "p90": 17.828125,
+          "stddev": 0.746247121016222
+        },
+        "cat_s": {
+          "n": 3,
+          "median": 2.6556113749999923,
+          "p90": 2.672576250000006,
+          "stddev": 0.010954980629337327
+        },
+        "fifo_pixel_ms": {
+          "n": 3,
+          "median": 56.53104199999959,
+          "p90": 59.661000000005515,
+          "stddev": 1.9639623260000005
+        },
+        "procs10_rss_MiB": {
+          "n": 3,
+          "median": 641.796875,
+          "p90": 645.296875,
+          "stddev": 2.0343926010503313
+        },
+        "procs10_physical_MiB": {
+          "n": 3,
+          "median": 461.9757080078125,
+          "p90": 469.3820495605469,
+          "stddev": 6.760617224561621
+        },
+        "procs10_threads": {
+          "n": 3,
+          "median": 88.0,
+          "p90": 89.0,
+          "stddev": 1.0
+        },
+        "procs10_cpu_pct": {
+          "n": 3,
+          "median": 1.3838441042817184,
+          "p90": 1.4346190158894656,
+          "stddev": 0.13411292782354628
+        },
+        "procs10_interrupt_wakeups_s": {
+          "n": 3,
+          "median": 11.887593562905982,
+          "p90": 11.89657150683327,
+          "stddev": 0.2333737864975434
+        },
+        "procs10_pkg_idle_wakeups_s": {
+          "n": 3,
+          "median": 0.0,
+          "p90": 0.599370890304043,
+          "stddev": 0.34604694486146487
+        }
+      },
+      "warmup": {
+        "values": {
+          "prompt_ms": 353.77920900000004,
+          "window_ms": 396.020625
+        },
+        "errors": [],
+        "pids": [
+          85940
+        ],
+        "bounds_pt": {
+          "x": 22.0,
+          "y": 53.0,
+          "width": 860.0,
+          "height": 499.0
+        },
+        "grid": {
+          "columns": 120,
+          "lines": 30
+        }
+      }
+    },
+    {
+      "name": "Warp",
+      "id": "dev.warp.Warp-Stable",
+      "executable": "/Applications/Warp.app/Contents/MacOS/stable",
+      "version": "0.2026.12.09.08.19.01",
+      "build": "0.2026.12.09.08.19.01",
+      "trials": [],
+      "summary": {},
+      "skip": "Already running, avoiding single-instance handoff"
+    },
+    {
+      "name": "cmux",
+      "id": "com.cmuxterm.app",
+      "executable": "/Applications/cmux.app/Contents/MacOS/cmux",
+      "version": "0.65.2",
+      "build": "113",
+      "trials": [
+        {
+          "values": {
+            "window_ms": 1074.5369170000174,
+            "prompt_ms": 1361.0392500000046,
+            "one_rss_MiB": 187.46875,
+            "one_physical_MiB": 250.23567962646484,
+            "one_threads": 18.0,
+            "one_cpu_pct": 1.803266291504015,
+            "one_interrupt_wakeups_s": 156.0340255684819,
+            "one_pkg_idle_wakeups_s": 0.09995773579018699,
+            "seq_s": 1.2388072910000005,
+            "after_1M_rss_MiB": 239.046875,
+            "growth_rss_MiB": 51.578125,
+            "after_1M_physical_MiB": 252.68882751464844,
+            "growth_physical_MiB": 2.4531478881835938,
+            "cat_s": 0.3912201670000002,
+            "fifo_pixel_ms": 31.225500000005013
+          },
+          "errors": [
+            "single-instance app needs --layout tabs"
+          ],
+          "pids": [
+            87494
+          ],
+          "bounds_pt": {
+            "x": 0.0,
+            "y": 39.0,
+            "width": 1800.0,
+            "height": 1051.0
+          },
+          "grid": {
+            "columns": 194,
+            "lines": 58
+          }
+        },
+        {
+          "values": {
+            "window_ms": 782.6777909999976,
+            "prompt_ms": 1159.63050000002,
+            "one_rss_MiB": 133.546875,
+            "one_physical_MiB": 249.61065673828125,
+            "one_threads": 17.0,
+            "one_cpu_pct": 2.2069072943978614,
+            "one_interrupt_wakeups_s": 171.35446508862728,
+            "one_pkg_idle_wakeups_s": 0.8992362599403181,
+            "seq_s": 1.1759110829999884,
+            "after_1M_rss_MiB": 145.28125,
+            "growth_rss_MiB": 11.734375,
+            "after_1M_physical_MiB": 251.45445251464844,
+            "growth_physical_MiB": 1.8437957763671875,
+            "cat_s": 0.3915818330000036,
+            "fifo_pixel_ms": 31.348415999985946
+          },
+          "errors": [
+            "single-instance app needs --layout tabs"
+          ],
+          "pids": [
+            87871
+          ],
+          "bounds_pt": {
+            "x": 0.0,
+            "y": 39.0,
+            "width": 1800.0,
+            "height": 1051.0
+          },
+          "grid": {
+            "columns": 194,
+            "lines": 58
+          }
+        },
+        {
+          "values": {
+            "window_ms": 811.5030830000194,
+            "prompt_ms": 1137.6646250000135,
+            "one_rss_MiB": 223.703125,
+            "one_physical_MiB": 250.62623596191406,
+            "one_threads": 17.0,
+            "one_cpu_pct": 2.1152082358165822,
+            "one_interrupt_wakeups_s": 153.69505701506992,
+            "one_pkg_idle_wakeups_s": 3.2977482974624883,
+            "seq_s": 1.2953104999999994,
+            "after_1M_rss_MiB": 150.21875,
+            "growth_rss_MiB": -73.40625,
+            "after_1M_physical_MiB": 253.57945251464844,
+            "growth_physical_MiB": 2.953216552734375,
+            "cat_s": 0.41627649999998084,
+            "fifo_pixel_ms": 34.88829199997667
+          },
+          "errors": [
+            "single-instance app needs --layout tabs"
+          ],
+          "pids": [
+            88256
+          ],
+          "bounds_pt": {
+            "x": 0.0,
+            "y": 39.0,
+            "width": 1800.0,
+            "height": 1051.0
+          },
+          "grid": {
+            "columns": 194,
+            "lines": 58
+          }
+        }
+      ],
+      "summary": {
+        "window_ms": {
+          "n": 3,
+          "median": 811.5030830000194,
+          "p90": 1074.5369170000174,
+          "stddev": 160.83088670874162
+        },
+        "prompt_ms": {
+          "n": 3,
+          "median": 1159.63050000002,
+          "p90": 1361.0392500000046,
+          "stddev": 123.115262616622
+        },
+        "one_rss_MiB": {
+          "n": 3,
+          "median": 187.46875,
+          "p90": 223.703125,
+          "stddev": 45.366375120087106
+        },
+        "one_physical_MiB": {
+          "n": 3,
+          "median": 250.23567962646484,
+          "p90": 250.62623596191406,
+          "stddev": 0.512280688260435
+        },
+        "one_threads": {
+          "n": 3,
+          "median": 17.0,
+          "p90": 18.0,
+          "stddev": 0.5773502691896257
+        },
+        "one_cpu_pct": {
+          "n": 3,
+          "median": 2.1152082358165822,
+          "p90": 2.2069072943978614,
+          "stddev": 0.21159810694779693
+        },
+        "one_interrupt_wakeups_s": {
+          "n": 3,
+          "median": 156.0340255684819,
+          "p90": 171.35446508862728,
+          "stddev": 9.592022158133164
+        },
+        "one_pkg_idle_wakeups_s": {
+          "n": 3,
+          "median": 0.8992362599403181,
+          "p90": 3.2977482974624883,
+          "stddev": 1.6642100543314244
+        },
+        "seq_s": {
+          "n": 3,
+          "median": 1.2388072910000005,
+          "p90": 1.2953104999999994,
+          "stddev": 0.059728226699527445
+        },
+        "after_1M_rss_MiB": {
+          "n": 3,
+          "median": 150.21875,
+          "p90": 239.046875,
+          "stddev": 52.76805714461835
+        },
+        "growth_rss_MiB": {
+          "n": 3,
+          "median": 11.734375,
+          "p90": 51.578125,
+          "stddev": 63.84557467514063
+        },
+        "after_1M_physical_MiB": {
+          "n": 3,
+          "median": 252.68882751464844,
+          "p90": 253.57945251464844,
+          "stddev": 1.0671238237469602
+        },
+        "growth_physical_MiB": {
+          "n": 3,
+          "median": 2.4531478881835938,
+          "p90": 2.953216552734375,
+          "stddev": 0.5556067440909216
+        },
+        "cat_s": {
+          "n": 3,
+          "median": 0.3915818330000036,
+          "p90": 0.41627649999998084,
+          "stddev": 0.014363015026688302
+        },
+        "fifo_pixel_ms": {
+          "n": 3,
+          "median": 31.348415999985946,
+          "p90": 34.88829199997667,
+          "stddev": 2.080139245075437
+        }
+      },
+      "warmup": {
+        "values": {
+          "window_ms": 1328.0620409999813,
+          "prompt_ms": 1594.73616599999
+        },
+        "errors": [],
+        "pids": [
+          87299
+        ],
+        "bounds_pt": {
+          "x": 0.0,
+          "y": 39.0,
+          "width": 1800.0,
+          "height": 1051.0
+        },
+        "grid": {
+          "columns": 194,
+          "lines": 58
+        }
+      }
+    },
+    {
+      "name": "Wave",
+      "id": "dev.commandline.waveterm",
+      "executable": "/Applications/Wave.app/Contents/MacOS/Wave",
+      "version": "0.14.5",
+      "build": "0.14.5",
+      "trials": [],
+      "summary": {},
+      "skip": "Already running, avoiding single-instance handoff"
+    }
+  ]
+}

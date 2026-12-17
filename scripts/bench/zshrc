@@ -1,0 +1,67 @@
+# Installed only in a benchmark ZDOTDIR. Keep zle idle between requests.
+HISTFILE=/dev/null
+SAVEHIST=0
+PROMPT='bench> '
+zmodload zsh/system
+typeset -g bench_dir=$ZDOTDIR
+function bench_blue {
+    printf '\e[48;2;0;0;255m\e[2J\e[H'
+}
+zle -N bench_blue
+bindkey x bench_blue
+
+function bench_mark {
+    local target="$bench_dir/$1"
+    print -r -- "$2" > "$target.tmp" && /bin/mv "$target.tmp" "$target"
+}
+
+# Query device status on the payload's PTY. A reply proves the parser has
+# reached the query, even if the last frame hasn't been presented yet.
+function bench_sync {
+    local saved part reply='' LC_ALL=C
+    local fd
+    exec {fd}<>/dev/tty || return 1
+    {
+        saved=$(/bin/stty -g <&$fd) || return 1
+        /bin/stty raw -echo <&$fd || return 1
+        printf '\e[5n' >&$fd || return 1
+        while (( ${#reply} < 4 )); do
+            sysread -i $fd -s $((4 - ${#reply})) -t 5 part || return 1
+            reply+=$part
+        done
+        [[ $reply == $'\e[0n' ]] || return 1
+    } always {
+        local restored=0
+        [[ -z $saved ]] || /bin/stty "$saved" <&$fd || restored=1
+        exec {fd}>&-
+        (( ! restored )) || return 1
+    }
+}
+
+function bench_command {
+    local cmd result
+    IFS= read -r -u "$1" cmd || return
+    case $cmd in
+        seq) /usr/bin/seq -f '%.0f' 1 1000000 ;;
+        cat) /bin/cat "$bench_dir/mixed" ;;
+        grid) bench_mark grid.done "$COLUMNS $LINES"; return ;;
+        red) printf '\e[48;2;255;0;0m\e[2J\e[H'; return ;;
+        blue) bench_blue; return ;;
+        *) return 1 ;;
+    esac
+    result=$?
+    bench_sync
+    bench_mark "$cmd.done" "$result $?"
+}
+
+function bench_ready {
+    # One marker per shell lets the controller verify that tabs really opened.
+    bench_mark "ready.$$" "$$"
+    precmd_functions=( "${(@)precmd_functions:#bench_ready}" )
+}
+if [[ ! -e $bench_dir/primary ]]; then
+    : > "$bench_dir/primary"
+    exec {bench_fd}<>"$bench_dir/control"
+    zle -F $bench_fd bench_command
+fi
+precmd_functions+=(bench_ready)
