@@ -30,6 +30,35 @@ final class PaneOutputTests: XCTestCase {
         XCTAssertEqual(stack.dividerRatio, 0.5)
     }
 
+    @MainActor func testMetadataBurstKeepsLatestValidValuesAndSplitOrder() throws {
+        var first = PaneMetadata(), second = PaneMetadata()
+        let now = DispatchTime.now()
+        XCTAssertLessThanOrEqual(try XCTUnwrap(first.record(title: "Leading")), now)
+        let session = Session(runtime: GhosttyRuntime())
+        session.applyTitle(try XCTUnwrap(first.drain(at: now)?.title))
+        XCTAssertEqual(session.title, "Leading")
+        XCTAssertEqual(first.record(title: "Old", directory: "/one"), now + .milliseconds(100))
+        XCTAssertNil(first.record(title: " Trailing ", directory: "/two"))
+        XCTAssertNil(first.record(title: "  \n\u{202e}"))
+        XCTAssertNil(first.record(title: String(repeating: " ", count: 512) + "ignored"))
+        session.activeSurface.pendingMetadata = first.pending
+        let saved = session.toPersisted()
+        XCTAssertEqual(saved.title, "Trailing")
+        guard case .leaf(let directory) = saved.root else { return XCTFail() }
+        XCTAssertEqual(directory, "/two")
+        _ = second.record(title: "Leading")
+        session.applyTitle(try XCTUnwrap(second.drain()?.title))
+        let batch = try XCTUnwrap(first.drain())
+        XCTAssertEqual(batch.directory, "/two")
+        XCTAssertEqual(batch.title?.text, "Trailing")
+        session.applyTitle(try XCTUnwrap(batch.title))
+        XCTAssertEqual(session.title, "Leading")
+        session.titleLocked = true
+        _ = first.record(title: "Ignored")
+        session.applyTitle(try XCTUnwrap(first.drain()?.title))
+        XCTAssertEqual(session.title, "Leading")
+    }
+
     func testProgressTransitions() {
         XCTAssertEqual(PaneProgress(.set, percent: nil).percent, 0)
         let set = PaneProgress(.set, percent: 45)

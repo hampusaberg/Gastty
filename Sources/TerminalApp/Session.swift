@@ -36,27 +36,14 @@ final class Session {
 
     var titleLocked: Bool = false
 
-    private var pendingTitleUpdate: DispatchWorkItem?
-    private var pendingTitle: String?
+    private var titleSequence: UInt64 = 0
 
-    func scheduleTitleUpdate(to newTitle: String, controller: TerminalWindowController) {
-        guard !titleLocked, pendingTitle != newTitle else { return }
-        pendingTitleUpdate?.cancel()
-        pendingTitleUpdate = nil
-        pendingTitle = nil
-        guard title != newTitle else { return }
-        pendingTitle = newTitle
-        let item = DispatchWorkItem { [weak self, weak controller] in
-            guard let self, let controller else { return }
-            self.pendingTitleUpdate = nil
-            self.pendingTitle = nil
-            if self.titleLocked || self.title == newTitle { return }
-            self.title = newTitle
-            controller.refreshSessionTitle(self)
-        }
-        pendingTitleUpdate = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80),
-                                      execute: item)
+    func applyTitle(_ update: (text: String, sequence: UInt64)) {
+        guard update.sequence > titleSequence else { return }
+        titleSequence = update.sequence
+        guard !titleLocked, title != update.text else { return }
+        title = update.text
+        owner?.refreshSessionTitle(self)
     }
 
     init(runtime: GhosttyRuntime, title: String = "Gastty", command: String? = nil,
@@ -105,8 +92,10 @@ final class Session {
     }
 
     func toPersisted() -> PersistedSessionState {
-        PersistedSessionState(
-            title: title,
+        let latest = rootNode.allLeaves().compactMap { $0.pendingMetadata?.title }.max { $0.sequence < $1.sequence }
+        let pending = latest.flatMap { !titleLocked && $0.sequence > titleSequence ? $0.text : nil }
+        return PersistedSessionState(
+            title: pending ?? title,
             titleLocked: titleLocked,
             root: Session.persistedTree(rootNode),
             tabColor: tabColor,
@@ -118,7 +107,7 @@ final class Session {
         switch node.kind {
         case .leaf(let surface):
             if let id = surface.connectionID { return .ssh(id) }
-            let cwd = surface.workingDirectory ?? surface.initialWorkingDirectory
+            let cwd = surface.pendingMetadata?.directory ?? surface.workingDirectory ?? surface.initialWorkingDirectory
             return .leaf(workingDirectory: cwd)
         case .split(let direction, let first, let second):
             let orientation: PersistedOrientation =

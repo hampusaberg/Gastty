@@ -126,7 +126,7 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     func refreshTitle() {
-        if !titleField.isEditable {
+        if !titleField.isEditable, titleField.stringValue != session.title {
             titleField.stringValue = session.title
             refreshAccessibility()
         }

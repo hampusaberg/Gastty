@@ -1,4 +1,41 @@
 import Foundation
+import os
+
+struct PaneMetadata {
+    struct Batch {
+        var directory: String?
+        var sawTitle = false
+        fileprivate var candidate: (text: String, sequence: UInt64)?
+
+        var title: (text: String, sequence: UInt64)? {
+            candidate.map { (TerminalContent.title($0.text), $0.sequence) }
+        }
+    }
+
+    private static let sequence = OSAllocatedUnfairLock(initialState: UInt64(0))
+    private var nextDelivery = DispatchTime.now()
+    private(set) var pending: Batch?
+
+    mutating func record(title: String? = nil, directory: String? = nil) -> DispatchTime? {
+        let first = pending == nil
+        if first { pending = Batch() }
+        if let directory { pending?.directory = directory }
+        if let title {
+            pending?.sawTitle = true
+            if TerminalContent.hasTitle(title) {
+                let sequence = Self.sequence.withLock { $0 += 1; return $0 }
+                pending?.candidate = (title, sequence)
+            }
+        }
+        return first ? nextDelivery : nil
+    }
+
+    mutating func drain(at now: DispatchTime = .now()) -> Batch? {
+        defer { pending = nil }
+        nextDelivery = now + .milliseconds(100)
+        return pending
+    }
+}
 
 struct PaneProgress: Equatable {
     enum State { case set, error, indeterminate, pause, remove }

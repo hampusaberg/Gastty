@@ -203,8 +203,7 @@ final class GhosttyRuntime {
 
             case GHOSTTY_ACTION_PWD:
                 guard let pwdPtr = action.action.pwd.pwd else { return true }
-                let pwd = String(cString: pwdPtr)
-                DispatchQueue.main.async { host.workingDirectory = pwd }
+                host.pendingOutput.enqueueMetadata(for: host, directory: String(cString: pwdPtr))
                 return true
 
             case GHOSTTY_ACTION_COMMAND_FINISHED:
@@ -223,10 +222,7 @@ final class GhosttyRuntime {
                     ? action.action.set_tab_title.title
                     : action.action.set_title.title
                 guard let titlePtr else { return true }
-                let newTitle = String(cString: titlePtr)
-                DispatchQueue.main.async {
-                    GhosttyRuntime.shared.updateTitle(from: host, to: newTitle)
-                }
+                host.pendingOutput.enqueueMetadata(for: host, title: String(cString: titlePtr))
                 return true
 
             default:
@@ -487,15 +483,6 @@ extension GhosttyRuntime {
 
     func searchSelected(from host: SurfaceHostView, index: Int) {
         controllerHosting(host)?.updateSearchCount(matchingSurface: host, total: nil, selected: index)
-    }
-
-    func updateTitle(from host: SurfaceHostView, to title: String) {
-        host.sampleForegroundAfterTitle()
-        guard let session = host.session, !session.titleLocked,
-              let controller = session.owner else { return }
-        let trimmed = TerminalContent.title(title)
-        guard !trimmed.isEmpty else { return }
-        session.scheduleTitleUpdate(to: trimmed, controller: controller)
     }
 
     private static let commandFinishedThreshold: TimeInterval = 5

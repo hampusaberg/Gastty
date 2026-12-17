@@ -46,10 +46,17 @@ enum TerminalContent {
         return title.isEmpty && body.isEmpty ? nil : (title, body)
     }
 
-    static func title(_ text: String) -> String {
-        let scalars = text.unicodeScalars.prefix(512).filter {
+    private static func titleScalars(_ text: String) -> some Sequence<Unicode.Scalar> {
+        text.unicodeScalars.prefix(512).lazy.filter {
             !$0.properties.isBidiControl && !CharacterSet.newlines.contains($0) && $0.properties.generalCategory != .control
         }
-        return String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+    }
+
+    static func hasTitle(_ text: String) -> Bool {
+        titleScalars(text).contains { !CharacterSet.whitespaces.contains($0) }
+    }
+
+    static func title(_ text: String) -> String {
+        String(String.UnicodeScalarView(titleScalars(text))).trimmingCharacters(in: .whitespaces)
     }
 }

@@ -371,7 +371,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         for other in bar.sessions where other !== session && other.broadcasting { other.broadcasting = false }
         refreshTerminalHeader()
         installSurfaceView(for: session)
-        window?.title = session.title
+        if window?.title != session.title { window?.title = session.title }
     }
 
     func tabBar(_ bar: TabBarView, didRequestCloseOf session: Session) {
@@ -471,7 +471,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func refreshSessionTitle(_ session: Session) {
         tabBar.refreshTitle(for: session)
-        if tabBar.activeSession?.id == session.id {
+        if tabBar.activeSession?.id == session.id, window?.title != session.title {
             window?.title = session.title
         }
     }
