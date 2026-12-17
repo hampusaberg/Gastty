@@ -5,10 +5,12 @@ import Foundation
 final class SSHService: @unchecked Sendable {
     private let process = Process()
     private let lifetime = Pipe()
+    private let writerCloseOnExec: Bool
     private let closeLock = NSLock()
 
     init(launcher: String, ssh: String, arguments: [String], environment: [String: String],
          input: Pipe? = nil, output: Pipe? = nil) {
+        writerCloseOnExec = fcntl(lifetime.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = [launcher, "service", ssh] + arguments
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, value in value }
@@ -18,8 +20,7 @@ final class SSHService: @unchecked Sendable {
     }
 
     func start(onExit: (@MainActor () -> Void)? = nil) throws {
-        let writer = lifetime.fileHandleForWriting
-        guard fcntl(writer.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0 else {
+        guard writerCloseOnExec else {
             throw KeyFailure("Could not supervise the SSH process.")
         }
         process.terminationHandler = { [weak self] _ in

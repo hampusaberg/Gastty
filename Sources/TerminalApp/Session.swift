@@ -12,7 +12,7 @@ final class Session {
     var rootNode: SplitNode
     var canBroadcast: Bool {
         let panes = rootNode.allLeaves().filter { $0.acceptsInput }
-        return panes.count > 1 && !panes.contains(where: { $0.secureInput })
+        return panes.count > 1 && panes.allSatisfy { $0.safeToMirror }
     }
 
     var broadcasting = false {

@@ -265,7 +265,7 @@ extension SurfaceHostView: NSMenuItemValidation {
             return disconnected
         case #selector(toggleBroadcast(_:)):
             item.state = session?.broadcasting == true ? .on : .off
-            return session?.canBroadcast == true
+            return session?.broadcasting == true || session?.canBroadcast == true
         case #selector(copy(_:)),
              #selector(selectAll(_:)),
              #selector(zoomIn(_:)),

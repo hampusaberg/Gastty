@@ -45,7 +45,7 @@ if args[2] == "exercise" {
         try upload.start()
         var asked = false
         do {
-            try upload.send([file], directory: "~", confirm: { _ in asked = true; return step == 2 }, progress: { _ in })
+            try upload.send([file], directory: "~", confirm: { _ in asked = true; return step == 2 ? .replace : .cancel }, progress: { _ in })
             precondition(step != 1)
         } catch is CancellationError { precondition(step == 1) }
         precondition(asked == (step != 0))

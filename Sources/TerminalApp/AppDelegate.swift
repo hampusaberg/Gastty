@@ -185,6 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openInitialWindows() {
+        TunnelRegistry.shared.onLastTunnelStopped = { [weak self] in self?.terminateIfIdle() }
         if let saved = AppPersistence.load(), !saved.windows.isEmpty {
             restoreWindows(from: saved)
         } else {
@@ -201,8 +202,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Gastty couldn’t write your saved connection changes."
-            alert.informativeText = "File: \(path)"
-            if let backup { alert.informativeText += "\nBackup: \(backup.path)" }
+            alert.informativeText = "File: \(TerminalContent.pastePreview(path, limit: .max))"
+            if let backup { alert.informativeText += "\nBackup: \(TerminalContent.pastePreview(backup.path, limit: .max))" }
             alert.informativeText += "\n\nGastty will retry on the next edit and when you quit. "
                 + "If saving still fails, you’ll lose unsaved changes when you quit."
             NSApp.activate(ignoringOtherApps: true)
@@ -507,7 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if controllers.isEmpty && !TunnelRegistry.shared.isEmpty { openNewWindow(nil) }
+        if controllers.isEmpty && !flag { openNewWindow(nil) }
         return true
     }
 
@@ -523,6 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = "Quitting closes all tunnel connections and their forwarded ports."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Stop Tunnels and Quit")
+        NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 
@@ -695,6 +697,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let index = controllers.firstIndex(where: { $0.window === window }) else { return }
         if controllers.count == 1 { AppPersistence.save(snapshotState()) }
         controllers.remove(at: index)
+        terminateIfIdle()
+    }
+
+    private func terminateIfIdle() {
         guard controllers.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
             guard self?.controllers.isEmpty == true, TunnelRegistry.shared.isEmpty else { return }

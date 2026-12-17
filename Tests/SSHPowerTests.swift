@@ -211,15 +211,29 @@ final class SFTPTests: XCTestCase {
             let upload = try start()
             XCTAssertThrowsError(try upload.send([url], directory: "~", confirm: { _ in
                 XCTFail("Unexpected overwrite prompt")
-                return false
+                return .cancel
             }, progress: { _ in }))
             XCTAssertEqual(try requests(), [1])
         }
     }
 
+    func testBlockedOverwriteIsReportedSeparatelyFromCancellation() throws {
+        for decision in [SFTPUpload.OverwriteDecision.blocked, .cancel] {
+            let upload = try start()
+            XCTAssertThrowsError(try upload.send([file, file], directory: "~", confirm: { _ in decision }, progress: { _ in })) {
+                if decision == .cancel {
+                    XCTAssertTrue($0 is CancellationError)
+                } else {
+                    XCTAssertTrue($0.localizedDescription.contains("Upload stopped"))
+                }
+            }
+            XCTAssertEqual(try requests(), [1, 7])
+        }
+    }
+
     func testUnsupportedAtomicRenameRefusesReplacement() throws {
         let upload = try start()
-        XCTAssertThrowsError(try upload.send([file], directory: "~", confirm: { _ in true }, progress: { _ in })) {
+        XCTAssertThrowsError(try upload.send([file], directory: "~", confirm: { _ in .replace }, progress: { _ in })) {
             XCTAssertTrue($0.localizedDescription.contains("does not support safe replacement"))
         }
         XCTAssertEqual(try requests(), [1, 7, 3, 6, 4, 200, 13])
@@ -235,7 +249,7 @@ final class SFTPTests: XCTestCase {
             try? Data().write(to: self.directory.appendingPathComponent("cancelled"))
             finished.fulfill()
         }
-        XCTAssertThrowsError(try upload.send([file], directory: "~", confirm: { _ in true }, progress: { _ in })) {
+        XCTAssertThrowsError(try upload.send([file], directory: "~", confirm: { _ in .replace }, progress: { _ in })) {
             XCTAssertTrue($0 is CancellationError)
         }
         wait(for: [finished], timeout: 5)

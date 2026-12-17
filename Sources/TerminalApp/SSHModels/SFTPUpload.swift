@@ -36,11 +36,14 @@ final class SFTPUpload: @unchecked Sendable {
         }
     }
 
+    enum OverwriteDecision { case replace, cancel, blocked }
+
     /// All protocol I/O is confined to one background queue.
-    func send(_ files: [URL], directory: String, confirm: (String) -> Bool, progress: (Int) -> Void) throws {
+    func send(_ files: [URL], directory: String, confirm: (String) -> OverwriteDecision, progress: (Int) -> Void) throws {
         defer {
             try? input.fileHandleForWriting.close()
             try? output.fileHandleForReading.close()
+            service.stop()
             service.waitUntilExit()
         }
         try write(Data([1]) + number(UInt32(3))) // INIT
@@ -69,7 +72,7 @@ final class SFTPUpload: @unchecked Sendable {
         throw KeyFailure("Cannot check the remote destination. Check the directory and permissions.")
     }
 
-    private func upload(_ file: URL, into folder: String, confirm: (String) -> Bool) throws {
+    private func upload(_ file: URL, into folder: String, confirm: (String) -> OverwriteDecision) throws {
         let name = file.lastPathComponent
         guard file.isFileURL, !name.isEmpty, name != ".", name != "..", !name.unicodeScalars.contains("/"),
               !name.utf8.contains(0), !file.path.utf8.contains(0) else {
@@ -84,7 +87,15 @@ final class SFTPUpload: @unchecked Sendable {
 
         let path = folder + "/" + name
         let replace = try checkExisting(path)
-        if replace && !confirm(path) { throw CancellationError() }
+        if replace {
+            switch confirm(path) {
+            case .replace: break
+            case .cancel: throw CancellationError()
+            case .blocked:
+                throw KeyFailure("Couldn’t ask to replace a remote file. Upload stopped. "
+                    + "Keep the terminal tab visible, close other sheets and retry the remaining files.")
+            }
+        }
         if cancellation.isCancelled { throw CancellationError() }
 
         let staging = folder + "/.gastty-" + UUID().uuidString

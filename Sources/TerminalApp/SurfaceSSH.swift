@@ -98,7 +98,7 @@ extension SurfaceHostView {
     // Ghostty polls termios every 200 ms and suspends polling on blur.
     // Recheck its password heuristic at delivery, including unfocused peers.
     // Never hold the slave open across events (it would delay PTY hangup).
-    private var safeToMirror: Bool {
+    var safeToMirror: Bool {
         guard !secureInput, let surface else { return false }
         let name = ghostty_surface_tty_name(surface)
         defer { ghostty_string_free(name) }

@@ -3,7 +3,8 @@ import GhosttyKit
 
 extension SurfaceHostView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        acceptsInput && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        acceptsInput && window?.attachedSheet == nil
+            && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
             ? .copy : []
     }
 
@@ -13,7 +14,7 @@ extension SurfaceHostView {
                                                                options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
         let optionDrop = NSEvent.modifierFlags.contains(.option)
-        guard !optionDrop || window.attachedSheet == nil else { return false }
+        guard window.attachedSheet == nil else { return false }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         guard window.makeFirstResponder(self) else { return false }
@@ -55,16 +56,17 @@ final class UploadIndicator: NSObject {
 
     private final class OverwriteReply {
         private let ready = DispatchSemaphore(value: 0)
-        private var approved = false
+        private var decision: SFTPUpload.OverwriteDecision?
 
-        @MainActor func finish(_ approved: Bool) {
-            self.approved = approved
+        @MainActor func finish(_ decision: SFTPUpload.OverwriteDecision) {
+            guard self.decision == nil else { return }
+            self.decision = decision
             ready.signal()
         }
 
-        func wait() -> Bool {
+        func wait() -> SFTPUpload.OverwriteDecision {
             ready.wait()
-            return approved
+            return decision ?? .cancel
         }
     }
 
@@ -103,7 +105,7 @@ final class UploadIndicator: NSObject {
                 try transfer.send(files, directory: directory) { path in
                     let reply = OverwriteReply()
                     DispatchQueue.main.async { [weak self] in
-                        guard let self else { reply.finish(false); return }
+                        guard let self else { reply.finish(.cancel); return }
                         self.confirm(path, reply: reply)
                     }
                     return reply.wait()
@@ -123,7 +125,7 @@ final class UploadIndicator: NSObject {
         cancelled = true
         if let pending = overwrite {
             overwrite = nil
-            pending.reply.finish(false)
+            pending.reply.finish(.cancel)
             let sheet = pending.alert.window
             sheet.sheetParent?.endSheet(sheet, returnCode: .cancel)
         }
@@ -132,8 +134,9 @@ final class UploadIndicator: NSObject {
     }
 
     private func confirm(_ path: String, reply: OverwriteReply) {
-        guard !cancelled, let window = host?.window, window.attachedSheet == nil,
-              let slash = path.unicodeScalars.lastIndex(of: "/") else { reply.finish(false); return }
+        guard !cancelled else { reply.finish(.cancel); return }
+        guard let window = host?.window, window.attachedSheet == nil,
+              let slash = path.unicodeScalars.lastIndex(of: "/") else { reply.finish(.blocked); return }
         let split = path.unicodeScalars.index(after: slash)
         let name = String(path.unicodeScalars[split...])
         let folder = String(path.unicodeScalars[..<split])
@@ -145,9 +148,10 @@ final class UploadIndicator: NSObject {
         alert.addButton(withTitle: "Replace")
         overwrite = (alert, reply)
         alert.beginSheetModal(for: window) { [weak self] result in
-            guard let self, self.overwrite?.reply === reply else { return }
+            guard let self, self.overwrite?.reply === reply else { reply.finish(.cancel); return }
             self.overwrite = nil
-            reply.finish(result == .alertSecondButtonReturn && !self.cancelled && self.host?.window === window)
+            guard result == .alertSecondButtonReturn, !self.cancelled else { reply.finish(.cancel); return }
+            reply.finish(self.host?.window === window ? .replace : .blocked)
         }
     }
 

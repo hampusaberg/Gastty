@@ -28,7 +28,8 @@ enum TerminalContent {
             case "\t": visible = "\\t"
             case "\\": visible = "\\\\"
             default:
-                if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) {
+                if scalar.properties.isBidiControl || CharacterSet.controlCharacters.contains(scalar)
+                    || CharacterSet.newlines.contains(scalar) {
                     visible = "\\u{\(String(scalar.value, radix: 16))}"
                 } else {
                     visible = String(scalar)

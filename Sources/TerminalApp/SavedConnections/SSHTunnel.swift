@@ -44,6 +44,7 @@ final class TunnelRegistry: NSObject {
     static let shared = TunnelRegistry()
     static let changed = Notification.Name("GasttyTunnelsChanged")
 
+    var onLastTunnelStopped: (() -> Void)?
     private var running = [UUID: SSHTunnel]() {
         didSet { NotificationCenter.default.post(name: Self.changed, object: self) }
     }
@@ -62,7 +63,9 @@ final class TunnelRegistry: NSObject {
     }
 
     func stop(_ id: UUID) {
-        running.removeValue(forKey: id)?.stop()
+        guard let tunnel = running.removeValue(forKey: id) else { return }
+        tunnel.stop()
+        if running.isEmpty { onLastTunnelStopped?() }
     }
 
     func stopAll() {
@@ -76,11 +79,21 @@ final class TunnelRegistry: NSObject {
         running[id] = try SSHTunnel(connection: connection, window: window) { [weak self, weak window] tunnel in
             guard let self, self.running[id] === tunnel else { return }
             self.running.removeValue(forKey: id)
-            guard let parent = window?.isVisible == true ? window : NSApp.mainWindow else { return }
             let alert = NSAlert()
             alert.messageText = "Tunnel stopped for \(connection.displayName)"
             alert.informativeText = "Check your SSH connection and that the listening ports are available."
-            alert.beginSheetModal(for: parent)
+            let candidates = [window, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows
+            if let parent = candidates.first(where: {
+                $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain && $0.attachedSheet == nil
+            }) {
+                alert.beginSheetModal(for: parent) { _ in
+                    if self.running.isEmpty { self.onLastTunnelStopped?() }
+                }
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+                if self.running.isEmpty { self.onLastTunnelStopped?() }
+            }
         }
     }
 }
