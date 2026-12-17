@@ -1,0 +1,37 @@
+# Command Palette and Quick Terminal
+
+## Command Palette
+
+Press ⇧⌘P in a terminal window or choose **View → Command Palette**. Type part of a name. Matches at the start of a title or at word boundaries rank higher, so `nt` finds **New Tab**. Underlines show the matching characters. Clear the query to see recent selections first. Gastty remembers the last 20 distinct selections until quit.
+
+| Start with | Search | Example |
+| --- | --- | --- |
+| `>` | Available menu commands | `> split` |
+| `@` | Saved SSH connections in this workspace, including usernames and hosts | `@ staging` |
+| `#` | Open tabs and windows, including Quick Terminal | `# logs` |
+| No prefix | All of the above, plus available snippets and other workspaces | `deploy` |
+
+Move with ↑ and ↓ or ⌃P and ⌃N. Press Return or click a row to choose it. Esc cancels and returns to the pane. Clicking outside dismisses the palette. The search field keeps query text out of the terminal.
+
+Gastty checks menu availability again after restoring pane focus. **Change Theme** opens the Settings theme browser. When matching system appearance it edits the light or dark theme for the current macOS appearance. **Split Right** and **Split Down** keep ⌘D and ⇧⌘D. Remap them and the palette under **Settings → Keyboard**.
+
+**Snippet · Insert** sends a single line to the original pane without Return. **Snippet · Review** opens the [Snippets picker](SSH.md#snippets) for placeholders and snippets marked **Run immediately**. Check the command and destination before sending. Read-only panes, disconnected sessions and detected password prompts omit snippets. Password detection can miss prompts, especially on remote systems.
+
+## Quick Terminal
+
+Press **Control + backtick** while Gastty is running, even from another app. **View → Toggle Quick Terminal** also works. The panel opens under the pointer’s display menu bar, joins Spaces and supports tabs, splits, Find and the command palette. Gastty takes keyboard focus to support its menus and Secure Keyboard Entry. A second press hides the panel and keeps the shells running. Closing the final pane or typing `exit` in the last shell ends that panel. The next toggle starts fresh.
+
+In **Settings → Keyboard → Quick Terminal** you can
+
+- Disable the global shortcut while keeping the menu command.
+- Click the recorder and press a combination with Control, Option or Command. Esc cancels and Delete clears it. The global shortcut follows the recorded physical key. If macOS refuses registration, a notice appears here. Choose another combination or free the shortcut and switch it off and on again.
+- Turn off **Hide when focus moves away**, enabled by default.
+- Set height from 15% to 100% of the usable display, initially 40%. Drag the bottom edge to save a new percentage. The panel recalculates its frame when displays change and each time it opens.
+
+The hotkey uses Carbon registration without Accessibility or Input Monitoring permission. The slide lasts about 170 ms. Reduce Motion makes the transition immediate.
+
+Quick Terminal stays live across workspace changes and keeps Gastty running when the last regular window closes. Its tabs and splits are excluded from workspace and relaunch snapshots. Quitting checks for running processes in the panel even while hidden. The shortcut, visibility preferences and height survive relaunch.
+
+### Hidden surfaces
+
+At the end of a hide, `QuickTerminalPanel` calls `orderOut` and immediately asks the terminal controller to sync presentation. `SurfaceHostView` treats an ordered-out window as invisible even if AppKit’s occlusion notification is late. The transition calls `ghostty_surface_set_occlusion(surface, false)` and clears focus. The Boolean means visible. Detached background tabs already follow this path. A later visibility notification is deduplicated. The PTY and its processes remain live, so a busy shell can still use CPU.

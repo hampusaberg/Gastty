@@ -49,6 +49,8 @@ Daily-driver feature-complete. The small / medium polish items from the original
 ### Terminal & layout
 | Feature | Status |
 |---|---|
+| [Command Palette](docs/COMMAND-PALETTE.md#command-palette) — ⇧⌘P for commands, tabs, connections, snippets and workspaces | Available |
+| [Quick Terminal](docs/COMMAND-PALETTE.md#quick-terminal) — Control + backtick toggles a live drop-down terminal across Spaces | Available |
 | GPU-accelerated terminal (Metal via libghostty) | ✅ |
 | Tabs — rename, pin, tag with a color, drag-reorder, per-tab close, +, ⌘1–⌘9, middle-click close | ✅ |
 | Last-command exit dots and optional coding agent icons for the selected pane in each tab | ✅ |
