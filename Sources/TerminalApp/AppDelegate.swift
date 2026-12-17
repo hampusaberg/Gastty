@@ -20,15 +20,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingConflictDiagnostics: [ShortcutConflict] = []
     private var didShowConflictDiagnostic = false
 
-    #if DEBUG
-    private let updaterController: SPUStandardUpdaterController? = nil
-    #else
-    private lazy var updaterController: SPUStandardUpdaterController? = SPUStandardUpdaterController(
-        startingUpdater: true,
-        updaterDelegate: nil,
-        userDriverDelegate: nil
-    )
-    #endif
+    private var updaterController: SPUStandardUpdaterController?
+
+    private func startUpdater() {
+        #if !DEBUG
+        guard updaterController == nil else { return }
+        updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        #endif
+    }
+
+    @objc private func checkForUpdates(_ sender: Any?) {
+        startUpdater()
+        updaterController?.checkForUpdates(sender)
+    }
 
     override init() {
         super.init()
@@ -173,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
 
+        DispatchQueue.main.async { [weak self] in self?.startUpdater() }
         ConnectionStore.shared.onSaveFailure = Self.showSaveFailure
     }
 
@@ -329,10 +334,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func checkForUpdateThenOnboard() {
-        let info = Bundle.main.infoDictionary
-        let currentVersion = (info?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
-        let feedURLString = (info?["SUFeedURL"] as? String) ?? ""
-
         let proceedToOnboarding: () -> Void = { [weak self] in
             guard let self else { return }
             self.showOnboarding { [weak self] in
@@ -340,7 +341,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        guard updaterController != nil, let feedURL = URL(string: feedURLString) else {
+        #if DEBUG
+        proceedToOnboarding()
+        #else
+        let info = Bundle.main.infoDictionary
+        let currentVersion = (info?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+        let feedURLString = (info?["SUFeedURL"] as? String) ?? ""
+
+        guard let feedURL = URL(string: feedURLString) else {
             proceedToOnboarding()
             return
         }
@@ -358,6 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         }
+        #endif
     }
 
     private func presentPreOnboardingUpdateAlert(
@@ -381,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         switch response {
         case .alertFirstButtonReturn:
-            updaterController?.checkForUpdates(nil)
+            checkForUpdates(nil)
             proceed()
         default:
             proceed()
@@ -715,13 +724,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         action: #selector(showCustomAboutPanel(_:)),
                         keyEquivalent: "").target = self
         appMenu.addItem(.separator())
-        if let updater = updaterController {
-            let updateItem = appMenu.addItem(withTitle: "Check for Updates…",
-                                              action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
-                                              keyEquivalent: "")
-            updateItem.target = updater
-            appMenu.addItem(.separator())
-        }
+        #if !DEBUG
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "").target = self
+        appMenu.addItem(.separator())
+        #endif
         addRegistryItem(to: appMenu, id: "settings", action: #selector(showSettings(_:)))
         addRegistryItem(to: appMenu, id: "openConfig", action: #selector(openConfig(_:)))
         addRegistryItem(to: appMenu, id: "reloadConfig", action: #selector(reloadConfig(_:)))
@@ -882,6 +888,9 @@ extension AppDelegate: NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(checkForUpdates(_:)) {
+            return updaterController?.updater.canCheckForUpdates ?? true
+        }
         if item.action == #selector(showWelcomeTour(_:)) {
             return onboardingWindow != nil || SettingsStore.shared.settings.hasCompletedOnboarding
         }
