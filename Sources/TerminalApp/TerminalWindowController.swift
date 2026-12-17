@@ -6,9 +6,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     let tabBar = TabBarView()
     private let root = NSView()
     private let surfaceContainer = NSView()
-    private let backgroundEffect = NSVisualEffectView()
+    private var backgroundEffect: NSVisualEffectView?
     private let chromeSeparator = NSView()
-    private let searchBar = SearchBar()
+    private var searchBar: SearchBar?
     private var sidebar: ConnectionsSidebar?
     private var connectionsSeparator: NSBox?
     private var collapsedFolders = Set<UUID>()
@@ -22,12 +22,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private var installedSurfaces: Set<SurfaceHostView> = []
     private var initialPresentationFallback: DispatchWorkItem?
     private var activeSurfaceConstraints: [NSLayoutConstraint] = []
-    private let restoreState: PersistedWindowState?
 
     init(runtime: GhosttyRuntime, restoring state: PersistedWindowState? = nil, panel: QuickTerminalPanel? = nil) {
         self.runtime = runtime
         runtime.applyAppearance(NSApp.effectiveAppearance)
-        self.restoreState = state
 
         let window = panel ?? NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
@@ -61,29 +59,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         }
 
         super.init(window: window)
+        if let frame = state?.frame?.rect { window.setFrame(frame, display: false) }
         window.delegate = self
-
-        backgroundEffect.autoresizingMask = [.width, .height]
-        backgroundEffect.material = .hudWindow
-        backgroundEffect.blendingMode = .behindWindow
-        backgroundEffect.state = .inactive
-        backgroundEffect.isHidden = true
-        if let content = window.contentView, content !== root {
-            backgroundEffect.frame = content.bounds
-            content.addSubview(backgroundEffect, positioned: .below, relativeTo: nil)
-        } else {
-            backgroundEffect.frame = root.bounds
-            root.addSubview(backgroundEffect)
-        }
 
         surfaceContainer.wantsLayer = true
         surfaceContainer.frame = root.bounds
         root.addSubview(surfaceContainer)
-        searchBar.isHidden = true
-        searchBar.wantsLayer = true
-        searchBar.layer?.cornerRadius = 6
-        searchBar.layer?.borderWidth = 1
-        root.addSubview(searchBar)
 
         tabBar.delegate = self
         tabBar.workspaceSwitcher.ownerWindow = window
@@ -95,10 +76,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let fallback = DispatchWorkItem { [weak self] in self?.syncSurfacePresentation() }
         initialPresentationFallback = fallback
 
-        if let restoreState {
-            if let frame = restoreState.frame?.rect {
-                window.setFrame(frame, display: false)
-            }
+        if let restoreState = state {
             var selected: Session?
             for (index, sessionState) in restoreState.sessions.enumerated() {
                 let session = Session(runtime: runtime, restoring: sessionState)
@@ -284,7 +262,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     private func updateWindowLayout() {
-        guard let window, !window.isMiniaturized, window.occlusionState.contains(.visible) else { return }
+        guard let window, !window.isMiniaturized, lastLayout == nil || window.occlusionState.contains(.visible) else { return }
         let layout = TerminalLayout(size: root.bounds.size, preference: preference, collapsed: railCollapsed,
                                     density: rowDensity, connections: isSidebarVisible, header: terminalHeader != nil)
         guard layout != lastLayout else { return }
@@ -337,9 +315,15 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         tintNavigation()
         let terminal = layout.terminal
         terminalHeader?.frame = NSRect(x: terminal.minX, y: terminal.maxY, width: terminal.width, height: 30)
-        let findWidth = min(360, width - 32)
-        searchBar.frame = NSRect(x: width - 16 - findWidth, y: terminal.maxY - 44, width: findWidth, height: 32)
         if surfaceContainer.frame != terminal { surfaceContainer.frame = terminal }
+        positionSearchBar()
+    }
+
+    private func positionSearchBar() {
+        guard let searchBar else { return }
+        let width = root.bounds.width
+        let findWidth = min(360, width - 32)
+        searchBar.frame = NSRect(x: width - 16 - findWidth, y: surfaceContainer.frame.maxY - 44, width: findWidth, height: 32)
     }
 
     private func tintNavigation() {
@@ -428,11 +412,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             }
         }
 
-        if !searchBar.isHidden { searchBar.dismiss(restoreFocus: false) }
+        if let searchBar, !searchBar.isHidden { searchBar.dismiss(restoreFocus: false) }
         NSLayoutConstraint.deactivate(activeSurfaceConstraints)
         surfaceContainer.subviews.forEach { $0.removeFromSuperview() }
         let view = session.renderTreeView()
         view.translatesAutoresizingMaskIntoConstraints = false
+        if let host = view as? SurfaceHostView, host.surface == nil { host.frame = surfaceContainer.bounds }
         surfaceContainer.addSubview(view)
         activeSurfaceConstraints = [
             view.topAnchor.constraint(equalTo: surfaceContainer.topAnchor),
@@ -452,10 +437,26 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func showSearchBar(for host: SurfaceHostView) {
         guard host.window === window, host.session === tabBar.activeSession else { return }
         if lastLayout?.overlay == true { toggleTabRail() }
-        searchBar.present(over: host)
+        if searchBar == nil {
+            let bar = SearchBar()
+            bar.isHidden = true
+            bar.layer?.cornerRadius = 6
+            bar.layer?.borderWidth = 1
+            root.addSubview(bar, positioned: .above, relativeTo: surfaceContainer)
+            searchBar = bar
+            positionSearchBar()
+            window?.effectiveAppearance.performAsCurrentDrawingAppearance { tintSearchBar() }
+        }
+        searchBar?.present(over: host)
+    }
+
+    private func tintSearchBar() {
+        searchBar?.layer?.borderColor = chromeSeparator.layer?.backgroundColor
+        searchBar?.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.85).cgColor
     }
 
     func hideSearchBar(matchingSurface host: SurfaceHostView? = nil) {
+        guard let searchBar else { return }
         if let host, searchBar.surface !== host { return }
         searchBar.dismiss()
     }
@@ -463,7 +464,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func updateSearchCount(matchingSurface host: SurfaceHostView,
                            total: Int? = nil,
                            selected: Int? = nil) {
-        guard searchBar.surface === host else { return }
+        guard let searchBar, searchBar.surface === host else { return }
         if let total { searchBar.total = total }
         if let selected { searchBar.selected = selected }
     }
@@ -509,26 +510,27 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             tintNavigation()
             let separator = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
             chromeSeparator.layer?.backgroundColor = separator
-            searchBar.layer?.borderColor = separator
-            searchBar.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.85).cgColor
+            tintSearchBar()
         }
 
+        guard settings.blurLevel != .off, let content = window.contentView else {
+            backgroundEffect?.removeFromSuperview()
+            backgroundEffect = nil
+            return
+        }
+        let effect = backgroundEffect ?? NSVisualEffectView(frame: content.bounds)
+        if backgroundEffect == nil {
+            effect.autoresizingMask = [.width, .height]
+            effect.blendingMode = .behindWindow
+            effect.state = .active
+            content.addSubview(effect, positioned: .below, relativeTo: nil)
+            backgroundEffect = effect
+        }
         switch settings.blurLevel {
-        case .off:
-            backgroundEffect.isHidden = true
-            backgroundEffect.state = .inactive
-        case .light:
-            backgroundEffect.isHidden = false
-            backgroundEffect.state = .active
-            backgroundEffect.material = .headerView
-        case .medium:
-            backgroundEffect.isHidden = false
-            backgroundEffect.state = .active
-            backgroundEffect.material = .windowBackground
-        case .strong:
-            backgroundEffect.isHidden = false
-            backgroundEffect.state = .active
-            backgroundEffect.material = .hudWindow
+        case .off: break
+        case .light: effect.material = .headerView
+        case .medium: effect.material = .windowBackground
+        case .strong: effect.material = .hudWindow
         }
     }
 

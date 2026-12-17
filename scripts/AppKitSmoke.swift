@@ -155,12 +155,13 @@ struct Smoke {
         settings.backgroundOpacity = 1
         wc.applySettings(settings)
         precondition(window.isOpaque)
+        precondition(!window.contentView!.subviews.contains { $0 is SearchBar })
         settings.blurLevel = .light
         wc.applySettings(settings)
-        precondition(!window.isOpaque)
+        precondition(!window.isOpaque && window.contentView!.subviews.first is NSVisualEffectView)
         settings.blurLevel = .off
         wc.applySettings(settings)
-        precondition(window.isOpaque)
+        precondition(window.isOpaque && !window.contentView!.subviews.contains { $0 is NSVisualEffectView })
         print("Window opacity follows opacity and blur reloads")
 
         window.miniaturize(nil)
