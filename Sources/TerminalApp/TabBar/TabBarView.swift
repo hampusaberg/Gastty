@@ -44,6 +44,10 @@ final class TabBarView: NSView {
         addSubview(scrollView)
         addSubview(newTabButton)
         addSubview(workspaceSwitcher)
+        workspaceSwitcher.onSizeChange = { [weak self] in
+            guard let self, !self.isVertical else { return }
+            self.scrollActiveTabIntoView()
+        }
         shield.image = NSImage(systemSymbolName: "checkmark.shield.fill", accessibilityDescription: "Secure Keyboard Entry")
         shield.contentTintColor = .secondaryLabelColor
         addSubview(shield)
@@ -112,7 +116,7 @@ final class TabBarView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
+        guard let window, convert(event.locationInWindow, from: nil).y < TerminalLayout.stripHeight else { return }
         if event.clickCount == 2 {
             switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
             case "Minimize": window.performMiniaturize(nil)

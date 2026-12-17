@@ -9,6 +9,7 @@ final class WorkspaceSwitcherView: NSButton {
 
     /// Owning window, used to anchor the New Workspace sheet.
     weak var ownerWindow: NSWindow?
+    var onSizeChange: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -61,6 +62,7 @@ final class WorkspaceSwitcherView: NSButton {
             .withSymbolConfiguration(cfg)
         toolTip = "Workspace: \(active.name)"
         invalidateIntrinsicContentSize()
+        onSizeChange?()
     }
 
     @objc private func showMenu(_ sender: Any?) {

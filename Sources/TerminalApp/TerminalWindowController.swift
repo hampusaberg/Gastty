@@ -15,6 +15,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private let chromeSeparator = NSView()
     private let searchBar = SearchBar()
     private var sidebar: ConnectionsSidebar?
+    private var connectionsSeparator: NSBox?
     private var collapsedFolders = Set<UUID>()
     private var overlayDismiss: NSButton?
     private var terminalHeader: TerminalHeader?
@@ -329,6 +330,18 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             collapsedFolders = sidebar.collapsedFolderIDs
             sidebar.removeFromSuperview()
             self.sidebar = nil
+        }
+        if let frame = layout.connectionsSeparator {
+            if connectionsSeparator == nil {
+                let rule = NSBox(frame: frame)
+                rule.boxType = .separator
+                root.addSubview(rule)
+                connectionsSeparator = rule
+            }
+            connectionsSeparator?.frame = frame
+        } else {
+            connectionsSeparator?.removeFromSuperview()
+            connectionsSeparator = nil
         }
         tintNavigation()
         let terminal = layout.terminal

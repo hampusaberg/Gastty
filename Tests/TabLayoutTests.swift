@@ -66,6 +66,26 @@ final class TabLayoutTests: XCTestCase {
 }
 
 extension TabLayoutTests {
+    func testTopConnectionsSpanBelowStripWithAndWithoutHeader() throws {
+        for width: CGFloat in [560, 639, 640, 900] {
+            for header in [false, true] {
+                let layout = TerminalLayout(size: CGSize(width: width, height: 600), preference: .top, collapsed: false,
+                                            density: .rich, connections: true, header: header)
+                XCTAssertEqual(layout.connectionsHeight, 569)
+                let edge = try XCTUnwrap(layout.connectionsSeparator)
+                XCTAssertEqual(edge, CGRect(x: 240, y: 0, width: 1, height: 569))
+                XCTAssertEqual(edge.maxY, 600 - layout.topInset)
+                XCTAssertEqual(layout.terminal.height, header ? 539 : 569)
+                XCTAssertEqual(layout.terminal.minX, width < 640 ? 0 : edge.maxX)
+                XCTAssertEqual(layout.terminal.maxX, width)
+            }
+        }
+        let hidden = TerminalLayout(size: CGSize(width: 900, height: 600), preference: .top, collapsed: false,
+                                    density: .rich, connections: false, header: true)
+        XCTAssertNil(hidden.connectionsSeparator)
+        XCTAssertEqual(hidden.connectionsHeight, 0)
+    }
+
     func testOverlayAndCollapsePreserveTerminalSize() {
         func layout(width: CGFloat, collapsed: Bool) -> TerminalLayout {
             TerminalLayout(size: CGSize(width: width, height: 600), preference: .sidebar, collapsed: collapsed,
@@ -73,6 +93,7 @@ extension TabLayoutTests {
         }
         let narrow = layout(width: 560, collapsed: false)
         XCTAssertTrue(narrow.overlay)
+        XCTAssertNil(narrow.connectionsSeparator)
         XCTAssertEqual(narrow.terminal, layout(width: 560, collapsed: true).terminal)
         XCTAssertEqual(narrow.terminal.width, 560)
         let wide = layout(width: 900, collapsed: false)

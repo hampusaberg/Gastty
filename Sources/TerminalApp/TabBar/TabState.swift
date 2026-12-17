@@ -188,7 +188,11 @@ struct TerminalLayout: Equatable {
     var connectionsHeight: CGFloat {
         guard connections else { return 0 }
         if expanded { return floor((size.height - 120) * 0.43) }
-        return preference == .top ? terminal.height : 0
+        return preference == .top ? size.height - topInset : 0
+    }
+    var connectionsSeparator: CGRect? {
+        guard preference == .top, connections else { return nil }
+        return CGRect(x: Self.railWidth, y: 0, width: 1, height: connectionsHeight)
     }
     var terminal: CGRect {
         CGRect(x: leadingInset, y: 0, width: size.width - leadingInset,
