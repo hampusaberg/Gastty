@@ -76,7 +76,7 @@ final class AgentDetection {
     // A shell's preexec title may precede tcsetpgrp. Its fork event
     // gives us a second chance without waking up for unchanged OSC titles.
     func titleChanged(on host: SurfaceHostView) {
-        guard SettingsStore.shared.settings.agentIcons, pending == nil else { return }
+        guard host.agentIconsEnabled, pending == nil else { return }
         guard let pid = host.foregroundPID else { clear(on: host); return }
         if pid != cache.inspected?.pid { scheduleSample(on: host) }
     }
@@ -95,11 +95,11 @@ final class AgentDetection {
     // without another title change. Allow one sample after the handoff.
     func foregroundEnded(on host: SurfaceHostView) {
         clear(on: host)
-        if SettingsStore.shared.settings.agentIcons { scheduleSample(on: host) }
+        if host.agentIconsEnabled { scheduleSample(on: host) }
     }
 
     func request(on host: SurfaceHostView) {
-        guard SettingsStore.shared.settings.agentIcons, let pid = host.foregroundPID else {
+        guard host.agentIconsEnabled, let pid = host.foregroundPID else {
             clear(on: host)
             return
         }

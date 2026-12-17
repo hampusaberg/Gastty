@@ -5,10 +5,6 @@ import XCTest
 // test bundle. No window, PTY or application delegate is needed.
 struct GhosttyRuntime {}
 struct SSHLaunch { let connection: SavedConnection }
-struct SettingsStore {
-    static let shared = SettingsStore()
-    let settings = AppSettings()
-}
 
 final class SurfaceHostView: NSView {
     weak var session: Session?
@@ -25,6 +21,7 @@ final class SurfaceHostView: NSView {
     var commandStatus: CommandStatus?
     var agent: CodingAgent? { didSet { onAgentUpdate?() } }
     var onAgentUpdate: (() -> Void)?
+    var agentIconsEnabled = true
     var foregroundPID: pid_t?
 
     convenience init(runtime: GhosttyRuntime, command: String? = nil, workingDirectory: String? = nil, prompts: AskpassSession? = nil,

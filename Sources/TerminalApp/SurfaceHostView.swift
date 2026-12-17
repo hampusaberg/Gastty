@@ -45,6 +45,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var agent: CodingAgent? {
         didSet { if agent != oldValue { refreshIndicators() } }
     }
+    var agentIconsEnabled: Bool { SettingsStore.shared.settings.agentIcons }
     private let detection = AgentDetection()
 
     var foregroundPID: pid_t? {

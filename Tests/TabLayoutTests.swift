@@ -2,6 +2,33 @@ import AppKit
 import XCTest
 
 final class TabLayoutTests: XCTestCase {
+    private var layoutFlags: [Bool?] = []
+
+    @objc private func recordChange(_ notification: Notification) {
+        layoutFlags.append(notification.userInfo?[SettingsStore.layoutOnlyKey] as? Bool)
+    }
+
+    func testStoreMarksOnlyPureLayoutUpdates() {
+        let store = SettingsStore(inMemory: AppSettings())
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(recordChange(_:)), name: SettingsStore.changedNotification, object: store)
+        defer { center.removeObserver(self, name: SettingsStore.changedNotification, object: store) }
+        store.update { $0.tabLayout = .sidebar }
+        store.update { $0.sidebarRowDensity = .minimal }
+        store.update {
+            $0.tabLayout = .top
+            $0.sidebarRowDensity = .rich
+        }
+        store.update { $0.tabLayout = .top }
+        XCTAssertEqual(layoutFlags, [true, true, true])
+        store.update {
+            $0.tabLayout = .sidebar
+            $0.fontSize += 1
+        }
+        store.update { $0.ligatures.toggle() }
+        XCTAssertEqual(layoutFlags, [true, true, true, false, false])
+    }
+
     func testLegacyAndUnknownLayoutSettings() throws {
         for json in [#"{"theme":"Nord"}"#, #"{"theme":"Nord","tabLayout":"future","sidebarRowDensity":false}"#] {
             let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
