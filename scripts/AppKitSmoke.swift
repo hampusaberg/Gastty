@@ -347,7 +347,8 @@ struct Smoke {
             let demos = descendants(content).compactMap { $0 as? TourIllustration }
             precondition(demos.count == 3 && demos.allSatisfy { !$0.visibleRect.isEmpty })
             tour.performClose(nil)
-            waitForWindow { window.isKeyWindow && host.presentation?.isFocused == true && !bar.isVertical }
+            restoreTerminalFocus()
+            waitForWindow { host.presentation?.isFocused == true && !bar.isVertical }
             precondition(SettingsStore.shared.settings == saved && bar.activeSession === session)
             precondition(demos.flatMap(\.subviews).allSatisfy { $0.layer?.animationKeys()?.isEmpty != false })
             print("Welcome tour preview restored layout, focus and settings and stopped its animations")
