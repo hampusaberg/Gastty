@@ -18,8 +18,10 @@ final class OnboardingFlow {
     let themeKey: WritableKeyPath<AppSettings, String>
     private(set) var step = Step.welcome
     private(set) var finished = false
-    private(set) var layout: LayoutPreference
-    private(set) var density: SidebarRowDensity
+    private var draftLayout: LayoutPreference?
+    private var draftDensity: SidebarRowDensity?
+    var layout: LayoutPreference { draftLayout ?? store.settings.tabLayout }
+    var density: SidebarRowDensity { draftDensity ?? store.settings.sidebarRowDensity }
     var theme: String
     var opacity: Double
     var blur: AppSettings.BlurLevel
@@ -31,8 +33,6 @@ final class OnboardingFlow {
         self.preview = preview
         let saved = store.settings
         self.saved = saved
-        layout = saved.tabLayout
-        density = saved.sidebarRowDensity
         themeKey = saved.matchesSystemAppearance ? (dark ? \.darkTheme : \.lightTheme) : \.theme
         theme = saved[keyPath: themeKey]
         opacity = saved.hasCompletedOnboarding ? saved.backgroundOpacity : 0.2
@@ -43,8 +43,8 @@ final class OnboardingFlow {
 
     func choose(_ layout: LayoutPreference, density: SidebarRowDensity) {
         guard step == .layout, !finished else { return }
-        self.layout = layout
-        self.density = density
+        draftLayout = layout
+        draftDensity = density
         preview(layout, density)
     }
 

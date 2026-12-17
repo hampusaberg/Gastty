@@ -1,54 +1,48 @@
 import AppKit
 
-/// First-run onboarding flow. Walks the user through theme selection,
-/// recommended chrome settings, and the keybindings worth learning, then
-/// flips `AppSettings.hasCompletedOnboarding` so it never shows again.
-///
-/// Visual style:
-///   - Borderless `.fullSizeContentView` window
-///   - Behind-window blur via `NSVisualEffectView` (`.hudWindow`)
-///   - 32pt content padding, large typography
-///   - Step indicator dots at the bottom; ←/→ and Enter to navigate;
-///     Esc dismisses (settings are applied on Done, NOT on Esc).
-///
-/// Recommended defaults applied when the user picks "Use recommended":
-///   - theme            = TokyoNight Storm
-///   - backgroundOpacity = 0.20
-///   - blurLevel        = .light
+private final class TourDocument: NSView {
+    override var isFlipped: Bool { true }
+}
+
 final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
-
-    /// Called when the user finishes or cancels. The caller usually opens
-    /// the first terminal window after this fires.
     private let onFinish: () -> Void
-
-    /// Live state — applied to `SettingsStore` only when the user reaches
-    /// the final step. Esc dismissal bypasses persistence so a curious
-    /// click doesn't permanently change anything.
-    private var selectedTheme: String = "TokyoNight Storm"
-    private var selectedOpacity: Double = 0.20
-    private var selectedBlur: AppSettings.BlurLevel = .light
-
-    private var currentStep: Int = 0
-    private let stepCount = 4
-    /// Guards `onFinish` against double-invocation. `finishAndClose` sets it
-    /// before closing; `windowWillClose` checks it so the red-X close path
-    /// (which bypasses `finishAndClose`) still spawns the first terminal
-    /// window before AppKit asks `applicationShouldTerminate…`.
-    private var didFireOnFinish = false
-
-    private let contentArea = NSView()
-    private let stepDots = NSStackView()
-    private let backButton = NSButton()
-    private let nextButton = NSButton()
+    private let flow: OnboardingFlow
+    private let scroll = NSScrollView()
+    private let dots = NSStackView()
+    private let back = NSButton(title: "Back", target: nil, action: nil)
+    private let next = NSButton(title: "Continue", target: nil, action: nil)
+    private let skip = NSButton(title: "Skip", target: nil, action: nil)
+    private var illustrations: [TourIllustration] = []
+    private weak var densityControl: NSSegmentedControl?
+    private weak var rowDescription: NSTextField?
+    private weak var layoutGrid: NSGridView?
+    private weak var topButton: NSButton?
+    private weak var sidebarButton: NSButton?
 
     init(onFinish: @escaping () -> Void) {
         self.onFinish = onFinish
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        // A terminal can open or close while the tour is up. Keep only the
+        // current preview alive on screen, never retain a closed controller.
+        weak var previewed: TerminalWindowController?
+        flow = OnboardingFlow(store: .shared, registry: .shared, dark: dark) { layout, density in
+            let front = NSApp.orderedWindows.lazy.compactMap { window in
+                window.isVisible ? window.windowController as? TerminalWindowController : nil
+            }.first
+            if previewed !== front {
+                let saved = SettingsStore.shared.settings
+                previewed?.applyLayout(saved.tabLayout, density: saved.sidebarRowDensity)
+                previewed = front
+            }
+            front?.applyLayout(layout, density: density)
+        }
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered, defer: false
         )
+        window.title = "Welcome to Gastty"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -56,179 +50,384 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.isReleasedWhenClosed = false
         window.center()
-        window.appearance = NSAppearance(named: .darkAqua)
-        // Behind-window blur — keeps the onboarding feeling like part of
-        // the OS rather than a flat overlay.
-        window.backgroundColor = NSColor(srgbRed: 0.07, green: 0.08, blue: 0.12, alpha: 0.85)
-        window.isOpaque = false
-        window.hasShadow = true
-
         super.init(window: window)
         window.delegate = self
         layoutChrome()
         renderCurrentStep()
-    }
-
-    // MARK: - NSWindowDelegate
-
-    func windowWillClose(_ notification: Notification) {
-        // Catch close paths that bypass `finishAndClose` — primarily the
-        // red-X title-bar button. Without this, closing via the X leaves
-        // no terminal window open and the app terminates instead of
-        // landing the user on their first session.
-        guard !didFireOnFinish else { return }
-        didFireOnFinish = true
-        markCompleteIfNeeded()
-        onFinish()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(accessibilityChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        for name in [ShortcutRegistry.changedNotification, SettingsStore.quickTerminalChanged] {
+            NotificationCenter.default.addObserver(self, selector: #selector(shortcutsChanged), name: name, object: nil)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    // MARK: - Chrome layout
+    func windowWillClose(_ notification: Notification) {
+        for name in [ShortcutRegistry.changedNotification, SettingsStore.quickTerminalChanged] {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        }
+        NSWorkspace.shared.notificationCenter.removeObserver(self,
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        illustrations.forEach { $0.stop() }
+        if !flow.finished {
+            flow.navigate(.cancel)
+            onFinish()
+        }
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) { updateMotion() }
+
+    @objc private func accessibilityChanged() {
+        illustrations.forEach { $0.refreshColors() }
+        themeTiles.forEach { $0.refreshSelection(selectedName: flow.theme) }
+        updateMotion()
+    }
+
+    @objc private func shortcutsChanged() {
+        if !flow.finished && flow.step != .appearance && flow.step != .welcome { renderCurrentStep() }
+    }
+
+    private func updateMotion() {
+        let animate = flow.shouldAnimate(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                         visible: window?.occlusionState.contains(.visible) == true)
+        for illustration in illustrations {
+            if animate { illustration.play() } else { illustration.stop() }
+        }
+    }
 
     private func layoutChrome() {
         guard let content = window?.contentView else { return }
-        content.wantsLayer = true
+        let material = NSVisualEffectView(frame: content.bounds)
+        material.material = .windowBackground
+        material.blendingMode = .behindWindow
+        material.state = .active
+        window?.contentView = material
 
-        let blur = NSVisualEffectView()
-        blur.material = .hudWindow
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        blur.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(blur)
-
-        contentArea.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(contentArea)
-
-        stepDots.orientation = .horizontal
-        stepDots.spacing = 8
-        stepDots.alignment = .centerY
-        stepDots.translatesAutoresizingMaskIntoConstraints = false
-        for _ in 0..<stepCount {
-            let dot = NSView()
-            dot.wantsLayer = true
-            dot.layer?.cornerRadius = 3
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                dot.widthAnchor.constraint(equalToConstant: 6),
-                dot.heightAnchor.constraint(equalToConstant: 6),
-            ])
-            stepDots.addArrangedSubview(dot)
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.automaticallyAdjustsContentInsets = false
+        dots.spacing = 6
+        for _ in OnboardingFlow.Step.allCases {
+            let dot = NSImageView()
+            dot.symbolConfiguration = .init(pointSize: 8, weight: .semibold)
+            dot.setAccessibilityElement(false)
+            dots.addArrangedSubview(dot)
         }
-        content.addSubview(stepDots)
-
-        Self.configureButton(backButton, title: "Back", primary: false)
-        backButton.target = self
-        backButton.action = #selector(handleBack(_:))
-        backButton.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(backButton)
-
-        Self.configureButton(nextButton, title: "Get Started", primary: true)
-        nextButton.target = self
-        nextButton.action = #selector(handleNext(_:))
-        nextButton.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(nextButton)
+        dots.setAccessibilityElement(true)
+        dots.setAccessibilityRole(.group)
+        for view in [scroll, dots, back, skip, next] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            material.addSubview(view)
+        }
+        for button in [back, skip, next] { button.target = self }
+        back.action = #selector(goBack)
+        skip.action = #selector(skipTour)
+        next.action = #selector(advance)
+        next.keyEquivalent = "\r"
+        skip.keyEquivalent = "\u{1b}"
 
         NSLayoutConstraint.activate([
-            blur.topAnchor.constraint(equalTo: content.topAnchor),
-            blur.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            blur.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            blur.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-
-            contentArea.topAnchor.constraint(equalTo: content.topAnchor, constant: 48),
-            contentArea.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 48),
-            contentArea.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -48),
-            contentArea.bottomAnchor.constraint(equalTo: stepDots.topAnchor, constant: -24),
-
-            stepDots.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            stepDots.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -28),
-
-            backButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 32),
-            backButton.centerYAnchor.constraint(equalTo: stepDots.centerYAnchor),
-
-            nextButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -32),
-            nextButton.centerYAnchor.constraint(equalTo: stepDots.centerYAnchor),
+            scroll.topAnchor.constraint(equalTo: material.topAnchor, constant: 36),
+            scroll.leadingAnchor.constraint(equalTo: material.leadingAnchor, constant: 30),
+            scroll.trailingAnchor.constraint(equalTo: material.trailingAnchor, constant: -30),
+            scroll.bottomAnchor.constraint(equalTo: next.topAnchor, constant: -16),
+            dots.centerXAnchor.constraint(equalTo: material.centerXAnchor),
+            dots.centerYAnchor.constraint(equalTo: next.centerYAnchor),
+            skip.leadingAnchor.constraint(equalTo: material.leadingAnchor, constant: 38),
+            skip.centerYAnchor.constraint(equalTo: next.centerYAnchor),
+            back.leadingAnchor.constraint(equalTo: skip.trailingAnchor, constant: 12),
+            back.centerYAnchor.constraint(equalTo: next.centerYAnchor),
+            next.trailingAnchor.constraint(equalTo: material.trailingAnchor, constant: -38),
+            next.bottomAnchor.constraint(equalTo: material.bottomAnchor, constant: -24),
         ])
     }
-
-    // MARK: - Step rendering
 
     private func renderCurrentStep() {
-        contentArea.subviews.forEach { $0.removeFromSuperview() }
-        let stepView: NSView
-        switch currentStep {
-        case 0: stepView = makeWelcomeStep()
-        case 1: stepView = makeAppearanceStep()
-        case 2: stepView = makeKeybindingsStep()
-        default: stepView = makeDoneStep()
+        illustrations.forEach { $0.stop() }
+        illustrations.removeAll()
+        themeTiles.removeAll()
+        scroll.documentView = nil
+        let page: NSView
+        switch flow.step {
+        case .welcome:
+            page = hero("terminal.fill", "Welcome to Gastty",
+                        "A fast, native Mac terminal for local shells and SSH. Save a route to your servers, "
+                        + "reconnect after a drop and keep several sessions in view.")
+        case .layout: page = makeLayoutStep()
+        case .appearance: page = makeAppearanceStep()
+        case .ssh, .commands, .status: page = makeDemoStep()
+        case .shortcuts: page = makeKeybindingsStep()
+        case .done: page = makeDoneStep()
         }
-        stepView.translatesAutoresizingMaskIntoConstraints = false
-        contentArea.addSubview(stepView)
+        let clip = scroll.contentView
+        let document = TourDocument()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
+        page.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(page)
+        // Keep navigation stationary. Let longer translations and larger
+        // labels grow the document vertically instead of compressing rows.
+        let fit = document.heightAnchor.constraint(equalTo: clip.heightAnchor)
+        fit.priority = .defaultLow
         NSLayoutConstraint.activate([
-            stepView.topAnchor.constraint(equalTo: contentArea.topAnchor),
-            stepView.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
-            stepView.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor),
-            stepView.bottomAnchor.constraint(equalTo: contentArea.bottomAnchor),
+            document.widthAnchor.constraint(equalTo: clip.widthAnchor),
+            document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            document.topAnchor.constraint(equalTo: clip.topAnchor),
+            document.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor), fit,
+            page.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 15),
+            page.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -15),
+            page.topAnchor.constraint(greaterThanOrEqualTo: document.topAnchor, constant: 8),
+            page.centerYAnchor.constraint(equalTo: document.centerYAnchor),
         ])
-
-        // Step-dot highlighting — current dot bright, the rest dim.
-        for (i, dot) in stepDots.arrangedSubviews.enumerated() {
-            let on = (i == currentStep)
-            dot.layer?.backgroundColor = (on ? NSColor.white
-                                              : NSColor.white.withAlphaComponent(0.25)).cgColor
+        for (index, view) in dots.arrangedSubviews.enumerated() {
+            let selected = flow.step.rawValue == index
+            let dot = view as? NSImageView
+            dot?.image = NSImage(systemSymbolName: selected ? "circle.fill" : "circle", accessibilityDescription: nil)
+            dot?.contentTintColor = selected ? .controlAccentColor : .secondaryLabelColor
         }
-
-        backButton.isHidden = (currentStep == 0)
-        nextButton.title = nextButtonTitle()
-
-        // Crossfade between steps so it feels deliberate, not snappy.
-        let transition = CATransition()
-        transition.type = .fade
-        transition.duration = 0.18
-        transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        contentArea.layer?.add(transition, forKey: kCATransition)
-    }
-
-    private func nextButtonTitle() -> String {
-        switch currentStep {
-        case 0: return "Get Started"
-        case stepCount - 1: return "Start Using Gastty"
-        default: return "Continue"
+        let progress = "Step \(flow.step.rawValue + 1) of \(OnboardingFlow.Step.allCases.count)"
+        dots.setAccessibilityLabel(progress)
+        back.isHidden = flow.step == .welcome
+        switch flow.step {
+        case .welcome: next.title = "Get Started"
+        case .done: next.title = flow.firstRun ? "Start Using Gastty" : "Done"
+        default: next.title = "Continue"
+        }
+        window?.recalculateKeyViewLoop()
+        window?.makeFirstResponder(nil)
+        document.scroll(.zero)
+        updateMotion()
+        if let window, window.isKeyWindow {
+            NSAccessibility.post(element: window, notification: .announcementRequested,
+                                 userInfo: [.announcement: progress, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         }
     }
 
-    // MARK: - Step 1: Welcome
+    @objc private func goBack() { navigate(.back) }
+    @objc private func skipTour() { navigate(.skip) }
+    @objc private func advance() { navigate(.next) }
 
-    private func makeWelcomeStep() -> NSView {
+    private func navigate(_ action: OnboardingFlow.Action) {
+        guard !flow.finished else { return }
+        let previous = flow.step
+        flow.navigate(action)
+        if flow.finished {
+            // First launch must open the terminal before closing the last window.
+            onFinish()
+            window?.close()
+        } else if previous != flow.step {
+            renderCurrentStep()
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) { navigate(.cancel) }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 53: navigate(.cancel)
+        case 36, 76: advance()
+        case 123: goBack()
+        case 124: advance()
+        default: super.keyDown(with: event)
+        }
+    }
+
+    private func label(_ text: String, size: CGFloat = 14, weight: NSFont.Weight = .regular,
+                       color: NSColor = .labelColor) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.font = .systemFont(ofSize: size, weight: weight)
+        field.textColor = color
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    private func column(_ views: [NSView], spacing: CGFloat = 14) -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .vertical
-        stack.alignment = .centerX
-        stack.spacing = 18
-
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: "terminal.fill", accessibilityDescription: nil)
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 96, weight: .medium)
-        icon.contentTintColor = NSColor(srgbRed: 0.65, green: 0.78, blue: 1.0, alpha: 1)
-        stack.addArrangedSubview(icon)
-        stack.setCustomSpacing(28, after: icon)
-
-        let title = NSTextField(labelWithString: "Welcome to Gastty")
-        title.font = .systemFont(ofSize: 30, weight: .semibold)
-        title.alignment = .center
-        stack.addArrangedSubview(title)
-
-        let subtitle = NSTextField(wrappingLabelWithString:
-            "A fast, GPU-accelerated terminal for macOS. Let's get you set up — should take less than a minute.")
-        subtitle.font = .systemFont(ofSize: 15, weight: .regular)
-        subtitle.textColor = .secondaryLabelColor
-        subtitle.alignment = .center
-        subtitle.maximumNumberOfLines = 3
-        stack.addArrangedSubview(subtitle)
-
-        return Self.wrapCentered(stack)
+        stack.alignment = .leading
+        stack.spacing = spacing
+        for view in views {
+            stack.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        return stack
     }
 
-    // MARK: - Step 2: Appearance
+    private func hero(_ symbol: String, _ title: String, _ message: String) -> NSStackView {
+        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+        icon.symbolConfiguration = .init(pointSize: 76, weight: .medium)
+        icon.contentTintColor = .controlAccentColor
+        icon.setAccessibilityElement(false)
+        icon.imageScaling = .scaleNone
+        let heading = label(title, size: 30, weight: .semibold)
+        let subtitle = label(message, size: 16, color: .secondaryLabelColor)
+        heading.alignment = .center
+        subtitle.alignment = .center
+        return column([icon, heading, subtitle], spacing: 20)
+    }
+
+    private func makeDoneStep() -> NSView {
+        let layout = flow.layout == .top ? "Top tabs" : "Sidebar with \(flow.density.rawValue) rows"
+        let selected = flow.theme.isEmpty ? "Default theme" : flow.theme
+        let theme = flow.themeKey == \.theme ? selected : selected + (flow.themeKey == \.darkTheme ? " (dark)" : " (light)")
+        let summary = "\(layout)  ·  \(theme)\n\(Int((flow.opacity * 100).rounded()))% opacity  ·  Blur \(flow.blur.rawValue)"
+        let stack = hero("checkmark.circle.fill", "You’re all set", summary)
+        let hint = flow.shortcut("commandPalette").map { "Open Command Palette anytime with \($0)." }
+            ?? "Open Command Palette anytime from View."
+        let footer = label(hint, size: 15, weight: .medium)
+        footer.alignment = .center
+        stack.addArrangedSubview(footer)
+        footer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        return stack
+    }
+
+    private func makeLayoutStep() -> NSView {
+        let title = label("Where do you want your tabs?", size: 25, weight: .semibold)
+        let subtitle = label("Top tabs save space. A sidebar keeps more titles in view. Try either in an open terminal.",
+                             color: .secondaryLabelColor)
+        let top = TourIllustration(.top, description: "Compact tabs share a row with window controls.")
+        let sidebar = makeSidebarPreview()
+        let topChoice = NSButton(radioButtonWithTitle: "Top tabs", target: self, action: #selector(changeLayout(_:)))
+        let sideChoice = NSButton(radioButtonWithTitle: "Sidebar", target: self, action: #selector(changeLayout(_:)))
+        topButton = topChoice
+        sidebarButton = sideChoice
+        topChoice.state = flow.layout == .top ? .on : .off
+        sideChoice.state = flow.layout == .sidebar ? .on : .off
+        top.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(chooseTop)))
+        let choices = NSGridView(views: [[top, sidebar], [topChoice, sideChoice]])
+        layoutGrid = choices
+        choices.columnSpacing = 34
+        choices.rowSpacing = 10
+        choices.xPlacement = .center
+        let rows = NSSegmentedControl(labels: ["Rich", "Minimal"], trackingMode: .selectOne,
+                                      target: self, action: #selector(changeDensity(_:)))
+        rows.setAccessibilityLabel("Sidebar rows")
+        rows.selectedSegment = flow.density == .rich ? 0 : 1
+        rows.isEnabled = flow.layout == .sidebar
+        densityControl = rows
+        let description = label(rowHint, size: 13)
+        rowDescription = description
+        let controls = NSStackView(views: [rows, description])
+        controls.spacing = 14
+        let menu = flow.label("View → Use Tab Sidebar", "toggleTabLayout")
+        let hint = label("Change this later in \(menu) or Settings → Appearance.", size: 13, color: .secondaryLabelColor)
+        return column([title, subtitle, choices, controls, hint], spacing: 18)
+    }
+
+    private var rowHint: String {
+        flow.density == .rich ? "Rich rows show the folder or SSH host under each tab." : "Minimal rows show just the title and indicators."
+    }
+
+    private func makeSidebarPreview() -> TourIllustration {
+        let view = TourIllustration(.sidebar(flow.density), description: "Tabs down the left. " + rowHint)
+        view.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(chooseSidebar)))
+        return view
+    }
+
+    @objc private func chooseTop() { selectLayout(.top) }
+    @objc private func chooseSidebar() { selectLayout(.sidebar) }
+    @objc private func changeLayout(_ sender: NSButton) { selectLayout(sender === topButton ? .top : .sidebar) }
+
+    private func selectLayout(_ layout: LayoutPreference) {
+        flow.choose(layout, density: flow.density)
+        topButton?.state = layout == .top ? .on : .off
+        sidebarButton?.state = layout == .sidebar ? .on : .off
+        densityControl?.isEnabled = layout == .sidebar
+    }
+
+    @objc private func changeDensity(_ sender: NSSegmentedControl) {
+        flow.choose(.sidebar, density: sender.selectedSegment == 0 ? .rich : .minimal)
+        rowDescription?.stringValue = rowHint
+        layoutGrid?.cell(atColumnIndex: 1, rowIndex: 0).contentView = makeSidebarPreview()
+    }
+
+    private func makeDemoStep() -> NSView {
+        let title: String
+        let rows: [NSView]
+        switch flow.step {
+        case .ssh:
+            title = "SSH from one place"
+            rows = [
+                demo(.connections, "Search result for Staging via bastion with a local port forward.",
+                     flow.label("Connections", "toggleSidebar") + "   ·   " + flow.label("Quick Connect", "quickConnect"),
+                     "Save a host with its jump host and port forwards. Find it by name in Quick Connect."),
+                demo(.transfer, "An upload prompt and the disconnected session banner above its transcript.",
+                     flow.label("Reconnect", "reconnectSSH"),
+                     "Option-drag files into a saved SSH pane to upload. If the link drops, copy output before reconnecting."),
+                demo(.key, "Recommended PIV policy requires a PIN once per session and a touch for each signature.",
+                     "File → Security Keys…",
+                     "Manage YubiKey PIV and FIDO2. Choose a PIN and touch preset when creating a PIV key."),
+            ]
+        case .commands:
+            title = "Work across panes"
+            rows = [
+                demo(.palette, "Quick Terminal drops down with Split Right selected in the palette.",
+                     flow.label("Command Palette", "commandPalette") + "   ·   " + flow.label("Quick Terminal", "quickTerminal"),
+                     "Search commands, tabs and hosts. Toggle Quick Terminal from another app without losing your shell."),
+                demo(.split, "A log pane expands to fill the tab while the second shell keeps running.",
+                     flow.label("Split Right", "splitRight") + "   ·   " + flow.label("Zoom Focused Pane", "toggleSplitZoom"),
+                     "Watch logs beside a shell. Zoom a pane for more room, then toggle back to both."),
+                demo(.broadcast, "A saved uptime snippet above two red-bordered panes receiving the same typed command.",
+                     flow.label("Snippets", "snippets") + "   ·   " + flow.label("Broadcast Input", "broadcast"),
+                     "Insert a snippet in one pane. Broadcast sends typing to all writable panes in the tab. Check the red borders first."),
+            ]
+        default:
+            title = "Keep track of running jobs"
+            rows = [
+                demo(.tabs, "A pinned purple API tab, success and failure dots, and an agent symbol.",
+                     "Pins, colors and status",
+                     "Right-click a tab to pin or color it. Exit dots show success or failure. Agent icons identify coding tools."),
+                demo(.progress, "A progress bar grows while a blue dot flags the background Logs tab.",
+                     "Background activity",
+                     "A blue dot calls attention to a background tab. Tools that send OSC 9;4 show progress in the pane."),
+                demo(.input, "A shield indicates secure keyboard entry. A padlock marks read-only logs.",
+                     flow.label("Secure Keyboard Entry", "secureKeyboard") + "   ·   " + flow.label("Read-Only Pane", "readOnly"),
+                     "Enable secure input in the Gastty menu. Lock a pane from View to block typing and paste while output continues."),
+            ]
+        }
+        let section = label("Day to day", size: 13, weight: .medium, color: .secondaryLabelColor)
+        let heading = label(title, size: 25, weight: .semibold)
+        return column([column([section, heading], spacing: 3)] + rows, spacing: 20)
+    }
+
+    private func demo(_ scene: TourIllustration.Scene, _ description: String, _ title: String, _ detail: String) -> NSView {
+        let illustration = TourIllustration(scene, description: description)
+        illustrations.append(illustration)
+        let copy = column([label(title, size: 15, weight: .semibold), label(detail, color: .secondaryLabelColor)], spacing: 6)
+        let row = NSStackView(views: [illustration, copy])
+        row.spacing = 22
+        row.alignment = .centerY
+        return row
+    }
+
+    private func makeKeybindingsStep() -> NSView {
+        let title = label("Shortcuts to remember", size: 25, weight: .semibold)
+        let subtitle = label("Change these in Settings → Keyboard.", color: .secondaryLabelColor)
+        let groups = [
+            ["newWindow", "newTab", "closeActive", "focusTabs", "toggleTabLayout", "settings"],
+            ["splitRight", "splitDown", "toggleSplitZoom", "equalizeSplits", "quickConnect", "commandPalette"],
+        ]
+        let columns = groups.map { ids in
+            column(ids.compactMap { id in
+                guard let entry = ShortcutRegistry.shared.entry(for: id) else { return nil }
+                let keys = label(flow.shortcut(id) ?? "", weight: .semibold)
+                keys.alignment = .right
+                keys.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+                let row = NSStackView(views: [label(entry.menuTitle), keys])
+                row.spacing = 10
+                return row
+            }, spacing: 22)
+        }
+        let list = NSStackView(views: columns)
+        list.distribution = .fillEqually
+        list.alignment = .top
+        list.spacing = 42
+        return column([title, subtitle, list], spacing: 24)
+    }
+    // MARK: - Appearance
 
     fileprivate struct ThemeOption {
         let name: String          // ghostty theme identifier
@@ -270,36 +469,36 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// when one of the 6 recommended tiles is the active selection;
     /// reveals "Custom: <name>" when the user picks a theme via the
     /// browser that isn't one of the tiles.
-    private let customThemeLabel = NSTextField(labelWithString: "")
+    private weak var customThemeLabel: NSTextField?
 
     private func makeAppearanceStep() -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 14
+        stack.spacing = 10
 
-        let title = NSTextField(labelWithString: "Choose your look")
-        title.font = .systemFont(ofSize: 24, weight: .semibold)
+        let title = label("Choose your look", size: 25, weight: .semibold)
         stack.addArrangedSubview(title)
 
-        let subtitle = NSTextField(labelWithString:
-            "We've picked sensible defaults. Tweak now or later from Settings (⌘,).")
+        let subtitle = label(flow.themeKey == \.theme
+            ? "You can change your theme, opacity and blur in Settings → Appearance."
+            : "Match system appearance is on. Choose your " + (flow.themeKey == \.darkTheme ? "dark" : "light") + " theme.")
         subtitle.font = .systemFont(ofSize: 13)
         subtitle.textColor = .secondaryLabelColor
         stack.addArrangedSubview(subtitle)
-        stack.setCustomSpacing(20, after: subtitle)
+        stack.setCustomSpacing(14, after: subtitle)
 
         // Theme grid — 2 rows × 3 columns
-        themeTiles = []
         let grid = NSGridView()
         grid.rowSpacing = 10
-        grid.columnSpacing = 10
+        grid.columnSpacing = 18
         let cols = 3
         var row: [NSView] = []
         for option in Self.themeOptions {
             let tile = ThemeTileView(option: option,
-                                     isSelected: option.name == selectedTheme) { [weak self] in
-                self?.selectedTheme = option.name
+                                     isSelected: option.name == flow.theme) { [weak self] in
+                self?.flow.theme = option.name
+                self?.refreshCustomThemeLabel()
                 self?.themeTiles.forEach { $0.refreshSelection(selectedName: option.name) }
             }
             themeTiles.append(tile)
@@ -318,7 +517,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         // the primary path; the link is for users who want to explore.
         let browseRow = makeBrowseRow()
         stack.addArrangedSubview(browseRow)
-        stack.setCustomSpacing(20, after: browseRow)
+        stack.setCustomSpacing(14, after: browseRow)
 
         // Controls row: opacity + blur side by side
         let controls = NSStackView()
@@ -331,6 +530,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         controls.addArrangedSubview(makeBlurControl())
         stack.addArrangedSubview(controls)
 
+        for view in [subtitle, controls, browseRow] {
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
         return stack
     }
 
@@ -347,21 +549,20 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         button.target = self
         button.action = #selector(openThemeBrowser(_:))
 
-        customThemeLabel.font = .systemFont(ofSize: 12)
-        customThemeLabel.textColor = .tertiaryLabelColor
-        customThemeLabel.lineBreakMode = .byTruncatingTail
+        let selection = label("", size: 12, color: .secondaryLabelColor)
+        customThemeLabel = selection
         refreshCustomThemeLabel()
 
         row.addArrangedSubview(button)
-        row.addArrangedSubview(customThemeLabel)
+        row.addArrangedSubview(selection)
         return row
     }
 
     @objc private func openThemeBrowser(_ sender: Any?) {
         guard let parent = window else { return }
-        ThemeBrowserController.present(over: parent, current: selectedTheme) { [weak self] picked in
-            guard let self, let picked, !picked.isEmpty else { return }
-            self.selectedTheme = picked
+        ThemeBrowserController.present(over: parent, current: flow.theme, allowDefault: flow.themeKey == \.theme) { [weak self] picked in
+            guard let self, let picked else { return }
+            self.flow.theme = picked
             self.themeTiles.forEach { $0.refreshSelection(selectedName: picked) }
             self.refreshCustomThemeLabel()
         }
@@ -371,11 +572,11 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// six recommended tiles. When it is, the label is empty so the row
     /// stays clean.
     private func refreshCustomThemeLabel() {
-        let isTile = Self.themeOptions.contains { $0.name == selectedTheme }
+        let isTile = Self.themeOptions.contains { $0.name == flow.theme }
         if isTile {
-            customThemeLabel.stringValue = ""
+            customThemeLabel?.stringValue = ""
         } else {
-            customThemeLabel.stringValue = "Selected: \(selectedTheme)"
+            customThemeLabel?.stringValue = flow.theme.isEmpty ? "Default theme" : "Selected: \(flow.theme)"
         }
     }
 
@@ -389,23 +590,23 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         label.font = .systemFont(ofSize: 12, weight: .semibold)
         label.textColor = .secondaryLabelColor
 
-        let valueLabel = NSTextField(labelWithString: "\(Int(selectedOpacity * 100))%")
+        let valueLabel = NSTextField(labelWithString: "\(Int((flow.opacity * 100).rounded()))%")
         valueLabel.font = .systemFont(ofSize: 12)
-        valueLabel.textColor = .tertiaryLabelColor
+        valueLabel.textColor = .secondaryLabelColor
 
         let header = NSStackView(views: [label, NSView(), valueLabel])
         header.distribution = .fill
         header.translatesAutoresizingMaskIntoConstraints = false
 
-        let slider = NSSlider(value: selectedOpacity, minValue: 0.2, maxValue: 1.0,
+        let slider = NSSlider(value: flow.opacity, minValue: 0.2, maxValue: 1.0,
                               target: nil, action: nil)
         slider.controlSize = .small
         slider.target = self
         slider.action = #selector(opacityChanged(_:))
         slider.identifier = NSUserInterfaceItemIdentifier("opacitySlider")
-        slider.tag = 0
+        slider.setAccessibilityLabel("Background opacity")
         slider.numberOfTickMarks = 9
-        objc_setAssociatedObject(slider, &Self.opacityValueLabelKey, valueLabel, .OBJC_ASSOCIATION_ASSIGN)
+        opacityValueLabel = valueLabel
 
         box.addArrangedSubview(header)
         box.addArrangedSubview(slider)
@@ -419,13 +620,11 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         return box
     }
 
-    private static var opacityValueLabelKey: UInt8 = 0
+    private weak var opacityValueLabel: NSTextField?
 
     @objc private func opacityChanged(_ sender: NSSlider) {
-        selectedOpacity = sender.doubleValue
-        if let label = objc_getAssociatedObject(sender, &Self.opacityValueLabelKey) as? NSTextField {
-            label.stringValue = "\(Int(selectedOpacity * 100))%"
-        }
+        flow.opacity = sender.doubleValue
+        opacityValueLabel?.stringValue = "\(Int((flow.opacity * 100).rounded()))%"
     }
 
     private func makeBlurControl() -> NSView {
@@ -445,8 +644,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             action: #selector(blurChanged(_:))
         )
         segments.segmentDistribution = .fillEqually
+        segments.setAccessibilityLabel("Background blur")
         segments.controlSize = .regular
-        segments.selectedSegment = Self.blurSegmentIndex(for: selectedBlur)
+        segments.selectedSegment = Self.blurSegmentIndex(for: flow.blur)
 
         box.addArrangedSubview(label)
         box.addArrangedSubview(segments)
@@ -459,7 +659,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func blurChanged(_ sender: NSSegmentedControl) {
-        selectedBlur = Self.blurLevel(forSegment: sender.selectedSegment)
+        flow.blur = Self.blurLevel(forSegment: sender.selectedSegment)
     }
 
     private static func blurSegmentIndex(for level: AppSettings.BlurLevel) -> Int {
@@ -479,259 +679,16 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    // MARK: - Step 3: Keybindings
-
-    private func makeKeybindingsStep() -> NSView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 14
-
-        let title = NSTextField(labelWithString: "Get to know the shortcuts")
-        title.font = .systemFont(ofSize: 24, weight: .semibold)
-        stack.addArrangedSubview(title)
-
-        let subtitle = NSTextField(labelWithString:
-            "Worth memorising — they'll speed you up. Everything's also in the menus.")
-        subtitle.font = .systemFont(ofSize: 13)
-        subtitle.textColor = .secondaryLabelColor
-        stack.addArrangedSubview(subtitle)
-        stack.setCustomSpacing(20, after: subtitle)
-
-        struct Binding { let keys: [String]; let title: String }
-        let groups: [(String, [Binding])] = [
-            ("Windows & tabs", [
-                .init(keys: ["⌘", "N"], title: "New window"),
-                .init(keys: ["⌘", "T"], title: "New tab"),
-                .init(keys: ["⌘", "W"], title: "Close pane / tab"),
-                .init(keys: ["⌘", "1–9"], title: "Switch to that tab"),
-            ]),
-            ("Splits & panes", [
-                .init(keys: ["⌘", "D"], title: "Split right"),
-                .init(keys: ["⌘", "⇧", "D"], title: "Split down"),
-                .init(keys: ["⌘", "["], title: "Previous pane"),
-                .init(keys: ["⌘", "]"], title: "Next pane"),
-            ]),
-            ("Connections & search", [
-                .init(keys: ["⌘", "K"], title: "Quick Connect palette"),
-                .init(keys: ["⌘", "S"], title: "Toggle saved-connections sidebar"),
-                .init(keys: ["⌘", "F"], title: "Find in scrollback"),
-                .init(keys: ["⌘", ","], title: "Open Settings"),
-            ]),
-        ]
-
-        let columnStack = NSStackView()
-        columnStack.orientation = .horizontal
-        columnStack.alignment = .top
-        columnStack.spacing = 28
-        columnStack.distribution = .fillEqually
-
-        for (groupTitle, items) in groups {
-            let col = NSStackView()
-            col.orientation = .vertical
-            col.alignment = .leading
-            col.spacing = 8
-
-            let header = NSTextField(labelWithString: groupTitle.uppercased())
-            header.font = .systemFont(ofSize: 11, weight: .semibold)
-            header.textColor = .tertiaryLabelColor
-            col.addArrangedSubview(header)
-            col.setCustomSpacing(6, after: header)
-
-            for item in items {
-                col.addArrangedSubview(makeBindingRow(keys: item.keys, title: item.title))
-            }
-            columnStack.addArrangedSubview(col)
-        }
-        stack.addArrangedSubview(columnStack)
-        return stack
-    }
-
-    private func makeBindingRow(keys: [String], title: String) -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 4
-
-        let keyStack = NSStackView()
-        keyStack.orientation = .horizontal
-        keyStack.spacing = 2
-        for key in keys {
-            keyStack.addArrangedSubview(makeKeyCap(key))
-        }
-
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13)
-        label.textColor = .labelColor
-
-        row.addArrangedSubview(keyStack)
-        let spacer = NSView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.widthAnchor.constraint(equalToConstant: 10).isActive = true
-        row.addArrangedSubview(spacer)
-        row.addArrangedSubview(label)
-        return row
-    }
-
-    private func makeKeyCap(_ key: String) -> NSView {
-        let cap = NSTextField(labelWithString: key)
-        cap.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
-        cap.alignment = .center
-        cap.textColor = NSColor.labelColor
-        cap.backgroundColor = NSColor.white.withAlphaComponent(0.08)
-        cap.drawsBackground = true
-        cap.isBordered = true
-        cap.usesSingleLineMode = true
-        cap.cell?.usesSingleLineMode = true
-        cap.wantsLayer = true
-        cap.layer?.cornerRadius = 4
-        cap.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        cap.layer?.borderWidth = 1
-        cap.translatesAutoresizingMaskIntoConstraints = false
-
-        let width: CGFloat = key.count == 1 ? 24 : (key.count <= 2 ? 28 : 40)
-        NSLayoutConstraint.activate([
-            cap.widthAnchor.constraint(equalToConstant: width),
-            cap.heightAnchor.constraint(equalToConstant: 22),
-        ])
-        return cap
-    }
-
-    // MARK: - Step 4: Done
-
-    private func makeDoneStep() -> NSView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .centerX
-        stack.spacing = 18
-
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: "checkmark.circle.fill",
-                             accessibilityDescription: nil)
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 96, weight: .medium)
-        icon.contentTintColor = NSColor(srgbRed: 0.45, green: 0.85, blue: 0.65, alpha: 1)
-        stack.addArrangedSubview(icon)
-        stack.setCustomSpacing(28, after: icon)
-
-        let title = NSTextField(labelWithString: "You're all set")
-        title.font = .systemFont(ofSize: 30, weight: .semibold)
-        title.alignment = .center
-        stack.addArrangedSubview(title)
-
-        let subtitle = NSTextField(wrappingLabelWithString:
-            "Press \"Start Using Gastty\" to open your first tab. Settings live under ⌘, "
-            + "and the Quick Connect palette is one keystroke away with ⌘K.")
-        subtitle.font = .systemFont(ofSize: 14)
-        subtitle.textColor = .secondaryLabelColor
-        subtitle.alignment = .center
-        subtitle.maximumNumberOfLines = 4
-        stack.addArrangedSubview(subtitle)
-
-        return Self.wrapCentered(stack)
-    }
-
-    // MARK: - Navigation
-
-    @objc private func handleNext(_ sender: Any?) {
-        if currentStep == stepCount - 1 {
-            commitAndFinish()
-        } else {
-            currentStep += 1
-            renderCurrentStep()
-        }
-    }
-
-    @objc private func handleBack(_ sender: Any?) {
-        guard currentStep > 0 else { return }
-        currentStep -= 1
-        renderCurrentStep()
-    }
-
-    private func commitAndFinish() {
-        SettingsStore.shared.update { s in
-            s.theme = selectedTheme
-            s.backgroundOpacity = selectedOpacity
-            s.blurLevel = selectedBlur
-            s.hasCompletedOnboarding = true
-        }
-        finishAndClose()
-    }
-
-    /// Mark complete even if the user dismisses without finishing — once
-    /// they've seen the onboarding we don't want to keep nagging on every
-    /// launch. They chose to skip; respect it.
-    private func markCompleteIfNeeded() {
-        if !SettingsStore.shared.settings.hasCompletedOnboarding {
-            SettingsStore.shared.update { $0.hasCompletedOnboarding = true }
-        }
-    }
-
-    private func finishAndClose() {
-        // Order is load-bearing: open the terminal window FIRST, then close
-        // ourselves. AppDelegate.applicationShouldTerminateAfterLastWindowClosed
-        // returns true when no TerminalWindowController is visible, so if we
-        // close the onboarding window before any terminal exists, AppKit
-        // terminates the app before our callback can fire.
-        guard !didFireOnFinish else { window?.close(); return }
-        didFireOnFinish = true
-        onFinish()
-        window?.close()
-    }
-
-    override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case 53: // Esc
-            markCompleteIfNeeded()
-            finishAndClose()
-        case 36, 76: // Return / numpad enter
-            handleNext(nil)
-        case 123: // Left arrow
-            handleBack(nil)
-        case 124: // Right arrow
-            handleNext(nil)
-        default:
-            super.keyDown(with: event)
-        }
-    }
-
-    // MARK: - Helpers
-
-    private static func configureButton(_ button: NSButton, title: String, primary: Bool) {
-        button.title = title
-        button.bezelStyle = .rounded
-        button.font = .systemFont(ofSize: 13, weight: .medium)
-        button.keyEquivalent = primary ? "\r" : ""
-        if primary {
-            button.contentTintColor = .white
-        }
-    }
-
-    private static func wrapCentered(_ inner: NSView) -> NSView {
-        let wrap = NSView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        inner.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(inner)
-        NSLayoutConstraint.activate([
-            inner.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-            inner.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            inner.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor),
-            inner.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor),
-            inner.topAnchor.constraint(greaterThanOrEqualTo: wrap.topAnchor),
-            inner.bottomAnchor.constraint(lessThanOrEqualTo: wrap.bottomAnchor),
-        ])
-        return wrap
-    }
 }
 
 // MARK: - Theme tile
 
-private final class ThemeTileView: NSView {
+private final class ThemeTileView: NSButton {
     private let option: OnboardingWindowController.ThemeOption
     private let onPick: () -> Void
     private let card = NSView()
-    private let nameLabel = NSTextField(labelWithString: "")
-    private let recommendedBadge = NSTextField(labelWithString: "RECOMMENDED")
-    private var hover = false
+    private let nameLabel = NSTextField(wrappingLabelWithString: "")
+    private let recommendedBadge = NSTextField(wrappingLabelWithString: "Recommended")
 
     init(option: OnboardingWindowController.ThemeOption,
          isSelected: Bool,
@@ -740,6 +697,12 @@ private final class ThemeTileView: NSView {
         self.onPick = onPick
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        isBordered = false
+        title = ""
+        setButtonType(.toggle)
+        target = self
+        action = #selector(pick)
+        setAccessibilityLabel(option.displayName + (option.recommended ? ", recommended" : ""))
         wantsLayer = true
 
         card.translatesAutoresizingMaskIntoConstraints = false
@@ -775,19 +738,20 @@ private final class ThemeTileView: NSView {
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.stringValue = option.displayName
         nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        nameLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         nameLabel.alignment = .center
         addSubview(nameLabel)
 
         recommendedBadge.translatesAutoresizingMaskIntoConstraints = false
-        recommendedBadge.stringValue = "RECOMMENDED"
-        recommendedBadge.font = .systemFont(ofSize: 8, weight: .bold)
-        recommendedBadge.textColor = NSColor(srgbRed: 0.45, green: 0.85, blue: 0.65, alpha: 1)
+        recommendedBadge.font = .systemFont(ofSize: 11, weight: .medium)
+        recommendedBadge.textColor = .secondaryLabelColor
+        recommendedBadge.setContentCompressionResistancePriority(.required, for: .vertical)
         recommendedBadge.alignment = .center
         recommendedBadge.isHidden = !option.recommended
         addSubview(recommendedBadge)
 
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 180),
+            widthAnchor.constraint(equalToConstant: 202),
 
             card.topAnchor.constraint(equalTo: topAnchor),
             card.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -820,45 +784,30 @@ private final class ThemeTileView: NSView {
         ])
 
         refreshSelection(selectedName: isSelected ? option.name : "")
-        // Track hover for subtle highlight.
-        let tracking = NSTrackingArea(rect: .zero,
-                                      options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
-                                      owner: self, userInfo: nil)
-        addTrackingArea(tracking)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    @objc private func pick() { onPick() }
+
     func refreshSelection(selectedName: String) {
-        let selected = (selectedName == option.name)
-        card.layer?.borderColor = selected
-            ? NSColor(srgbRed: 0.478, green: 0.635, blue: 0.969, alpha: 1).cgColor
-            : NSColor.white.withAlphaComponent(hover ? 0.20 : 0.08).cgColor
-        card.layer?.borderWidth = selected ? 2 : 1
+        state = selectedName == option.name ? .on : .off
+        updateBorder()
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        hover = true
-        refreshSelection(selectedName: option.name == currentSelectedName ? option.name : "")
-    }
-    override func mouseExited(with event: NSEvent) {
-        hover = false
-        refreshSelection(selectedName: option.name == currentSelectedName ? option.name : "")
-    }
-    override func mouseDown(with event: NSEvent) {
-        onPick()
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBorder()
     }
 
-    /// Reflects what the controller currently considers selected — used so
-    /// hover doesn't override the explicit selection visual.
-    private var currentSelectedName: String {
-        // No callback to read from the controller; safe to recompute from
-        // border color. Border color is the source of truth between calls.
-        if let border = card.layer?.borderColor,
-           let parsed = NSColor(cgColor: border),
-           parsed.redComponent > 0.4 && parsed.blueComponent > 0.8 {
-            return option.name
-        }
-        return ""
+    private func updateBorder() {
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let border: NSColor = state == .on ? .controlAccentColor : (contrast ? .labelColor : .separatorColor)
+        effectiveAppearance.performAsCurrentDrawingAppearance { card.layer?.borderColor = border.cgColor }
+        card.layer?.borderWidth = state == .on ? 3 : 1
     }
 }

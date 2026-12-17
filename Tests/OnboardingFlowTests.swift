@@ -103,6 +103,44 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testFirstLaunchPresetsStayInDraftUntilDone() {
+        let store = SettingsStore(inMemory: AppSettings())
+        let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: false) { _, _ in }
+        XCTAssertTrue(flow.firstRun)
+        XCTAssertEqual(flow.layout, .top)
+        XCTAssertEqual(flow.density, .rich)
+        XCTAssertEqual(flow.opacity, 0.2)
+        XCTAssertEqual(flow.blur, .light)
+        for _ in OnboardingFlow.Step.allCases.dropLast() { flow.navigate(.next) }
+        XCTAssertEqual(flow.step, .done)
+        XCTAssertEqual(store.settings, AppSettings())
+        flow.navigate(.next)
+        XCTAssertTrue(store.settings.hasCompletedOnboarding)
+        XCTAssertEqual(store.settings.backgroundOpacity, 0.2)
+        XCTAssertEqual(store.settings.blurLevel, .light)
+    }
+
+    @MainActor
+    func testReplayChangesOnlyChosenThemeAndKeepsConcurrentEdits() {
+        var settings = AppSettings()
+        settings.hasCompletedOnboarding = true
+        settings.matchesSystemAppearance = true
+        let store = SettingsStore(inMemory: settings)
+        let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: true) { _, _ in }
+        flow.theme = "Nord"
+        store.update {
+            $0.tabLayout = .sidebar
+            $0.sidebarRowDensity = .minimal
+            $0.fontSize = 19
+            $0.backgroundOpacity = 0.67
+        }
+        var expected = store.settings
+        expected.darkTheme = "Nord"
+        for _ in OnboardingFlow.Step.allCases { flow.navigate(.next) }
+        XCTAssertEqual(store.settings, expected)
+    }
+
+    @MainActor
     func testShortcutLabelsFollowRegistryAndDisabledHotkey() {
         let store = SettingsStore(inMemory: AppSettings())
         let registry = ShortcutRegistry(overrides: [
