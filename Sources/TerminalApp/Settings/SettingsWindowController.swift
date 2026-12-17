@@ -1,7 +1,51 @@
 import AppKit
 
-final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    private let fontFamilyField = NSTextField()
+final class BackdropSlider: NSSlider {
+    private(set) var trackingDrag = false
+    var dragEnded: (() -> Void)?
+
+    func configure(target: AnyObject, action: Selector) {
+        allowsTickMarkValuesOnly = true
+        isContinuous = true
+        self.target = target
+        self.action = action
+    }
+
+    static func opacity() -> BackdropSlider {
+        let slider = BackdropSlider()
+        slider.minValue = AppSettings.opacityRange.lowerBound
+        slider.maxValue = AppSettings.opacityRange.upperBound
+        slider.numberOfTickMarks = AppSettings.opacityTickCount
+        slider.identifier = NSUserInterfaceItemIdentifier("opacitySlider")
+        slider.setAccessibilityLabel("Opacity")
+        return slider
+    }
+
+    static func blur() -> BackdropSlider {
+        let slider = BackdropSlider()
+        slider.minValue = Double(AppSettings.blurRange.lowerBound)
+        slider.maxValue = Double(AppSettings.blurRange.upperBound)
+        slider.numberOfTickMarks = AppSettings.blurRange.count
+        slider.identifier = NSUserInterfaceItemIdentifier("blurSlider")
+        slider.setAccessibilityLabel("Blur")
+        slider.setAccessibilityHelp(blurHelp)
+        return slider
+    }
+
+    static let blurHelp = "Adding blur at 100% opacity sets opacity to 85%."
+
+    override func mouseDown(with event: NSEvent) {
+        trackingDrag = true
+        super.mouseDown(with: event)
+        trackingDrag = false
+        dragEnded?()
+    }
+}
+
+final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMenuDelegate {
+    let fontPopup = NSPopUpButton()
+    let fontPreview = FontPreviewView()
+    private var installedFonts: [String]?
     private let fontSizeStepper = NSStepper()
     private let fontSizeField = NSTextField()
     private let cursorPopup = NSPopUpButton()
@@ -11,17 +55,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let darkButton = NSButton()
     private let matchSystem = NSButton(checkboxWithTitle: "Match system appearance", target: nil, action: nil)
     private let ligatures = NSButton(checkboxWithTitle: "Use font ligatures", target: nil, action: nil)
+    private let thicken = NSButton(checkboxWithTitle: "Thicker text", target: nil, action: nil)
     private let agentIcons = NSButton(checkboxWithTitle: "Show coding agent icons in tabs", target: nil, action: nil)
     private let layoutSegments = NSSegmentedControl(labels: ["Top", "Sidebar"], trackingMode: .selectOne, target: nil, action: nil)
     private let densitySegments = NSSegmentedControl(labels: ["Rich", "Minimal"], trackingMode: .selectOne, target: nil, action: nil)
-    private let opacitySlider = NSSlider()
+    private let opacitySlider = BackdropSlider.opacity()
     private let opacityLabel = NSTextField(labelWithString: "100%")
-    private let blurSegments = NSSegmentedControl(
-        labels: ["Off", "Light", "Medium", "Strong"],
-        trackingMode: .selectOne,
-        target: nil,
-        action: nil
-    )
+    private let blurSlider = BackdropSlider.blur()
+    private let blurLabel = NSTextField(labelWithString: "Off")
 
     init() {
         let window = NSWindow(
@@ -93,14 +134,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             grid.addRow(with: [NSTextField(labelWithString: label + ":"), control])
         }
 
-        fontFamilyField.placeholderString = "default"
-        fontFamilyField.target = self
-        fontFamilyField.action = #selector(fontFamilyChanged(_:))
-        grid.addRow(with: [NSTextField(labelWithString: "Font family:"), fontFamilyField])
+        fontPopup.target = self
+        fontPopup.action = #selector(fontFamilyChanged(_:))
+        fontPopup.menu?.delegate = self
+        fontPopup.setAccessibilityLabel("Font family")
+        fontPopup.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        grid.addRow(with: [NSTextField(labelWithString: "Font family:"), fontPopup])
 
-        fontSizeStepper.minValue = 8
-        fontSizeStepper.maxValue = 32
-        fontSizeStepper.increment = 1
+        fontSizeStepper.minValue = AppSettings.fontSizeRange.lowerBound
+        fontSizeStepper.maxValue = AppSettings.fontSizeRange.upperBound
+        fontSizeStepper.increment = 0.5
+        fontSizeStepper.setAccessibilityLabel("Font size")
         fontSizeStepper.target = self
         fontSizeStepper.action = #selector(fontSizeStepperChanged(_:))
         fontSizeField.target = self
@@ -111,6 +155,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         sizeRow.spacing = 4
         grid.addRow(with: [NSTextField(labelWithString: "Font size:"), sizeRow])
 
+        for checkbox in [ligatures, thicken] {
+            checkbox.target = self
+            checkbox.action = #selector(optionsChanged(_:))
+        }
+        let fontOptions = NSStackView(views: [ligatures, thicken])
+        fontOptions.orientation = .horizontal
+        fontOptions.spacing = 16
+        grid.addRow(with: [NSGridCell.emptyContentView, fontOptions])
+        fontPreview.widthAnchor.constraint(equalToConstant: 336).isActive = true
+        grid.addRow(with: [NSGridCell.emptyContentView, fontPreview])
+
         cursorPopup.target = self
         cursorPopup.action = #selector(cursorChanged(_:))
         for style in AppSettings.CursorStyle.allCases {
@@ -118,7 +173,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         grid.addRow(with: [NSTextField(labelWithString: "Cursor:"), cursorPopup])
 
-        for checkbox in [ligatures, agentIcons, matchSystem] {
+        for checkbox in [agentIcons, matchSystem] {
             checkbox.target = self
             checkbox.action = #selector(optionsChanged(_:))
             grid.addRow(with: [NSGridCell.emptyContentView, checkbox])
@@ -140,25 +195,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hint.textColor = .secondaryLabelColor
         grid.addRow(with: [NSGridCell.emptyContentView, hint])
 
-        opacitySlider.minValue = 0.2
-        opacitySlider.maxValue = 1.0
-        opacitySlider.numberOfTickMarks = 9
-        opacitySlider.allowsTickMarkValuesOnly = false
-        opacitySlider.target = self
-        opacitySlider.action = #selector(opacityChanged(_:))
-        opacityLabel.alignment = .right
-        opacityLabel.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        let opacityRow = NSStackView(views: [opacitySlider, opacityLabel])
-        opacityRow.orientation = .horizontal
-        opacityRow.spacing = 8
-        opacitySlider.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        grid.addRow(with: [NSTextField(labelWithString: "Opacity:"), opacityRow])
-
-        blurSegments.target = self
-        blurSegments.action = #selector(blurChanged(_:))
-        blurSegments.segmentDistribution = .fillEqually
-        blurSegments.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        grid.addRow(with: [NSTextField(labelWithString: "Blur:"), blurSegments])
+        for (title, slider, label) in [("Opacity", opacitySlider, opacityLabel), ("Blur", blurSlider, blurLabel)] {
+            slider.configure(target: self, action: #selector(backdropChanged(_:)))
+            slider.dragEnded = { [weak self] in self?.commitBackdrop() }
+            slider.widthAnchor.constraint(equalToConstant: 280).isActive = true
+            label.identifier = NSUserInterfaceItemIdentifier(title.lowercased() + "Value")
+            label.alignment = .right
+            label.widthAnchor.constraint(equalToConstant: 48).isActive = true
+            let row = NSStackView(views: [slider, label])
+            row.orientation = .horizontal
+            row.spacing = 8
+            grid.addRow(with: [NSTextField(labelWithString: title + ":"), row])
+        }
+        let blurHint = NSTextField(labelWithString: BackdropSlider.blurHelp)
+        blurHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        blurHint.textColor = .secondaryLabelColor
+        grid.addRow(with: [NSGridCell.emptyContentView, blurHint])
 
         for column in 0..<grid.numberOfColumns {
             grid.column(at: column).xPlacement = column == 0 ? .trailing : .leading
@@ -176,6 +228,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let settings = SettingsStore.shared.settings
         layoutSegments.selectedSegment = settings.tabLayout == .sidebar ? 1 : 0
         densitySegments.selectedSegment = settings.sidebarRowDensity == .minimal ? 1 : 0
+        fontPreview.render(settings)
+        opacitySlider.doubleValue = settings.windowOpacity
+        blurSlider.integerValue = settings.backgroundBlurRadius
+        updateBackdropLabels()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        installedFonts = nil
+        fontPreview.render(SettingsStore.shared.settings)
     }
 
     @objc private func layoutChanged(_ sender: NSSegmentedControl) {
@@ -188,9 +249,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func loadFromStore() {
         loadLayout()
         let s = SettingsStore.shared.settings
-        fontFamilyField.stringValue = s.fontFamily
+        rebuildFontMenu(selecting: s.fontFamily)
         fontSizeStepper.doubleValue = s.fontSize
-        fontSizeField.stringValue = String(Int(s.fontSize))
+        fontSizeField.stringValue = AppSettings.formattedFontSize(s.fontSize)
         cursorPopup.selectItem(withTitle: s.cursorStyle.rawValue.capitalized)
         themeButton.title = s.theme.isEmpty ? "Default (no theme)" : s.theme
         lightButton.title = s.lightTheme
@@ -198,47 +259,59 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         matchSystem.state = s.matchesSystemAppearance ? .on : .off
         agentIcons.state = s.agentIcons ? .on : .off
         ligatures.state = s.ligatures ? .on : .off
+        thicken.state = s.fontThicken ? .on : .off
+        fontPreview.render(s)
         themeButton.isEnabled = !s.matchesSystemAppearance
         lightButton.isEnabled = s.matchesSystemAppearance
         darkButton.isEnabled = s.matchesSystemAppearance
-        opacitySlider.doubleValue = s.backgroundOpacity
-        opacityLabel.stringValue = "\(Int(s.backgroundOpacity * 100))%"
-        blurSegments.selectedSegment = Self.segmentIndex(for: s.blurLevel)
     }
 
-    private static func segmentIndex(for level: AppSettings.BlurLevel) -> Int {
-        switch level {
-        case .off:    return 0
-        case .light:  return 1
-        case .medium: return 2
-        case .strong: return 3
-        }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === fontPopup.menu, installedFonts == nil else { return }
+        installedFonts = MonospaceFonts.installed()
+        rebuildFontMenu(selecting: SettingsStore.shared.settings.fontFamily)
     }
 
-    private static func blurLevel(forSegment idx: Int) -> AppSettings.BlurLevel {
-        switch idx {
-        case 1:  return .light
-        case 2:  return .medium
-        case 3:  return .strong
-        default: return .off
+    private func rebuildFontMenu(selecting family: String) {
+        guard let menu = fontPopup.menu else { return }
+        menu.removeAllItems()
+        let installed = installedFonts ?? []
+        func add(_ title: String, _ value: String) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.representedObject = value
+            menu.addItem(item)
         }
+        add(MonospaceFonts.builtInTitle, "")
+        if !family.isEmpty && !installed.contains(family) {
+            let present = NSFontManager.shared.availableMembers(ofFontFamily: family) != nil
+            add(MonospaceFonts.title(for: family, installed: present), family)
+        }
+        if !installed.isEmpty { menu.addItem(.separator()) }
+        for name in installed { add(name, name) }
+        fontPopup.selectItem(at: menu.indexOfItem(withRepresentedObject: family))
     }
 
     @objc private func fontFamilyChanged(_ sender: Any?) {
-        SettingsStore.shared.update { $0.fontFamily = fontFamilyField.stringValue }
+        let family = fontPopup.selectedItem?.representedObject as? String ?? ""
+        SettingsStore.shared.update { $0.fontFamily = family }
+        fontPreview.render(SettingsStore.shared.settings)
     }
 
     @objc private func fontSizeStepperChanged(_ sender: Any?) {
-        let size = fontSizeStepper.doubleValue
-        fontSizeField.stringValue = String(Int(size))
-        SettingsStore.shared.update { $0.fontSize = size }
+        setFontSize(fontSizeStepper.doubleValue)
     }
 
     @objc private func fontSizeFieldChanged(_ sender: Any?) {
-        let value = Double(fontSizeField.stringValue) ?? 13
-        let clamped = max(8, min(32, value))
-        fontSizeStepper.doubleValue = clamped
-        SettingsStore.shared.update { $0.fontSize = clamped }
+        let text = fontSizeField.stringValue.replacingOccurrences(of: ",", with: ".")
+        setFontSize(Double(text.trimmingCharacters(in: .whitespaces)) ?? SettingsStore.shared.settings.fontSize)
+    }
+
+    private func setFontSize(_ value: Double) {
+        let size = AppSettings.snappedFontSize(value)
+        fontSizeStepper.doubleValue = size
+        fontSizeField.stringValue = AppSettings.formattedFontSize(size)
+        SettingsStore.shared.update { $0.fontSize = size }
+        fontPreview.render(SettingsStore.shared.settings)
     }
 
     @objc private func cursorChanged(_ sender: Any?) {
@@ -252,6 +325,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         SettingsStore.shared.update {
             $0.matchesSystemAppearance = matchSystem.state == .on
             $0.ligatures = ligatures.state == .on
+            $0.fontThicken = thicken.state == .on
             $0.agentIcons = agentIcons.state == .on
         }
         loadFromStore()
@@ -275,14 +349,42 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    @objc private func opacityChanged(_ sender: Any?) {
-        let value = opacitySlider.doubleValue
-        opacityLabel.stringValue = "\(Int(value * 100))%"
-        SettingsStore.shared.update { $0.backgroundOpacity = value }
+    static func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
+
+    private func updateBackdropLabels() {
+        opacityLabel.stringValue = Self.percent(opacitySlider.doubleValue)
+        blurLabel.stringValue = blurSlider.integerValue == 0 ? "Off" : String(blurSlider.integerValue)
     }
 
-    @objc private func blurChanged(_ sender: Any?) {
-        let level = Self.blurLevel(forSegment: blurSegments.selectedSegment)
-        SettingsStore.shared.update { $0.blurLevel = level }
+    @objc private func backdropChanged(_ sender: BackdropSlider) {
+        if sender === blurSlider {
+            let opacity = AppSettings.snappedOpacity(opacitySlider.doubleValue)
+            opacitySlider.doubleValue = AppSettings.opacity(opacity, enablingBlur: blurSlider.integerValue > 0)
+        }
+        updateBackdropLabels()
+        guard sender.trackingDrag else {
+            commitBackdrop()
+            return
+        }
+        let opacity = AppSettings.snappedOpacity(opacitySlider.doubleValue)
+        if opacity != SettingsStore.shared.settings.windowOpacity {
+            GhosttyRuntime.shared.beginOpacityPreview()
+        }
+        for window in NSApp.windows {
+            (window.windowController as? TerminalWindowController)?.previewBackdrop(opacity: opacity, blurRadius: blurSlider.integerValue)
+        }
+    }
+
+    private func commitBackdrop() {
+        SettingsStore.shared.update {
+            $0.windowOpacity = opacitySlider.doubleValue
+            $0.backgroundBlurRadius = blurSlider.integerValue
+        }
+        if GhosttyRuntime.shared.previewingOpacity {
+            GhosttyRuntime.shared.cancelOpacityPreview()
+            for window in NSApp.windows {
+                (window.windowController as? TerminalWindowController)?.applySettings(SettingsStore.shared.settings)
+            }
+        }
     }
 }

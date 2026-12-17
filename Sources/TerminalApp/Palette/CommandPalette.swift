@@ -1,8 +1,9 @@
 import AppKit
 
-final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate, NSTableViewDataSource {
+final class CommandPalette: NSPanel, NSTextFieldDelegate, NSTableViewDelegate, NSTableViewDataSource {
     override var canBecomeKey: Bool { true }
-    private let field = NSSearchField()
+    private let glyph = NSImageView()
+    private let field = NSTextField()
     private let table = NSTableView()
     private let empty = NSTextField(labelWithString: "No matches")
     private var search = PaletteSearch()
@@ -33,15 +34,26 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
         material.layer?.masksToBounds = true
         contentView = material
 
+        glyph.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        glyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+        glyph.contentTintColor = .secondaryLabelColor
+        glyph.imageScaling = .scaleProportionallyDown
+        glyph.setAccessibilityElement(false)
         field.delegate = self
         field.font = .systemFont(ofSize: 18)
-        field.controlSize = .large
         field.isBezeled = false
+        field.isBordered = false
         field.drawsBackground = false
+        field.isEditable = true
+        field.isSelectable = true
         field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
         field.placeholderString = "Search commands, tabs, connections and more"
         field.setAccessibilityLabel("Search Command Palette")
-        field.sendsSearchStringImmediately = true
+        field.setAccessibilityRole(.textField)
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("item"))
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
@@ -68,22 +80,32 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
         hint.textColor = .secondaryLabelColor
         let separator = NSBox()
         separator.boxType = .separator
-        for view in [field, separator, scroll, hint, empty] as [NSView] {
+        let footerSeparator = NSBox()
+        footerSeparator.boxType = .separator
+        for view in [glyph, field, separator, scroll, footerSeparator, hint, empty] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             material.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: material.leadingAnchor, constant: 16),
-            field.trailingAnchor.constraint(equalTo: material.trailingAnchor, constant: -16),
-            field.topAnchor.constraint(equalTo: material.topAnchor, constant: 12),
+            glyph.leadingAnchor.constraint(equalTo: material.leadingAnchor, constant: 18),
+            glyph.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+            glyph.widthAnchor.constraint(equalToConstant: 20),
+            glyph.heightAnchor.constraint(equalToConstant: 20),
+            field.leadingAnchor.constraint(equalTo: glyph.trailingAnchor, constant: 10),
+            field.trailingAnchor.constraint(equalTo: material.trailingAnchor, constant: -18),
+            field.topAnchor.constraint(equalTo: material.topAnchor, constant: 14),
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant: 26),
             separator.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 10),
             separator.leadingAnchor.constraint(equalTo: material.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: material.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: material.leadingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: material.trailingAnchor, constant: -6),
-            scroll.bottomAnchor.constraint(equalTo: hint.topAnchor, constant: -7),
-            hint.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: footerSeparator.topAnchor, constant: -4),
+            footerSeparator.leadingAnchor.constraint(equalTo: material.leadingAnchor),
+            footerSeparator.trailingAnchor.constraint(equalTo: material.trailingAnchor),
+            footerSeparator.bottomAnchor.constraint(equalTo: hint.topAnchor, constant: -8),
+            hint.leadingAnchor.constraint(equalTo: glyph.leadingAnchor),
             hint.bottomAnchor.constraint(equalTo: material.bottomAnchor, constant: -10),
             empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
@@ -233,6 +255,10 @@ private final class PaletteRow: NSTableCellView {
         name.font = .systemFont(ofSize: 14)
         detail.font = .systemFont(ofSize: 11)
         key.font = .systemFont(ofSize: 13, weight: .medium)
+        key.setContentCompressionResistancePriority(.required, for: .horizontal)
+        key.setContentHuggingPriority(.required, for: .horizontal)
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        icon.imageScaling = .scaleProportionallyDown
         for label in [name, detail] {
             label.lineBreakMode = .byTruncatingTail
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -249,6 +275,7 @@ private final class PaletteRow: NSTableCellView {
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             icon.widthAnchor.constraint(equalToConstant: 22),
+            icon.heightAnchor.constraint(equalToConstant: 22),
             labels.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
             labels.trailingAnchor.constraint(lessThanOrEqualTo: key.leadingAnchor, constant: -12),
             key.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),

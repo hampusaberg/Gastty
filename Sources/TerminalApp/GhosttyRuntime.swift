@@ -22,9 +22,12 @@ final class GhosttyRuntime {
 
     let app: ghostty_app_t?
     private(set) var config: ghostty_config_t?
+    @MainActor private(set) var previewingOpacity = false
     private var showsAgentIcons = SettingsStore.shared.settings.agentIcons
     private var scheme: ghostty_color_scheme_e?
     private(set) var background: ghostty_config_color_s?
+    private(set) var foreground: ghostty_config_color_s?
+    private(set) var paneDim = PaneDimStyle()
 
     private var liveSurfaces: NSHashTable<SurfaceHostView> = NSHashTable.weakObjects()
 
@@ -64,10 +67,8 @@ final class GhosttyRuntime {
         runtime.action_cb = { _, target, action in
             if target.tag == GHOSTTY_TARGET_APP, action.tag == GHOSTTY_ACTION_CONFIG_CHANGE,
                let applied = action.action.config_change.config {
-                var color = ghostty_config_color_s()
-                if ghostty_config_get(applied, &color, "background", 10) {
-                    GhosttyRuntime.shared.background = color
-                }
+                GhosttyRuntime.shared.readColors(applied)
+                GhosttyRuntime.shared.paneDim = GhosttyRuntime.paneDimStyle(applied)
                 return true
             }
             if action.tag == GHOSTTY_ACTION_RELOAD_CONFIG {
@@ -294,8 +295,35 @@ final class GhosttyRuntime {
             ghostty_app_new(rtPtr, cfg)
         }
         MainActor.assumeIsolated { applyInputSettings(cfg) }
+        readColors(cfg)
+        paneDim = Self.paneDimStyle(cfg)
+    }
+
+    private func readColors(_ config: ghostty_config_t) {
         var color = ghostty_config_color_s()
-        if ghostty_config_get(cfg, &color, "background", 10) { background = color }
+        if ghostty_config_get(config, &color, "background", 10) { background = color }
+        if ghostty_config_get(config, &color, "foreground", 10) { foreground = color }
+    }
+
+    @MainActor func terminalFont(size: CGFloat) -> NSFont? {
+        guard let surface = liveSurfaces.allObjects.lazy.compactMap(\.surface).first,
+              let raw = ghostty_surface_quicklook_font(surface) else { return nil }
+        let font = Unmanaged<CTFont>.fromOpaque(raw).takeRetainedValue()
+        return CTFontCreateCopyWithAttributes(font, size, nil, nil) as NSFont
+    }
+
+    private static func paneDimStyle(_ config: ghostty_config_t) -> PaneDimStyle {
+        var style = PaneDimStyle()
+        var opacity = PaneDimStyle.defaultOpacity
+        let opacityKey = "unfocused-split-opacity"
+        if ghostty_config_get(config, &opacity, opacityKey, UInt(opacityKey.utf8.count)) { style.opacity = opacity }
+        var color = ghostty_config_color_s()
+        let fillKey = "unfocused-split-fill"
+        if ghostty_config_get(config, &color, fillKey, UInt(fillKey.utf8.count))
+            || ghostty_config_get(config, &color, "background", 10) {
+            style.fill = SIMD3(Double(color.r), Double(color.g), Double(color.b)) / 255
+        }
+        return style
     }
 
     deinit {
@@ -564,9 +592,26 @@ extension GhosttyRuntime {
         }
     }
 
+    func beginOpacityPreview() {
+        guard !previewingOpacity, let app, let config,
+              let path = Bundle.main.path(forResource: "opacity-preview", ofType: "conf"),
+              let preview = ghostty_config_clone(config) else { return }
+        defer { ghostty_config_free(preview) }
+        ghostty_config_load_file(preview, path)
+        ghostty_app_update_config(app, preview)
+        previewingOpacity = true
+    }
+
+    func cancelOpacityPreview() {
+        guard previewingOpacity, let app, let config else { return }
+        ghostty_app_update_config(app, config)
+        previewingOpacity = false
+    }
+
     func reloadConfig() {
         guard let app else { return }
         guard let newConfig = Self.buildConfig() else { return }
+        previewingOpacity = false
         ghostty_app_update_config(app, newConfig)
         applyInputSettings(newConfig)
         let icons = SettingsStore.shared.settings.agentIcons

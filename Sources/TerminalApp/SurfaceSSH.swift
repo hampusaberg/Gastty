@@ -143,8 +143,9 @@ extension SurfaceHostView {
         guard enabled != showsBroadcast else { return }
         showsBroadcast = enabled
         layer?.borderWidth = enabled ? 3 : 0
-        positionProgressBar()
         refreshOverlayColors()
+        renderPaneCue()
+        positionProgressBar()
     }
 }
 

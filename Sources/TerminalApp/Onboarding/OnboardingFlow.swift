@@ -24,7 +24,9 @@ final class OnboardingFlow {
     var density: SidebarRowDensity { draftDensity ?? store.settings.sidebarRowDensity }
     var theme: String
     var opacity: Double
-    var blur: AppSettings.BlurLevel
+    var blurRadius: Int {
+        didSet { opacity = AppSettings.opacity(opacity, enablingBlur: blurRadius > 0 && blurRadius != oldValue) }
+    }
 
     init(store: SettingsStore, registry: ShortcutRegistry, dark: Bool,
          preview: @escaping (LayoutPreference, SidebarRowDensity) -> Void) {
@@ -35,8 +37,8 @@ final class OnboardingFlow {
         self.saved = saved
         themeKey = saved.matchesSystemAppearance ? (dark ? \.darkTheme : \.lightTheme) : \.theme
         theme = saved[keyPath: themeKey]
-        opacity = saved.hasCompletedOnboarding ? saved.backgroundOpacity : 0.2
-        blur = saved.hasCompletedOnboarding ? saved.blurLevel : .light
+        opacity = saved.windowOpacity
+        blurRadius = saved.backgroundBlurRadius
     }
 
     var firstRun: Bool { !saved.hasCompletedOnboarding }
@@ -55,6 +57,11 @@ final class OnboardingFlow {
         preview(layout, density)
     }
 
+    func chooseTranslucent() {
+        opacity = AppSettings.blurOpacity
+        blurRadius = AppSettings.translucentBlurRadius
+    }
+
     func navigate(_ action: Action) {
         guard !finished else { return }
         switch action {
@@ -70,8 +77,8 @@ final class OnboardingFlow {
                     $0.tabLayout = layout
                     $0.sidebarRowDensity = density
                     if theme != saved[keyPath: themeKey] { $0[keyPath: themeKey] = theme }
-                    if opacity != saved.backgroundOpacity { $0.backgroundOpacity = opacity }
-                    if blur != saved.blurLevel { $0.blurLevel = blur }
+                    if opacity != saved.windowOpacity { $0.windowOpacity = opacity }
+                    if blurRadius != saved.backgroundBlurRadius { $0.backgroundBlurRadius = blurRadius }
                     $0.hasCompletedOnboarding = true
                 }
             }

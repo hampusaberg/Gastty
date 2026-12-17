@@ -42,8 +42,45 @@ final class ModelTests: XCTestCase {
         let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
         XCTAssertEqual(settings.cursorStyle, .bar)
         XCTAssertTrue(settings.hasCompletedOnboarding)
-        XCTAssertEqual(settings.backgroundOpacity, 0.2)
+        XCTAssertEqual(settings.windowOpacity, 0.2)
         XCTAssertTrue(settings.renderConfigFile().contains("font-size = 32\n"))
+    }
+
+    func testLegacyOpacityMigratesToTheSameLookOnce() throws {
+        let expected: [(legacy: Double, migrated: Double)] = [
+            (1, 1), (0.9, 1), (0.8, 0.95), (0.7, 0.9), (0.5, 0.75), (0.3, 0.5), (0.2, 0.35), (0.1, 0.2), (-3, 0.2), (4, 1),
+        ]
+        for (legacy, migrated) in expected {
+            let json = #"{"backgroundOpacity":\#(legacy)}"#
+            let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+            XCTAssertEqual(settings.windowOpacity, migrated, accuracy: 1e-9, "legacy \(legacy)")
+            let saved = try JSONEncoder().encode(settings)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+            XCTAssertNil(object["backgroundOpacity"])
+            let reloaded = try JSONDecoder().decode(AppSettings.self, from: saved)
+            XCTAssertEqual(reloaded.windowOpacity, migrated, accuracy: 1e-9)
+        }
+        let both = #"{"backgroundOpacity":0.5,"windowOpacity":0.6}"#
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: Data(both.utf8)).windowOpacity, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(AppSettings().windowOpacity, 1)
+    }
+
+    func testOpacitySnapsToFivePercentStepsWithinRange() throws {
+        XCTAssertEqual(AppSettings.snappedOpacity(0.83), 0.85, accuracy: 1e-9)
+        XCTAssertEqual(AppSettings.snappedOpacity(0.81), 0.8, accuracy: 1e-9)
+        XCTAssertEqual(AppSettings.snappedOpacity(0.1), 0.2)
+        XCTAssertEqual(AppSettings.snappedOpacity(1.7), 1)
+        XCTAssertEqual(AppSettings.snappedOpacity(.nan), 1)
+        let json = #"{"windowOpacity":0.42}"#
+        var settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(settings.windowOpacity, 0.4)
+        for percent in stride(from: 20, through: 100, by: 5) {
+            let value = Double(percent) / 100
+            XCTAssertEqual(AppSettings.snappedOpacity(value), value)
+        }
+        settings.windowOpacity = 0.54
+        XCTAssertEqual(settings.windowOpacity, 0.55)
+        XCTAssertTrue(settings.renderConfigFile().contains("background-opacity = 0.55\n"))
     }
 
     func testConnectionRoundTrip() throws {
@@ -174,11 +211,70 @@ extension ModelTests {
 
     func testGeneratedSettingsOverrideInheritedBlur() {
         var settings = AppSettings()
-        for level in AppSettings.BlurLevel.allCases {
-            settings.blurLevel = level
-            let expected = level == .off ? "false" : "true"
-            XCTAssertTrue(settings.renderConfigFile().contains("background-blur = \(expected)\n"))
+        XCTAssertEqual(settings.backgroundBlurRadius, 0)
+        for (radius, value) in [(0, "false"), (1, "1"), (20, "20"), (55, "55"), (64, "64")] {
+            settings.backgroundBlurRadius = radius
+            XCTAssertTrue(settings.renderConfigFile().contains("background-blur = \(value)\n"))
         }
+    }
+
+    func testLegacyBlurLevelsMigrateToRadii() throws {
+        for (level, expected) in [("off", 0), ("light", 10), ("medium", 20), ("strong", 40), ("future", 0)] {
+            let json = #"{"blurLevel":"\#(level)"}"#
+            let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+            XCTAssertEqual(settings.backgroundBlurRadius, expected, level)
+            let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any]
+            XCTAssertNil(saved?["blurLevel"])
+            XCTAssertEqual(saved?["backgroundBlurRadius"] as? Int, expected)
+        }
+    }
+
+    func testBooleanBlurMigratesBeforeLegacyLevel() throws {
+        for (enabled, expected) in [(true, 20), (false, 0)] {
+            let json = #"{"blurLevel":"strong","backgroundBlur":\#(enabled)}"#
+            let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+            XCTAssertEqual(settings.backgroundBlurRadius, expected)
+            let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any]
+            XCTAssertNil(saved?["backgroundBlur"])
+            XCTAssertEqual(saved?["backgroundBlurRadius"] as? Int, expected)
+        }
+    }
+
+    func testBlurRadiusTakesPriorityAndStaysInRange() throws {
+        for (radius, expected) in [(-1, 0), (0, 0), (55, 55), (64, 64), (999, 64)] {
+            let json = #"{"backgroundBlurRadius":\#(radius),"backgroundBlur":true,"blurLevel":"strong"}"#
+            let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+            XCTAssertEqual(settings.backgroundBlurRadius, expected)
+            XCTAssertEqual(settings.windowOpacity, 1)
+            let data = try JSONEncoder().encode(settings)
+            XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: data), settings)
+        }
+    }
+
+    func testFullScreenAndAccessibilityForceAnOpaqueBackdrop() {
+        let normal = WindowBackdrop(opacity: 0.55, blurRadius: 55, fullScreen: false, reduceTransparency: false, increaseContrast: false)
+        XCTAssertEqual(normal.opacity, 0.55)
+        XCTAssertEqual(normal.blurRadius, 55)
+        XCTAssertTrue(normal.translucent)
+        let clear = WindowBackdrop(opacity: 0.2, blurRadius: 0, fullScreen: false, reduceTransparency: false, increaseContrast: false)
+        XCTAssertTrue(clear.translucent)
+        XCTAssertEqual(clear.blurRadius, 0)
+        for (fullScreen, reduce, contrast) in [(true, false, false), (false, true, false), (false, false, true)] {
+            let forced = WindowBackdrop(opacity: 0.55, blurRadius: 55, fullScreen: fullScreen,
+                                        reduceTransparency: reduce, increaseContrast: contrast)
+            XCTAssertEqual(forced.opacity, 1)
+            XCTAssertFalse(forced.translucent)
+            XCTAssertEqual(forced.blurRadius, 0)
+        }
+        let opaque = WindowBackdrop(opacity: 1, blurRadius: 55, fullScreen: false, reduceTransparency: false, increaseContrast: false)
+        XCTAssertFalse(opaque.translucent)
+        XCTAssertEqual(opaque.blurRadius, 0)
+    }
+
+    func testEnablingBlurAtFullOpacityMovesToEightyFivePercent() {
+        XCTAssertEqual(AppSettings.opacity(1, enablingBlur: true), 0.85)
+        XCTAssertEqual(AppSettings.opacity(0.7, enablingBlur: true), 0.7)
+        XCTAssertEqual(AppSettings.opacity(1, enablingBlur: false), 1)
     }
 }
 

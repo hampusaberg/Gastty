@@ -258,6 +258,11 @@ final class QuickTerminalGrip: NSView {
     private var area: NSRect?
     private var offset: CGFloat = 0
 
+    func applyChromeColor(_ color: NSColor) {
+        wantsLayer = true
+        layer?.backgroundColor = color.cgColor
+    }
+
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .resizeUpDown)
     }

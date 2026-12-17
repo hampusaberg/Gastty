@@ -154,20 +154,46 @@ struct Smoke {
         waitForWindow { window.isKeyWindow && host.presentation?.isFocused == true }
 
         var settings = AppSettings()
-        precondition(window.isOpaque)
-        settings.backgroundOpacity = 0.8
+        precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1)
+        settings.windowOpacity = 0.8
         wc.applySettings(settings)
-        precondition(!window.isOpaque)
-        settings.backgroundOpacity = 1
+        precondition(!window.isOpaque && window.backgroundColor.alphaComponent < 0.01)
+        precondition(abs(bar.layer!.backgroundColor!.alpha - 0.8) < 0.001)
+        settings.windowOpacity = 1
         wc.applySettings(settings)
-        precondition(window.isOpaque)
+        precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1)
+        precondition(bar.layer!.backgroundColor!.alpha == 1)
         precondition(!window.contentView!.subviews.contains { $0 is SearchBar })
-        settings.blurLevel = .light
-        wc.applySettings(settings)
-        precondition(!window.isOpaque && window.contentView!.subviews.first is NSVisualEffectView)
-        settings.blurLevel = .off
+        settings.backgroundBlurRadius = 55
         wc.applySettings(settings)
         precondition(window.isOpaque && !window.contentView!.subviews.contains { $0 is NSVisualEffectView })
+        settings.windowOpacity = AppSettings.opacity(settings.windowOpacity, enablingBlur: true)
+        wc.applySettings(settings)
+        precondition(!window.isOpaque && settings.windowOpacity == 0.85)
+        precondition(!window.contentView!.subviews.contains { $0 is NSVisualEffectView })
+        let accessibility = NSWorkspace.shared
+        if !accessibility.accessibilityDisplayShouldReduceTransparency && !accessibility.accessibilityDisplayShouldIncreaseContrast {
+            precondition(wc.backdrop.translucent && wc.backdrop.blurRadius == 55)
+            wc.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification, object: window))
+            precondition(window.isOpaque && window.backgroundColor.alphaComponent == 1 && wc.backdrop.blurRadius == 0)
+            precondition(bar.layer!.backgroundColor!.alpha == 1)
+            wc.windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification, object: window))
+            precondition(!window.isOpaque && abs(bar.layer!.backgroundColor!.alpha - 0.85) < 0.001)
+            precondition(wc.backdrop.blurRadius == 55)
+            let saved = SettingsStore.shared.settings
+            GhosttyRuntime.shared.beginOpacityPreview()
+            precondition(GhosttyRuntime.shared.previewingOpacity)
+            wc.previewBackdrop(opacity: 0.55, blurRadius: 55)
+            precondition(window.alphaValue == 1 && abs(bar.layer!.backgroundColor!.alpha - 0.55) < 0.001)
+            wc.previewBackdrop(opacity: 0.55, blurRadius: 0)
+            precondition(wc.backdrop.blurRadius == 0 && wc.backdrop.opacity == 0.55)
+            precondition(SettingsStore.shared.settings == saved)
+            GhosttyRuntime.shared.cancelOpacityPreview()
+        }
+        settings.backgroundBlurRadius = 0
+        settings.windowOpacity = 1
+        wc.applySettings(settings)
+        precondition(window.isOpaque)
         print("Window opacity follows opacity and blur reloads")
 
         window.miniaturize(nil)
@@ -339,7 +365,15 @@ struct Smoke {
             waitForWindow { !bar.isVertical }
             click("Sidebar")
             click("Continue")
-            precondition(descendants(content).contains { $0 is NSSlider })
+            let tourSliders = descendants(content).compactMap { $0 as? NSSlider }
+            let tourSlider = tourSliders.first { $0.identifier?.rawValue == "opacitySlider" }!
+            let tourBlur = tourSliders.first { $0.identifier?.rawValue == "blurSlider" }!
+            precondition(abs(tourSlider.doubleValue - saved.windowOpacity) < 0.001 && tourBlur.integerValue == saved.backgroundBlurRadius)
+            precondition(tourSlider.minValue == 0.2 && tourSlider.numberOfTickMarks == 17 && tourSlider.allowsTickMarkValuesOnly)
+            precondition(tourBlur.minValue == 0 && tourBlur.maxValue == 64 && tourBlur.allowsTickMarkValuesOnly)
+            click("Try translucent")
+            precondition(abs(tourSlider.doubleValue - 0.85) < 0.001 && tourBlur.integerValue == 20)
+            precondition(SettingsStore.shared.settings == saved)
             click("Continue")
             let demos = descendants(content).compactMap { $0 as? TourIllustration }
             precondition(demos.count == 3 && demos.allSatisfy { !$0.visibleRect.isEmpty })
@@ -366,6 +400,15 @@ struct Smoke {
             let palette = delegate.palette!
             waitForWindow { palette.isKeyWindow && palette.firstResponder is NSTextView }
             precondition(palette.parent === window && host.presentation?.isFocused == false)
+            let paletteContent = palette.contentView!
+            paletteContent.layoutSubtreeIfNeeded()
+            precondition(!descendants(paletteContent).contains { $0 is NSSearchField })
+            let editor = palette.firstResponder as! NSTextView
+            let glyph = descendants(paletteContent).compactMap { $0 as? NSImageView }.first { $0.superview === paletteContent }!
+            let editorClip = editor.superview!
+            let editorFrame = editorClip.convert(editorClip.bounds, to: paletteContent)
+            precondition(editorFrame.minX >= glyph.frame.maxX && paletteContent.bounds.contains(editorFrame),
+                         "Palette editor \(editorFrame), glyph \(glyph.frame), content \(paletteContent.bounds)")
             precondition(delegate.focusedTerminalWindow === window)
             precondition(!palette.hidesOnDeactivate && palette.collectionBehavior.contains(.fullScreenAuxiliary))
             delegate.showCommandPalette(nil)
@@ -382,7 +425,7 @@ struct Smoke {
             precondition(footer.title.contains("⇧⌘P"))
             precondition(app.sendAction(footer.action!, to: footer.target, from: footer))
             waitForWindow { palette.isKeyWindow && palette.parent === window }
-            let search = descendants(palette.contentView!).compactMap { $0 as? NSSearchField }.first!
+            let search = descendants(palette.contentView!).compactMap { $0 as? NSTextField }.first { $0.isEditable }!
             search.stringValue = "> Focus Tabs"
             palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
             palette.runSelected()
@@ -408,6 +451,9 @@ struct Smoke {
             precondition(!quick.tabBar.isVertical && quick.tabBar.frame.height == TerminalLayout.stripHeight)
             let grip = panel.contentView!.subviews.compactMap { $0 as? QuickTerminalGrip }.first!
             precondition(quick.tabBar.superview!.frame.minY == grip.frame.maxY)
+            quick.previewBackdrop(opacity: 0.55, blurRadius: 55)
+            precondition(quick.backdrop.opacity == 0.55 && quick.backdrop.blurRadius == 55 && panel.alphaValue == 1)
+            quick.applySettings(SettingsStore.shared.settings)
             let original = shell.surface!
             let calls = shell.presentationCalls.visibility
             delegate.toggleQuickTerminal(nil)
@@ -431,7 +477,7 @@ struct Smoke {
             precondition(quick.tabBar.activeSession?.activeSurface === shell)
             GhosttyRuntime.shared.handleSurfaceClose(quick.tabBar.sessions[1].activeSurface)
             precondition(quick.sessionCount == 1)
-            let field = descendants(palette.contentView!).compactMap { $0 as? NSSearchField }.first!
+            let field = descendants(palette.contentView!).compactMap { $0 as? NSTextField }.first { $0.isEditable }!
             field.stringValue = "> Split Right"
             palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
             palette.runSelected()
@@ -614,12 +660,55 @@ struct Smoke {
             }
             tabs.togglePin(prod)
             precondition(!prod.pinned && prod.toPersisted().tabColor == .red)
+            let savedSettings = SettingsStore.shared.settings
+            let preferences = SettingsWindowController()
+            let controls = descendants(preferences.window!.contentView!)
+            let sliders = controls.compactMap { $0 as? NSSlider }
+            let opacity = sliders.first { $0.identifier?.rawValue == "opacitySlider" }!
+            let blur = sliders.first { $0.identifier?.rawValue == "blurSlider" }!
+            precondition(opacity.minValue == 0.2 && opacity.maxValue == 1 && opacity.numberOfTickMarks == 17)
+            precondition(blur.minValue == 0 && blur.maxValue == 64 && blur.numberOfTickMarks == 65)
+            precondition(blur.isContinuous && opacity.isContinuous)
+            let values = controls.compactMap { $0 as? NSTextField }
+            let opacityValue = values.first { $0.identifier?.rawValue == "opacityValue" }!
+            let blurValue = values.first { $0.identifier?.rawValue == "blurValue" }!
+            precondition(blurValue.stringValue == "Off" && opacityValue.stringValue == "100%")
+            blur.integerValue = 55
+            blur.sendAction(blur.action, to: blur.target)
+            precondition(SettingsStore.shared.settings.backgroundBlurRadius == 55 && SettingsStore.shared.settings.windowOpacity == 0.85)
+            precondition(blurValue.stringValue == "55" && opacityValue.stringValue == "85%")
+            opacity.doubleValue = 0.55
+            opacity.sendAction(opacity.action, to: opacity.target)
+            precondition(SettingsStore.shared.settings.windowOpacity == 0.55)
+            blur.integerValue = 0
+            blur.sendAction(blur.action, to: blur.target)
+            precondition(SettingsStore.shared.settings.backgroundBlurRadius == 0 && SettingsStore.shared.settings.windowOpacity == 0.55)
+            precondition(blurValue.stringValue == "Off" && opacityValue.stringValue == "55%")
+            SettingsStore.shared.update { $0 = savedSettings }
+            let fonts = preferences.fontPopup
+            precondition(fonts.titleOfSelectedItem == MonospaceFonts.builtInTitle
+                         && fonts.selectedItem?.representedObject as? String == "")
+            preferences.menuNeedsUpdate(fonts.menu!)
+            precondition(fonts.itemArray.contains { $0.title == "Menlo" }
+                         && !fonts.itemArray.contains { $0.title == "Helvetica" }
+                         && fonts.indexOfSelectedItem == 0)
+            precondition(preferences.fontPreview.label.stringValue == FontPreviewView.sample)
+            SettingsStore.shared.update { $0.fontFamily = "Gastty Missing Mono"; $0.fontSize = 13.5; $0.fontThicken = true }
+            precondition(SettingsStore.shared.settings.renderConfigFile().contains("font-size = 13.5\nfont-thicken = true\n"))
+            let missing = SettingsWindowController()
+            precondition(missing.fontPopup.titleOfSelectedItem == "Gastty Missing Mono (not installed)")
+            missing.close()
+            SettingsStore.shared.update { $0 = savedSettings }
+            print("Font picker lists monospace families, keeps a missing family and writes half-point sizes")
             if output != nil {
-                let preferences = SettingsWindowController()
                 preferences.showWindow(nil)
                 screenshot(preferences.window!, name: "settings")
-                preferences.close()
+                let grid = preferences.fontPreview.superview!
+                grid.superview!.layoutSubtreeIfNeeded()
+                precondition(grid.frame.minY >= 0, "Appearance settings overflow the window")
+                screenshot(preferences.window!, name: "fonts-settings")
             }
+            preferences.close()
             if output != nil {
                 func closeSession(_ session: Session) {
                     for leaf in session.rootNode.allLeaves() { demo.handleSurfaceClose(leaf) }
@@ -648,11 +737,24 @@ struct Smoke {
                 let right = states.activeSurface
                 precondition(right !== left)
                 waitForWindow(demo) { right.workingDirectory != nil }
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                precondition(right.paneCue == .active && left.paneCue == .inactive)
+                captureBoth("splits")
+                GhosttyRuntime.shared.performSplit(from: right, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
+                let lower = states.activeSurface
+                waitForWindow(demo) { lower.workingDirectory != nil }
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                precondition(lower.paneCue == .active && right.paneCue == .inactive && left.paneCue == .inactive)
+                captureBoth("splits-3")
+                demo.handleSurfaceClose(lower)
+                demoWindow.makeFirstResponder(right)
+                precondition(states.rootNode.allLeaves().count == 2 && states.activeSurface === right)
                 enter("printf '\\033]9;4;1;40\\007'", on: left)
                 waitForWindow(demo) { left.progressBar?.progress?.percent == 40 }
                 states.broadcasting = true
                 demoWindow.contentView!.layoutSubtreeIfNeeded()
                 precondition(left.progressBar!.frame.maxY == left.bounds.maxY - 3)
+                precondition(right.paneCue == .active && right.paneCueInset == 0 && left.cueView?.isHidden == false)
                 captureBoth("broadcast-progress")
                 right.showDisconnected(status: 255)
                 precondition(!states.broadcasting)
@@ -679,6 +781,58 @@ struct Smoke {
                 closeSession(states)
                 tabs.setActive(session: previous)
                 precondition(tabs.activeSession === previous)
+                func captureOpacity(_ value: Double, blurRadius: Int = 0, name: String) {
+                    SettingsStore.shared.update {
+                        $0.windowOpacity = value
+                        $0.backgroundBlurRadius = blurRadius
+                    }
+                    GhosttyRuntime.shared.reloadConfig()
+                    demo.applySettings(SettingsStore.shared.settings)
+                    demoWindow.contentView!.layoutSubtreeIfNeeded()
+                    screenshot(demoWindow, name: name)
+                }
+                GhosttyRuntime.shared.applyAppearance(NSAppearance(named: .darkAqua)!)
+                captureOpacity(0.55, blurRadius: 55, name: "opacity-55-blur-55-dark")
+                captureOpacity(0.55, name: "opacity-55-dark")
+                captureOpacity(0.85, blurRadius: 20, name: "opacity-85-blur-dark")
+                captureOpacity(0.85, name: "opacity-85-dark")
+                precondition(!demoWindow.isOpaque && abs(tabs.layer!.backgroundColor!.alpha - 0.85) < 0.001)
+                demoWindow.toggleFullScreen(nil)
+                let fullScreenDeadline = Date().addingTimeInterval(8)
+                while !demoWindow.styleMask.contains(.fullScreen) && Date() < fullScreenDeadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                }
+                if demoWindow.styleMask.contains(.fullScreen) {
+                    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+                    precondition(demoWindow.isOpaque && demoWindow.backgroundColor.alphaComponent == 1)
+                    screenshot(demoWindow, name: "fullscreen-opaque")
+                    demoWindow.toggleFullScreen(nil)
+                    let exitDeadline = Date().addingTimeInterval(8)
+                    while demoWindow.styleMask.contains(.fullScreen) && Date() < exitDeadline {
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                    }
+                    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+                } else {
+                    print("Full screen capture skipped")
+                }
+                captureOpacity(1, name: "opacity-100-dark")
+                precondition(demoWindow.isOpaque)
+                for mode in [NSAppearance.Name.aqua, .darkAqua] {
+                    GhosttyRuntime.shared.applyAppearance(NSAppearance(named: mode)!)
+                    demo.applySettings(SettingsStore.shared.settings)
+                    let suffix = mode == .aqua ? "-light" : "-dark"
+                    demoWindow.makeKeyAndOrderFront(nil)
+                    demoWindow.makeFirstResponder(previous.activeSurface)
+                    waitForWindow(demo) { demoWindow.isKeyWindow }
+                    delegate.showCommandPalette(nil)
+                    let palette = delegate.palette!
+                    waitForWindow(demo) { palette.isKeyWindow && palette.firstResponder is NSTextView }
+                    screenshot(palette, name: "palette" + suffix)
+                    let editor = palette.firstResponder as! NSTextView
+                    editor.insertText("split", replacementRange: NSRange(location: NSNotFound, length: 0))
+                    screenshot(palette, name: "palette-typed" + suffix)
+                    palette.dismiss()
+                }
             }
             let configDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("config/ghostty")
             precondition(env["XDG_CONFIG_HOME"] == NSHomeDirectory() + "/config")
@@ -930,13 +1084,36 @@ struct Smoke {
 
         window.makeKeyAndOrderFront(nil)
         waitForWindow { window.isKeyWindow && host.presentation?.isFocused == true }
+        let closeItem = menu.first { $0.identifier?.rawValue == "closeActive" }!
+        func closeTitle() -> String {
+            closeItem.menu!.update()
+            return closeItem.title
+        }
+        precondition(bar.sessions.count == 1 && closeTitle() == "Close Window")
+        let spare = wc.addNewSession(title: "Spare")
+        precondition(closeTitle() == "Close Tab")
+        bar.remove(session: spare)
+        bar.setActive(session: session)
+        waitForWindow { window.firstResponder === host && host.presentation?.isFocused == true }
+        precondition(closeTitle() == "Close Window" && ShortcutRegistry.shared.entry(for: "closeActive")?.menuTitle == "Close")
         let beforeSplit = host.presentationCalls
         GhosttyRuntime.shared.performSplit(from: host, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT)
         let second = session.activeSurface
+        precondition(closeTitle() == "Close Pane")
+        precondition(PaletteSources.items(for: second, windows: [wc]).contains { $0.id == "command:closeActive" && $0.title == "Close Pane" })
         precondition(second !== host)
         precondition(host.presentationCalls == (beforeSplit.focus + 1, beforeSplit.visibility))
         precondition(second.presentationCalls == (1, 0), "New split should register focus once")
         window.contentView!.layoutSubtreeIfNeeded()
+        precondition(second.paneCue == .active && host.paneCue == .inactive)
+        let ring = second.cueView!, shade = host.cueView!
+        precondition(!ring.isHidden && ring.frame == second.bounds && ring.layer!.backgroundColor == nil)
+        precondition(ring.layer!.borderWidth == PaneDimStyle.ringWidth(
+            increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast))
+        precondition(!shade.isHidden && shade.frame == host.bounds && shade.layer!.borderWidth == 0)
+        precondition(abs(shade.layer!.backgroundColor!.alpha - GhosttyRuntime.shared.paneDim.overlayAlpha) < 0.01)
+        precondition(second.subviews.first === ring && ring.hitTest(NSPoint(x: 10, y: 10)) == nil)
+        precondition(PaneDimStyle.defaultOpacity == GhosttyRuntime.shared.paneDim.opacity)
         let originalViews = session.rootNode.allLeaves()
         let originalParent = host.superview
         let originalTab = tabs().first!
@@ -1223,6 +1400,7 @@ struct Smoke {
         precondition(ghostty_surface_binding_action(third.surface!, toggle, UInt(toggle.utf8.count)))
         waitForWindow { session.isZoomed && second.window == nil && second.progressBar?.progress?.percent == 25 }
         precondition(second.presentation?.isVisible == false)
+        precondition(third.paneCue == .none && third.cueView?.isHidden != false && third.paneCueInset == 0)
         wc.handleSurfaceClose(third)
         precondition(!session.isZoomed && session.activeSurface === host)
         window.makeFirstResponder(second)
@@ -1231,7 +1409,9 @@ struct Smoke {
         sendCommand("printf '\\033]9;4;1;50\\007'", to: second)
         waitForWindow { second.progressBar?.progress?.percent == 50 }
         window.contentView!.layoutSubtreeIfNeeded()
-        precondition(second.progressBar!.frame.height == 2 && second.progressBar!.frame.maxY == second.bounds.maxY)
+        precondition(second.paneCue == .active && second.paneCueInset > 0)
+        precondition(second.progressBar!.frame.height == 2
+                     && second.progressBar!.frame.maxY == second.bounds.maxY - second.paneCueInset)
         sendCommand("printf '\\033]9;4;0\\007'", to: second)
         waitForWindow { second.progressBar == nil }
         sendCommand("sleep 0.2 && printf '\\007'", to: second)

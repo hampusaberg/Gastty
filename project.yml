@@ -54,9 +54,13 @@ targets:
       - path: Sources/Auth
       - path: Resources/YubiKit-LICENSE.txt
         buildPhase: resources
+      - path: Resources/Fonts-LICENSE.txt
+        buildPhase: resources
       - path: Resources/gastty-ssh
         buildPhase: resources
       - path: Resources/default.conf
+        buildPhase: resources
+      - path: Resources/opacity-preview.conf
         buildPhase: resources
       - path: Resources/AppIcon.icns
         buildPhase: resources
@@ -134,6 +138,7 @@ targets:
       - Sources/TerminalApp/PaneBadge.swift
       - Sources/TerminalApp/WakeupCoalescer.swift
       - Sources/TerminalApp/Splits/SplitNode.swift
+      - Sources/TerminalApp/Splits/PaneCue.swift
       - Sources/TerminalApp/TerminalContent.swift
       - Sources/TerminalApp/TabBar/TabState.swift
       - Sources/TerminalApp/TabBar/AgentDetection.swift
@@ -141,10 +146,12 @@ targets:
       - Sources/TerminalApp/TabBar/TabItemView.swift
       - Sources/TerminalApp/TabBar/TabStrip.swift
       - Sources/TerminalApp/Session.swift
+      - Sources/TerminalApp/CloseTarget.swift
       - Sources/TerminalApp/SecureKeyboard.swift
       - Sources/TerminalApp/Settings/ShortcutRegistry.swift
       - Sources/TerminalApp/Settings/ShortcutConflictDetector.swift
       - Sources/TerminalApp/Settings/AppSettings.swift
+      - Sources/TerminalApp/Settings/MonospaceFonts.swift
       - Sources/TerminalApp/Settings/SettingsStore.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
       - Sources/TerminalApp/Onboarding/OnboardingFlow.swift

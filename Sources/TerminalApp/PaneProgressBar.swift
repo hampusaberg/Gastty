@@ -3,7 +3,7 @@ import AppKit
 extension SurfaceHostView {
     func positionProgressBar() {
         guard let progressBar else { return }
-        let inset = layer?.borderWidth ?? 0
+        let inset = max(layer?.borderWidth ?? 0, paneCueInset)
         progressBar.frame = NSRect(x: inset, y: bounds.maxY - inset - 2, width: max(0, bounds.width - 2 * inset), height: 2)
     }
 

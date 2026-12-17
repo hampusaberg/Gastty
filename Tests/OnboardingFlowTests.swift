@@ -163,7 +163,7 @@ final class OnboardingFlowTests: XCTestCase {
     @MainActor
     func testCombinedLayoutAndAppearanceChangesRequireReload() {
         let edits: [(OnboardingFlow) -> Void] = [
-            { $0.theme = "Nord" }, { $0.opacity = 0.6 }, { $0.blur = .strong },
+            { $0.theme = "Nord" }, { $0.opacity = 0.6 }, { $0.blurRadius = 55 },
         ]
         for edit in edits {
             var initial = AppSettings()
@@ -209,8 +209,8 @@ final class OnboardingFlowTests: XCTestCase {
         var settings = AppSettings()
         settings.hasCompletedOnboarding = true
         settings.matchesSystemAppearance = true
-        settings.backgroundOpacity = 0.76
-        settings.blurLevel = .strong
+        settings.windowOpacity = 0.75
+        settings.backgroundBlurRadius = 55
         let store = SettingsStore(inMemory: settings)
         var previews: [LayoutPreference] = []
         let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: false) {
@@ -227,21 +227,51 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testTurningOnBlurAtFullOpacityNudgesTheDraft() {
+        var initial = AppSettings()
+        initial.hasCompletedOnboarding = true
+        let flow = OnboardingFlow(store: SettingsStore(inMemory: initial), registry: ShortcutRegistry(overrides: [:]), dark: true) { _, _ in }
+        XCTAssertEqual(flow.opacity, 1)
+        XCTAssertEqual(flow.blurRadius, 0)
+        flow.blurRadius = 55
+        XCTAssertEqual(flow.opacity, 0.85)
+        flow.opacity = 1
+        flow.blurRadius = 55
+        XCTAssertEqual(flow.opacity, 1)
+        flow.blurRadius = 0
+        XCTAssertEqual(flow.opacity, 1)
+    }
+
+    @MainActor
     func testFirstLaunchPresetsStayInDraftUntilDone() {
         let store = SettingsStore(inMemory: AppSettings())
         let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: false) { _, _ in }
         XCTAssertTrue(flow.firstRun)
         XCTAssertEqual(flow.layout, .top)
         XCTAssertEqual(flow.density, .rich)
-        XCTAssertEqual(flow.opacity, 0.2)
-        XCTAssertEqual(flow.blur, .light)
+        XCTAssertEqual(flow.opacity, 1)
+        XCTAssertEqual(flow.blurRadius, 0)
         for _ in OnboardingFlow.Step.allCases.dropLast() { flow.navigate(.next) }
         XCTAssertEqual(flow.step, .done)
         XCTAssertEqual(store.settings, AppSettings())
         flow.navigate(.next)
-        XCTAssertTrue(store.settings.hasCompletedOnboarding)
-        XCTAssertEqual(store.settings.backgroundOpacity, 0.2)
-        XCTAssertEqual(store.settings.blurLevel, .light)
+        var expected = AppSettings()
+        expected.hasCompletedOnboarding = true
+        XCTAssertEqual(store.settings, expected)
+        XCTAssertEqual(store.settings.windowOpacity, 1)
+        XCTAssertEqual(store.settings.backgroundBlurRadius, 0)
+    }
+
+    @MainActor
+    func testFirstLaunchTranslucentChoiceUsesEightyFivePercentWithBlur() {
+        let store = SettingsStore(inMemory: AppSettings())
+        let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: true) { _, _ in }
+        flow.chooseTranslucent()
+        XCTAssertEqual(flow.blurRadius, 20)
+        XCTAssertEqual(flow.opacity, AppSettings.blurOpacity)
+        for _ in OnboardingFlow.Step.allCases { flow.navigate(.next) }
+        XCTAssertEqual(store.settings.windowOpacity, 0.85)
+        XCTAssertEqual(store.settings.backgroundBlurRadius, 20)
     }
 
     @MainActor
@@ -256,7 +286,7 @@ final class OnboardingFlowTests: XCTestCase {
             $0.tabLayout = .sidebar
             $0.sidebarRowDensity = .minimal
             $0.fontSize = 19
-            $0.backgroundOpacity = 0.67
+            $0.windowOpacity = 0.65
         }
         var expected = store.settings
         expected.darkTheme = "Nord"

@@ -17,6 +17,9 @@ final class SurfaceHostView: NSView {
     var safeToMirror = true
     private(set) var showsBroadcast = false
     func showBroadcast(_ enabled: Bool) { showsBroadcast = enabled }
+    private(set) var paneCue = PaneCue.none
+    var paneTitle: (text: String, sequence: UInt64)?
+    func applyPaneCue(_ cue: PaneCue) { paneCue = cue }
     var commandStatus: CommandStatus?
     var agent: CodingAgent? { didSet { onAgentUpdate?() } }
     var onAgentUpdate: (() -> Void)?
@@ -56,6 +59,63 @@ final class SurfaceHostView: NSView {
 }
 
 final class SessionTests: XCTestCase {
+    @MainActor func testPaneCuesFollowTheActivePaneAndHideForOneOrZoomedPane() throws {
+        let runtime = GhosttyRuntime()
+        let session = Session(runtime: runtime)
+        let first = session.activeSurface
+        XCTAssertEqual(first.paneCue, .none)
+        let second = try XCTUnwrap(session.split(activeFrom: first, direction: .horizontal, placeNewAfter: true, runtime: runtime))
+        XCTAssertEqual([first.paneCue, second.paneCue], [.inactive, .active])
+        let third = try XCTUnwrap(session.split(activeFrom: second, direction: .vertical, placeNewAfter: true, runtime: runtime))
+        XCTAssertEqual([first.paneCue, second.paneCue, third.paneCue], [.inactive, .inactive, .active])
+        XCTAssertTrue(session.focusAdjacentLeaf(forward: true) === first)
+        XCTAssertEqual([first.paneCue, second.paneCue, third.paneCue], [.active, .inactive, .inactive])
+        session.toggleZoom()
+        XCTAssertEqual([first.paneCue, second.paneCue, third.paneCue], [.none, .none, .none])
+        session.toggleZoom()
+        XCTAssertEqual([first.paneCue, second.paneCue, third.paneCue], [.active, .inactive, .inactive])
+        XCTAssertFalse(session.remove(surface: first))
+        XCTAssertEqual([second.paneCue, third.paneCue], [.active, .inactive])
+        XCTAssertFalse(session.remove(surface: third))
+        XCTAssertEqual(second.paneCue, .none)
+    }
+
+    @MainActor func testRestoredSplitsMarkTheFirstPaneActive() throws {
+        let state = PersistedSessionState(title: "Restored", titleLocked: false,
+                                          root: .split(orientation: .horizontal, first: .leaf(workingDirectory: nil),
+                                                       second: .leaf(workingDirectory: nil), ratio: 0.5))
+        let session = Session(runtime: GhosttyRuntime(), restoring: state)
+        XCTAssertEqual(session.rootNode.allLeaves().map(\.paneCue), [.active, .inactive])
+        _ = session.focusAdjacentLeaf(forward: true)
+        XCTAssertEqual(session.title, "Gastty")
+        _ = session.focusAdjacentLeaf(forward: true)
+        XCTAssertEqual(session.title, "Restored")
+    }
+
+    @MainActor func testUntitledSSHSplitUsesConnectionDisplayName() throws {
+        let runtime = GhosttyRuntime()
+        let session = Session(runtime: runtime, title: "Initial")
+        let first = session.activeSurface
+        let connection = SavedConnection(name: "", host: "server", user: "alex")
+        let remote = SurfaceHostView(runtime: runtime, launch: SSHLaunch(connection: connection))
+        _ = try XCTUnwrap(session.split(activeFrom: first, direction: .vertical, placeNewAfter: true, runtime: runtime, adding: remote))
+        XCTAssertEqual(session.title, "alex@server")
+        session.activeSurface = first
+        XCTAssertEqual(session.title, "Initial")
+        session.activeSurface = remote
+        XCTAssertEqual(session.toPersisted().title, "alex@server")
+    }
+
+    func testPaneDimStyleClampsLikeGhostty() {
+        XCTAssertEqual(PaneDimStyle().overlayAlpha, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(PaneDimStyle(opacity: 0.05).overlayAlpha, 0.85, accuracy: 1e-9)
+        XCTAssertEqual(PaneDimStyle(opacity: 1.4).overlayAlpha, 0)
+        XCTAssertEqual(PaneCue(leafCount: 1, zoomed: false, active: true), .none)
+        XCTAssertEqual(PaneCue(leafCount: 2, zoomed: true, active: false), .none)
+        XCTAssertEqual(PaneDimStyle.ringWidth(increaseContrast: false), 1.5)
+        XCTAssertEqual(PaneDimStyle.ringWidth(increaseContrast: true), 2)
+    }
+
     @MainActor func testZoomStopsBroadcastAndRequiresExplicitRestart() throws {
         let runtime = GhosttyRuntime()
         let session = Session(runtime: runtime)
