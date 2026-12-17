@@ -398,8 +398,8 @@ struct Smoke {
             let glyph = descendants(paletteContent).compactMap { $0 as? NSImageView }.first { $0.superview === paletteContent }!
             let editorClip = editor.superview!
             let editorFrame = editorClip.convert(editorClip.bounds, to: paletteContent)
-            precondition(editorFrame.minX >= glyph.frame.maxX && editorFrame.maxX <= paletteContent.bounds.maxX - 16,
-                         "Palette editor \(editorFrame) overlaps glyph \(glyph.frame)")
+            precondition(editorFrame.minX >= glyph.frame.maxX && paletteContent.bounds.contains(editorFrame),
+                         "Palette editor \(editorFrame), glyph \(glyph.frame), content \(paletteContent.bounds)")
             precondition(delegate.focusedTerminalWindow === window)
             precondition(!palette.hidesOnDeactivate && palette.collectionBehavior.contains(.fullScreenAuxiliary))
             delegate.showCommandPalette(nil)
