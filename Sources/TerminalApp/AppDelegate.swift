@@ -12,6 +12,7 @@ import UserNotifications
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
+    private var appearanceObservation: NSKeyValueObservation?
     private var controllers: [TerminalWindowController] = []
     private var connectionsWindow: ConnectionsWindowController?
     private var securityKeysWindow: SecurityKeysWindow?
@@ -69,6 +70,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = makeMainMenu()
         _ = SettingsStore.shared               // generates runtime.conf early
         syncAppFocus()                         // initializes libghostty with runtime.conf
+        GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance)
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                if GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance) {
+                    self?.refreshChrome()
+                }
+            }
+        }
         _ = WorkspaceStore.shared              // bootstrap workspaces + migrate
         _ = ConnectionStore.shared             // loads from active workspace
 
@@ -181,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func syncAppFocus() {
+        SecureKeyboard.shared.update()
         if let app = GhosttyRuntime.shared.app {
             ghostty_app_set_focus(app, NSApp.isActive)
         }
@@ -264,9 +274,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func settingsDidChange(_ note: Notification) {
         GhosttyRuntime.shared.reloadConfig()
+        refreshChrome()
+    }
+
+    private func refreshChrome() {
         for controller in controllers {
             controller.applySettings(SettingsStore.shared.settings)
         }
+        let appearance = controllers.first?.window?.appearance
+        settingsWindow?.window?.appearance = appearance
+        connectionsWindow?.window?.appearance = appearance
+        quickConnectPanel?.refreshAppearance()
     }
 
     @objc private func shortcutsDidChange(_ note: Notification) {
@@ -482,6 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController()
         }
+        settingsWindow?.window?.appearance = currentTerminalController()?.window?.appearance
         settingsWindow?.showWindow(sender)
         settingsWindow?.window?.makeKeyAndOrderFront(sender)
     }
@@ -514,6 +533,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        SecureKeyboard.shared.shutdown()
         ConnectionStore.shared.flushPending()
         // Snapshot tabs / splits / cwds so the next launch can rebuild
         // them. Saved to `state.json` in our App Support folder.
@@ -584,10 +604,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌘1..⌘8 → that tab in the current window. ⌘9 → last tab.
     @objc func selectTab(_ sender: NSMenuItem) {
         guard let controller = currentTerminalController() else { return }
-        if sender.tag == 8 {
-            controller.activateLastTab()
-        } else {
-            controller.activateTab(at: sender.tag)
+        if let index = TabOrder.shortcutIndex(number: sender.tag + 1, count: controller.sessionCount) {
+            controller.activateTab(at: index)
         }
     }
 
@@ -610,6 +628,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             connectionsWindow = ConnectionsWindowController()
         }
         guard let window = connectionsWindow?.window else { return }
+        window.appearance = currentTerminalController()?.window?.appearance
         // Bring the app back into focus first — when triggered from the
         // Quick Connect panel's orderOut, the app may briefly deactivate,
         // and `makeKeyAndOrderFront` alone won't pop the window above
@@ -657,7 +676,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func resetActiveTerminal(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "resetTerminal")
         guard let controller = currentTerminalController(),
-              let surface = controller.tabBar.activeSession?.activeSurface.surface else { return }
+              let host = controller.tabBar.activeSession?.activeSurface,
+              !host.isReadOnly, let surface = host.surface else { return }
         let bytes = "reset\n"
         bytes.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(strlen(ptr)))
@@ -746,6 +766,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                            action: #selector(showSettings(_:)),
                                            keyEquivalent: ",")
         settingsItem.target = self
+        addRegistryItem(to: appMenu, id: "openConfig", action: #selector(openConfig(_:)))
+        addRegistryItem(to: appMenu, id: "reloadConfig", action: #selector(reloadConfig(_:)))
+        appMenu.addItem(.separator())
+        addRegistryItem(to: appMenu, id: "secureKeyboard", action: #selector(toggleSecureKeyboard(_:)))
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Gastty",
                         action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -817,6 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "selectCommandOutput",
                         action: #selector(SurfaceHostView.selectCommandOutput(_:)))
         viewMenu.addItem(.separator())
+        addRegistryItem(to: viewMenu, id: "readOnly", action: #selector(SurfaceHostView.toggleReadOnly(_:)))
         addRegistryItem(to: viewMenu, id: "resetTerminal",
                         action: #selector(resetActiveTerminal(_:)))
 
@@ -854,5 +879,46 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
                                             willPresent notification: UNNotification,
                                             withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
         completion([.banner, .sound])
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    @objc private func openConfig(_ sender: Any?) {
+        conflictDetector.noteActionFired(for: "openConfig")
+        let path = ghostty_config_open_path()
+        defer { ghostty_string_free(path) }
+        guard let bytes = path.ptr, path.len > 0,
+              let value = String(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(path.len)), encoding: .utf8)
+        else { NSSound.beep(); return }
+        let url = URL(fileURLWithPath: value)
+        let workspace = NSWorkspace.shared
+        if let editor = workspace.urlForApplication(toOpen: url)
+            ?? workspace.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
+            workspace.open([url], withApplicationAt: editor, configuration: .init()) { _, error in
+                if let error { DispatchQueue.main.async { NSApp.presentError(error) } }
+            }
+        }
+    }
+
+    @objc private func reloadConfig(_ sender: Any?) {
+        conflictDetector.noteActionFired(for: "reloadConfig")
+        settingsDidChange(Notification(name: SettingsStore.changedNotification))
+    }
+
+    @objc private func toggleSecureKeyboard(_ sender: Any?) {
+        conflictDetector.noteActionFired(for: "secureKeyboard")
+        if !SecureKeyboard.shared.toggle() { NSSound.beep() }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(resetActiveTerminal(_:)) {
+            guard let host = currentTerminalController()?.tabBar.activeSession?.activeSurface else { return false }
+            return host.surface != nil && !host.isReadOnly
+        }
+        if item.action == #selector(toggleSecureKeyboard(_:)) {
+            let keyboard = SecureKeyboard.shared
+            item.state = keyboard.manual ? .on : (keyboard.enabled ? .mixed : .off)
+        }
+        return true
     }
 }

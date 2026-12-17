@@ -50,7 +50,9 @@ Daily-driver feature-complete. The small / medium polish items from the original
 | Feature | Status |
 |---|---|
 | GPU-accelerated terminal (Metal via libghostty) | ✅ |
-| Tabs — rename, drag-reorder, per-tab close, +, ⌘1–⌘9, middle-click close | ✅ |
+| Tabs — rename, pin, tag with a color, drag-reorder, per-tab close, +, ⌘1–⌘9, middle-click close | ✅ |
+| Last-command exit dots and optional coding agent icons for the selected pane in each tab | ✅ |
+| Secure Keyboard Entry and per-pane read-only locks | ✅ |
 | Scrollable tab strip with chevron-left/right buttons when tabs overflow; drag-to-edge auto-scrolls | ✅ |
 | Split panes — ⌘D / ⌘⇧D, ⌘[ / ⌘], click-to-focus | ✅ |
 | Custom split view — 8pt grab area, hover highlight, double-click to equalize, smooth proportional resize | ✅ |
@@ -107,11 +109,15 @@ After a Debug build, run `./scripts/test-ssh-compat/run.sh` with Docker running.
 ### Appearance & settings
 | Feature | Status |
 |---|---|
-| Settings panel — font, size, cursor, opacity, blur | ✅ |
+| Settings panel — font, ligatures, size, cursor, opacity, blur and automatic light/dark theme pairs | ✅ |
 | Theme browser — searchable across **all 512 bundled themes**, with per-row colour preview swatches parsed from the theme file | ✅ |
 | Theme-aware chrome — tab bar, sidebar, and onboarding tint to match the active theme + opacity + blur | ✅ |
 | First-run onboarding — recommended-theme tile picker, opacity + blur preset, keybindings tour | ✅ |
 | Bundled app icon + custom About panel | ✅ |
+
+Choose **Settings → Appearance → Match system appearance** to select a light and a dark theme. A theme in your Ghostty config takes priority. Use **Gastty → Open Ghostty Config…** and **Reload Config** (⇧⌘,) to edit and apply it.
+
+Right-click a tab to pin it or change its color. The saved connection editor also offers a default tab color. **Gastty → Secure Keyboard Entry** enables protection while Gastty is active. **View → Read-Only Pane** blocks input to the selected terminal. See [Appearance, tabs and input](docs/APPEARANCE.md) for indicator meanings, shortcut behavior and detection limits.
 
 ### Lifecycle & UX
 | Feature | Status |

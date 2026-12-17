@@ -126,6 +126,9 @@ targets:
       - Sources/TerminalApp/PaneOutput.swift
       - Sources/TerminalApp/Splits/SplitNode.swift
       - Sources/TerminalApp/TerminalContent.swift
+      - Sources/TerminalApp/TabBar/TabState.swift
+      - Sources/TerminalApp/SecureKeyboard.swift
+      - Sources/TerminalApp/Settings/ShortcutRegistry.swift
       - Sources/TerminalApp/Settings/AppSettings.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
       - Sources/TerminalApp/Persistence

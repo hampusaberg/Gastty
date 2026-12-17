@@ -593,6 +593,7 @@ final class ConnectionEditor: NSObject {
                                               target: nil, action: nil)
     private let jumphostPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private var jumphostPickerRow: NSStackView?
+    private let colorPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let compatibilityPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let credentialPicker = NSPopUpButton(frame: .zero, pullsDown: false)
 
@@ -627,6 +628,14 @@ final class ConnectionEditor: NSObject {
         stack.spacing = 6
 
         Self.row(stack, label: "Name", field: nameField, value: existing?.name ?? "")
+        colorPicker.addItem(withTitle: "None")
+        for color in TabColor.allCases {
+            colorPicker.addItem(withTitle: color.rawValue.capitalized)
+            colorPicker.lastItem?.image = color.swatch
+            colorPicker.lastItem?.representedObject = color
+        }
+        colorPicker.selectItem(withTitle: existing?.tabColor?.rawValue.capitalized ?? "None")
+        Self.popupRow(stack, label: "Tab color", popup: colorPicker)
         Self.row(stack, label: "User", field: userField, value: existing?.user ?? NSUserName())
         Self.row(stack, label: "Host", field: hostField, value: existing?.host ?? "")
         Self.row(stack, label: "Port", field: portField, value: String(existing?.port ?? 22))
@@ -749,6 +758,7 @@ final class ConnectionEditor: NSObject {
         connection.port = port.isEmpty ? 22 : Int(port) ?? 0
         let identity = identityField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         connection.identityFile = identity.isEmpty ? nil : identity
+        connection.tabColor = colorPicker.selectedItem?.representedObject as? TabColor
         connection.compatibility = compatibilityPicker.selectedItem?.representedObject as? SavedConnection.Compatibility
         connection.securityKeyID = securityKeyPicker.selectedItem?.representedObject as? String
         connection.credentialID = credentialPicker.selectedItem?.representedObject as? UUID

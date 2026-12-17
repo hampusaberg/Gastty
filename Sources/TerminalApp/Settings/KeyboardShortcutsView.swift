@@ -92,7 +92,7 @@ final class KeyboardShortcutsView: NSView {
     /// Dictionary scrambles it. Falls back to alphabetical for any
     /// category not in the canonical list.
     private func orderedCategoryList(from keys: any Collection<String>) -> [String] {
-        let canonical = ["Tabs & Windows", "Connections", "View"]
+        let canonical = ["Gastty", "Tabs & Windows", "Connections", "View"]
         var ordered = canonical.filter { keys.contains($0) }
         let extras = Set(keys).subtracting(canonical).sorted()
         ordered.append(contentsOf: extras)
@@ -114,7 +114,9 @@ final class KeyboardShortcutsView: NSView {
 
         let recorder = ShortcutRecorderButton(binding: registry.binding(for: entry.id))
         recorder.onCapture = { [weak self] newBinding in
-            self?.registry.setBinding(newBinding, for: entry.id)
+            guard let self else { return }
+            guard self.canAssign(newBinding, to: entry.id) else { return }
+            self.registry.setBinding(newBinding, for: entry.id)
         }
         recorder.setContentHuggingPriority(.required, for: .horizontal)
         rowButtons[entry.id] = recorder
@@ -167,8 +169,19 @@ final class KeyboardShortcutsView: NSView {
 
     // MARK: Actions
 
+    private func canAssign(_ binding: ShortcutBinding, to id: String) -> Bool {
+        guard let conflict = registry.conflict(for: binding, excluding: id) else { return true }
+        registryChanged()
+        let alert = NSAlert()
+        alert.messageText = "\(binding.displayString) is already assigned to \(conflict.menuTitle)."
+        alert.informativeText = "Clear that shortcut first or choose another combination."
+        if let window { alert.beginSheetModal(for: window) }
+        return false
+    }
+
     @objc private func resetClicked(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue else { return }
+        guard let id = sender.identifier?.rawValue, let entry = registry.entry(for: id),
+              canAssign(entry.default, to: id) else { return }
         registry.resetBinding(for: id)
     }
 
@@ -307,7 +320,7 @@ final class ShortcutRecorderButton: NSButton {
             return
         }
 
-        guard let chars = event.charactersIgnoringModifiers?.lowercased(),
+        guard let chars = ShortcutBinding.key(for: event),
               !chars.isEmpty else {
             return
         }

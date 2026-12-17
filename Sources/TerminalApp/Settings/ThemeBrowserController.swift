@@ -44,9 +44,9 @@ final class ThemeBrowserController: NSWindowController,
     /// the picked theme (empty string = "no theme") or `nil` when the
     /// user cancels.
     static func present(over parent: NSWindow,
-                        current: String,
+                        current: String, allowDefault: Bool = true,
                         completion: @escaping (String?) -> Void) {
-        let controller = ThemeBrowserController(current: current,
+        let controller = ThemeBrowserController(current: current, allowDefault: allowDefault,
                                                 completion: completion)
         if let window = controller.window {
             parent.beginSheet(window) { _ in
@@ -59,7 +59,7 @@ final class ThemeBrowserController: NSWindowController,
 
     // MARK: - Init
 
-    private init(current: String, completion: @escaping (String?) -> Void) {
+    private init(current: String, allowDefault: Bool, completion: @escaping (String?) -> Void) {
         self.initialTheme = current
         self.onPick = completion
 
@@ -73,7 +73,7 @@ final class ThemeBrowserController: NSWindowController,
         super.init(window: window)
         window.delegate = self
         layoutContents()
-        loadData()
+        loadData(allowDefault: allowDefault)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -138,8 +138,8 @@ final class ThemeBrowserController: NSWindowController,
         ])
     }
 
-    private func loadData() {
-        var rows = [Self.defaultThemeRow]
+    private func loadData(allowDefault: Bool) {
+        var rows = allowDefault ? [Self.defaultThemeRow] : []
         rows.append(contentsOf: ThemeRepository.allThemes())
         allRows = rows
         filteredRows = rows

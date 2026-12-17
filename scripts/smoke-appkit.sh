@@ -12,7 +12,7 @@ if [[ ! -f "$objects/Gastty.LinkFileList" ]]; then
   exit 1
 fi
 
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "$PWD/build/smoke.XXXXXXXX")
 cleanup() {
   # A shell may still be writing history when its PTY closes.
   for delay in 0.1 0.2 0.4; do
