@@ -51,7 +51,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     }
 
     private static func savedJump(_ id: UUID) -> SavedConnection? {
-        ConnectionStore.shared.allConnections.first { $0.id == id }
+        ConnectionStore.shared.connection(id: id)
     }
 
     func command(jump: SavedConnection?, identities: [KeyIdentity]) -> String {

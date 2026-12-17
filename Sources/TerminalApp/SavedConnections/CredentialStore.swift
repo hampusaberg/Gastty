@@ -128,7 +128,7 @@ final class CredentialStore {
     static func promptSession(for connection: SavedConnection, window: NSWindow?,
                               helper: String? = AskpassSession.bundledHelper,
                               lookup: (UUID) -> SavedConnection? = { id in
-                                  ConnectionStore.shared.allConnections.first { $0.id == id }
+                                  ConnectionStore.shared.connection(id: id)
                               },
                               account: (UUID) -> String? = passwordAccount) -> AskpassSession? {
         let jump = connection.jumphostConnectionID.flatMap(lookup)

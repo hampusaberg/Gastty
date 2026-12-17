@@ -23,23 +23,11 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     }
     private var displayMode: DisplayMode = .thisWorkspace
 
-    private var allConnections: [SavedConnection] = []
+    private typealias RowItem = ConnectionOutline.Item
+    private var rows = ConnectionOutline()
+    private var memberships: [UUID: [Workspace]] = [:]
 
     private static let dragPasteboardType = NSPasteboard.PasteboardType("com.hampusaberg.Gastty.connection-row")
-
-    private enum Row {
-        case folder(ConnectionFolder)
-        case connection(SavedConnection)
-    }
-
-    private final class RowItem: NSObject {
-        let row: Row
-        init(_ row: Row) { self.row = row }
-    }
-
-    private var folderItems: [UUID: RowItem] = [:]
-    private var folders: [ConnectionFolder] = []
-    private var rootConnections: [SavedConnection] = []
 
     init() {
         let window = NSWindow(
@@ -159,21 +147,11 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
 
     @objc private func refresh() {
         let store = ConnectionStore.shared
-        if displayMode == .thisWorkspace {
-            folders = store.folders
-            rootConnections = store.rootConnections
-            allConnections = []
-        } else {
-            folders = []
-            rootConnections = []
-            allConnections = store.allConnections.sorted {
-                $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
-            }
-        }
-        folderItems = [:]
+        rows = store.outline(all: displayMode == .allConnections)
+        memberships = store.memberships(in: WorkspaceStore.shared.workspaces)
         outline.reloadData()
-        for folder in store.topLevelFolders {
-            outline.expandItem(folderItem(for: folder.id), expandChildren: true)
+        for item in rows.children(of: nil) {
+            if case .folder = item.row { outline.expandItem(item, expandChildren: true) }
         }
     }
 
@@ -182,14 +160,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         displayMode = newMode
         addFolderButton.isEnabled = (newMode == .thisWorkspace)
         refresh()
-    }
-
-    private func folderItem(for folderID: UUID) -> RowItem {
-        if let existing = folderItems[folderID] { return existing }
-        let folder = folders.first { $0.id == folderID } ?? ConnectionFolder(id: folderID, name: "")
-        let item = RowItem(.folder(folder))
-        folderItems[folderID] = item
-        return item
     }
 
     @objc private func add(_ sender: Any?) {
@@ -298,33 +268,11 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        if displayMode == .allConnections {
-            return item == nil ? allConnections.count : 0
-        }
-        let store = ConnectionStore.shared
-        guard let item = item as? RowItem else {
-            return store.topLevelFolders.count + rootConnections.count
-        }
-        if case .folder(let f) = item.row {
-            return store.subFolders(of: f.id).count + store.connections(in: f.id).count
-        }
-        return 0
+        rows.children(of: item as? RowItem).count
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        if displayMode == .allConnections {
-            return RowItem(.connection(allConnections[index]))
-        }
-        let store = ConnectionStore.shared
-        if let item = item as? RowItem, case .folder(let f) = item.row {
-            let subs = store.subFolders(of: f.id)
-            if index < subs.count { return folderItem(for: subs[index].id) }
-            let conns = store.connections(in: f.id)
-            return RowItem(.connection(conns[index - subs.count]))
-        }
-        let top = store.topLevelFolders
-        if index < top.count { return folderItem(for: top[index].id) }
-        return RowItem(.connection(rootConnections[index - top.count]))
+        rows.children(of: item as? RowItem)[index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
@@ -345,9 +293,7 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
                 ?? WorkspaceBadgesCellView(reuseID: id)
             switch item.row {
             case .connection(let conn):
-                let memberships = ConnectionStore.shared.workspaces(for: conn.id)
-                let ordered = WorkspaceStore.shared.workspaces.filter { memberships.contains($0.id) }
-                cell.configure(workspaces: ordered)
+                cell.configure(workspaces: memberships[conn.id] ?? [])
             case .folder:
                 cell.configure(workspaces: [])
             }
@@ -477,7 +423,7 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         if kind == "connection" {
             if item == nil {
                 let topCount = store.topLevelFolders.count
-                let raw = index == -1 ? rootConnections.count : (index - topCount)
+                let raw = index == -1 ? store.rootConnections.count : (index - topCount)
                 let target = max(0, raw)
                 store.moveConnection(uuid, toFolder: nil, at: target)
                 return true
@@ -705,7 +651,7 @@ final class ConnectionEditor: NSObject {
                 connection.jumpPort = jp.isEmpty ? nil : Int(jp) ?? 0
                 connection.jumphostConnectionID = nil
             } else if let pickedID = jumphostPicker.selectedItem?.representedObject as? UUID,
-                      let jc = ConnectionStore.shared.allConnections.first(where: { $0.id == pickedID }) {
+                      let jc = ConnectionStore.shared.connection(id: pickedID) {
                 connection.jumphostConnectionID = pickedID
                 connection.jumpHost = jc.host
                 connection.jumpUser = jc.user

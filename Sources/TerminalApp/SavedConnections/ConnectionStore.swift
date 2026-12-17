@@ -1,6 +1,26 @@
 import Foundation
 import OSLog
 
+struct ConnectionOutline {
+    enum Row {
+        case folder(ConnectionFolder)
+        case connection(SavedConnection)
+    }
+
+    final class Item: NSObject {
+        let row: Row
+        init(_ row: Row) { self.row = row }
+    }
+
+    fileprivate var groups: [UUID?: [Item]] = [:]
+
+    func children(of item: Item?) -> [Item] {
+        guard let item else { return groups[nil] ?? [] }
+        guard case .folder(let folder) = item.row else { return [] }
+        return groups[folder.id] ?? []
+    }
+}
+
 final class ConnectionStore {
     static let shared = ConnectionStore()
     static var onSharedSaveFailure: ((String, URL?) -> Void)?
@@ -15,17 +35,50 @@ final class ConnectionStore {
     private var indicesByID: [UUID: Int]?
 
     private func resolve(_ ref: WorkspaceConnectionRef) -> SavedConnection? {
+        connection(id: ref.connectionID)
+    }
+
+    func connection(id: UUID) -> SavedConnection? {
         if indicesByID == nil {
             indicesByID = Dictionary(allConnections.indices.map { (allConnections[$0].id, $0) },
                                      uniquingKeysWith: { first, _ in first })
         }
-        guard let index = indicesByID?[ref.connectionID] else { return nil }
+        guard let index = indicesByID?[id] else { return nil }
         return allConnections[index]
     }
 
     private var foldersByWorkspace: [UUID: [ConnectionFolder]] = [:]
 
     private var refsByWorkspace: [UUID: [WorkspaceConnectionRef]] = [:]
+
+    func outline(all: Bool = false) -> ConnectionOutline {
+        var result = ConnectionOutline()
+        if all {
+            result.groups[nil] = allConnections.sorted {
+                $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+            }.map { .init(.connection($0)) }
+            return result
+        }
+        for folder in folders {
+            result.groups[folder.parentID, default: []].append(.init(.folder(folder)))
+        }
+        for ref in refsByWorkspace[activeWorkspaceID()] ?? [] {
+            if let record = resolve(ref) {
+                result.groups[ref.folderID, default: []].append(.init(.connection(record)))
+            }
+        }
+        return result
+    }
+
+    func memberships(in workspaces: [Workspace]) -> [UUID: [Workspace]] {
+        var result: [UUID: [Workspace]] = [:]
+        for workspace in workspaces {
+            for ref in refsByWorkspace[workspace.id] ?? [] where result[ref.connectionID]?.last?.id != workspace.id {
+                result[ref.connectionID, default: []].append(workspace)
+            }
+        }
+        return result
+    }
 
     var folders: [ConnectionFolder] {
         foldersByWorkspace[activeWorkspaceID()] ?? []

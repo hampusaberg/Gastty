@@ -113,7 +113,7 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         if let target = host.launch?.connection.host {
             text = target
         } else if let id = host.connectionID {
-            text = ConnectionStore.shared.allConnections.first { $0.id == id }?.host ?? "SSH"
+            text = ConnectionStore.shared.connection(id: id)?.host ?? "SSH"
         } else if let cwd = host.workingDirectory ?? host.initialWorkingDirectory {
             text = (cwd as NSString).abbreviatingWithTildeInPath
         } else {

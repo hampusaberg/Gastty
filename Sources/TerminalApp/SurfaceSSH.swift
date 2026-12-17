@@ -12,7 +12,7 @@ struct SSHLaunch {
     init(_ connection: SavedConnection, credential: SavedCredential?) throws {
         self.connection = connection
         let effective = connection.applying(credential)
-        jump = connection.jumphostConnectionID.flatMap { SavedConnection.resolve($0, in: ConnectionStore.shared.allConnections) }
+        jump = connection.jumphostConnectionID.flatMap { ConnectionStore.shared.connection(id: $0) }
         let identities = KeyIdentity.load()
         transport = try effective.transport(jump: jump, identities: identities)
         usesPIV = KeyIdentity.isPIV(effective.securityKeyID, in: identities) || KeyIdentity.isPIV(jump?.securityKeyID, in: identities)
@@ -84,7 +84,7 @@ extension SurfaceHostView {
 
     @objc func reconnectSSH(_ sender: Any?) {
         guard disconnected, let connectionID, let window, let owner = session?.owner else { return }
-        guard let target = SavedConnection.resolve(connectionID, in: ConnectionStore.shared.allConnections) else {
+        guard let target = ConnectionStore.shared.connection(id: connectionID) else {
             let alert = NSAlert()
             alert.messageText = "This saved connection no longer exists."
             alert.beginSheetModal(for: window)
