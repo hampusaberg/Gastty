@@ -10,6 +10,7 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     private let tunnels = TunnelRegistry.shared
     var onPick: ((SavedConnection) -> Void)?
+    var onCollapse: (() -> Void)?
     var onManageConnections: (() -> Void)?
     weak var hostWindow: NSWindow?
 
@@ -21,7 +22,7 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private let outline = NSOutlineView()
     private let scrollView = NSScrollView()
     private let header = NSView()
-    private let titleLabel = NSTextField(labelWithString: "Connections")
+    private let titleLabel = NSButton()
     private let manageButton = NSButton()
     private let addFolderButton = NSButton()
 
@@ -64,7 +65,14 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         addSubview(header)
 
         titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.isBordered = false
+        titleLabel.title = " Connections"
+        titleLabel.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+        titleLabel.imagePosition = .imageLeading
+        titleLabel.contentTintColor = .secondaryLabelColor
+        titleLabel.setAccessibilityLabel("Hide Connections")
+        titleLabel.target = self
+        titleLabel.action = #selector(collapse)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(titleLabel)
 
@@ -165,6 +173,8 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             outline.expandItem(folderItem(for: folder.id), expandChildren: true)
         }
     }
+
+    @objc private func collapse() { onCollapse?() }
 
     @objc private func openManage(_ sender: Any?) {
         onManageConnections?()

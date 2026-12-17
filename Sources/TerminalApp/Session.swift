@@ -27,6 +27,7 @@ final class Session {
     var broadcasting = false {
         didSet {
             for host in rootNode.allLeaves() { host.showBroadcast(broadcasting && host.acceptsInput) }
+            if broadcasting != oldValue { owner?.tabBar.refreshIndicators(for: self) }
         }
     }
 

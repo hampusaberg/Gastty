@@ -52,30 +52,13 @@ extension SurfaceHostView {
 
     func showDisconnected(status: UInt32?) {
         guard !disconnected else { return }
+        disconnectStatus = status
         inputMode = .disconnected
         requestsSecureInput = false
         if surface == nil {
             wantsLayer = true
             refreshOverlayColors()
         }
-        let message = status.map { "Disconnected (exit \($0))" } ?? "Disconnected"
-        let label = NSTextField(labelWithString: message)
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let binding = ShortcutRegistry.shared.binding(for: "reconnectSSH")
-        let title = binding.isBound ? "Reconnect \(binding.displayString)" : "Reconnect"
-        let reconnect = NSButton(title: title, target: self, action: #selector(reconnectSSH(_:)))
-        let close = NSButton(title: "Close", target: self, action: #selector(closeDisconnected))
-        let banner = PaneOverlayStack(views: [label, reconnect, close])
-        banner.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
-        banner.wantsLayer = true
-        banner.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(banner)
-        NSLayoutConstraint.activate([
-            banner.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            banner.centerXAnchor.constraint(equalTo: centerXAnchor),
-            banner.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -12)
-        ])
     }
 
     @objc func closeDisconnected() {
@@ -143,21 +126,10 @@ extension SurfaceHostView {
     }
 
     func showBroadcast(_ enabled: Bool) {
-        guard enabled != (broadcastBadge != nil) else { return }
-        broadcastBadge?.removeFromSuperview()
-        broadcastBadge = nil
+        guard enabled != showsBroadcast else { return }
+        showsBroadcast = enabled
         layer?.borderWidth = enabled ? 3 : 0
-        guard enabled else { return }
-        let badge = NSButton(title: "Stop Broadcasting", target: self, action: #selector(toggleBroadcast(_:)))
-        badge.bezelStyle = .rounded
-        badge.bezelColor = .systemRed
-        badge.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(badge)
-        NSLayoutConstraint.activate([
-            badge.topAnchor.constraint(equalTo: topAnchor, constant: 3),
-            badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4)
-        ])
-        broadcastBadge = badge
+        positionProgressBar()
         refreshOverlayColors()
     }
 }

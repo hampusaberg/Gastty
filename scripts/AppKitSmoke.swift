@@ -416,18 +416,20 @@ struct Smoke {
                 fixture.tabColor = .purple
                 fixture.toggleZoom()
                 fixture.setAttention(true)
+                let padding = (1...6).map { Session(runtime: .shared, title: "Test \($0)") }
+                for tab in padding { tabs.add(session: tab, activate: false) }
                 tabs.add(session: fixture, activate: false)
                 let item = descendants(tabs).compactMap { $0 as? TabItemView }.first { $0.session === fixture }!
-                let minimum = item.widthAnchor.constraint(equalToConstant: 120)
-                minimum.isActive = true
                 demoWindow.contentView!.layoutSubtreeIfNeeded()
-                precondition(item.frame.width == 120 && item.toolTip?.contains("Needs attention") == true)
+                item.scrollToVisible(item.bounds)
+                precondition(item.frame.width == TabStripMetrics.minimum && item.visibleRect.width == item.bounds.width)
+                precondition(item.toolTip?.contains("Needs attention") == true)
                 screenshot(demoWindow, name: "indicators-minimum")
                 tabs.applyContrast(true)
                 screenshot(demoWindow, name: "indicators-minimum-contrast")
                 tabs.applyContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
-                minimum.isActive = false
                 tabs.remove(session: fixture)
+                for tab in padding { tabs.remove(session: tab) }
             }
             tabs.togglePin(prod)
             precondition(!prod.pinned && prod.toPersisted().tabColor == .red)
@@ -470,6 +472,7 @@ struct Smoke {
                 waitForWindow(demo) { left.progressBar?.progress?.percent == 40 }
                 states.broadcasting = true
                 demoWindow.contentView!.layoutSubtreeIfNeeded()
+                precondition(left.progressBar!.frame.maxY == left.bounds.maxY - 3)
                 captureBoth("broadcast-progress")
                 right.showDisconnected(status: 255)
                 precondition(!states.broadcasting)
@@ -600,7 +603,9 @@ struct Smoke {
         lost.setAttention(false)
         precondition(lostTab.toolTip?.contains("SSH disconnected") == true)
         precondition(!retained.validateMenuItem(menu.first { $0.title == "Paste" }!))
-        let messages = descendants(retained).compactMap { ($0 as? NSTextField)?.stringValue }
+        precondition(descendants(retained).allSatisfy { !($0 is TerminalHeader) })
+        let header = descendants(window.contentView!).compactMap { $0 as? TerminalHeader }.first!
+        let messages = descendants(header).compactMap { ($0 as? NSTextField)?.stringValue }
         precondition(messages.contains("Disconnected (exit 255)"), "Unexpected status: \(messages)")
         retained.flagsChanged(with: flags)
         lost.title = "someone@other.invalid"
@@ -736,6 +741,25 @@ struct Smoke {
         precondition(host.presentationCalls == (beforeSplit.focus + 1, beforeSplit.visibility))
         precondition(second.presentationCalls == (1, 0), "New split should register focus once")
         window.contentView!.layoutSubtreeIfNeeded()
+        let originalViews = session.rootNode.allLeaves()
+        let originalParent = host.superview
+        for layout in [LayoutPreference.sidebar, .top] {
+            let before = originalViews.map { ($0.surface, $0.presentationCalls, $0.sizeCalls) }
+            wc.applyLayout(layout, density: .rich)
+            window.contentView!.layoutSubtreeIfNeeded()
+            precondition(wc.tabBar.isVertical == (layout == .sidebar))
+            precondition(bar.activeSession === session && session.activeSurface === second)
+            precondition(window.firstResponder === second && host.superview === originalParent)
+            let panes = session.rootNode.allLeaves()
+            precondition(panes.count == originalViews.count)
+            for (index, pane) in panes.enumerated() {
+                let (surface, calls, sizeCalls) = before[index]
+                precondition(pane === originalViews[index] && pane.surface == surface)
+                precondition(pane.presentationCalls == calls, "Layout changed focus or occlusion")
+                precondition(pane.sizeCalls - sizeCalls <= 1, "Layout resized the PTY more than once")
+            }
+        }
+        print("Tab layout switches preserved live panes and presentation")
         var changes = 0
         for _ in 0..<100 {
             let old = host.superview
@@ -750,10 +774,12 @@ struct Smoke {
         precondition(second.presentation?.isFocused == true)
         waitForWindow { !viewport(second.surface!).isEmpty && session.canBroadcast }
         second.toggleBroadcast(nil)
-        precondition(second.broadcastPeers == [host] && host.broadcastBadge != nil)
+        precondition(second.broadcastPeers == [host] && host.showsBroadcast)
+        let stops = descendants(window.contentView!).compactMap { $0 as? NSButton }.filter { $0.title == "Stop Broadcasting" }
+        precondition(stops.count == 1 && stops[0].superview is TerminalHeader)
         second.toggleSplitZoom(nil)
         precondition(session.isZoomed && !session.broadcasting && !session.canBroadcast)
-        precondition(host.broadcastBadge == nil && second.broadcastBadge == nil && host.window == nil)
+        precondition(!host.showsBroadcast && !second.showsBroadcast && host.window == nil)
         second.toggleBroadcast(nil)
         precondition(!session.broadcasting && second.broadcastPeers.isEmpty)
         second.toggleSplitZoom(nil)
@@ -763,7 +789,7 @@ struct Smoke {
         host.toggleReadOnly(nil)
         waitForWindow { host.isReadOnly }
         precondition(!host.acceptsInput && !session.broadcasting && !session.canBroadcast)
-        precondition(second.broadcastPeers.isEmpty && host.broadcastBadge == nil && second.broadcastBadge == nil)
+        precondition(second.broadcastPeers.isEmpty && !host.showsBroadcast && !second.showsBroadcast)
         host.toggleReadOnly(nil)
         waitForWindow { !host.isReadOnly && session.canBroadcast }
         second.toggleBroadcast(nil)
@@ -771,7 +797,7 @@ struct Smoke {
         // Exercise libghostty's actual PTY password detection and action callback.
         try! second.insert(Snippet(name: "No echo", command: "stty icanon -echo; sleep 1; stty echo; echo ECHO-$((7*7))", run: true))
         waitForWindow { second.requestsSecureInput }
-        precondition(!session.broadcasting && host.broadcastBadge == nil && second.broadcastBadge == nil)
+        precondition(!session.broadcasting && !host.showsBroadcast && !second.showsBroadcast)
         second.toggleBroadcast(nil)
         precondition(!session.broadcasting && second.broadcastPeers.isEmpty)
         waitForWindow { !second.requestsSecureInput && viewport(second.surface!).contains("ECHO-49") }
@@ -831,7 +857,7 @@ struct Smoke {
         waitForWindow { host.hasShellMarkers && second.hasShellMarkers }
         print("Broadcast mirrored text paste and a physical key")
         let other = wc.addNewSession(title: "Other")
-        precondition(!session.broadcasting && host.broadcastBadge == nil && second.broadcastBadge == nil)
+        precondition(!session.broadcasting && !host.showsBroadcast && !second.showsBroadcast)
         print("Tab change disabled broadcast and removed both indicators")
         precondition(other.activeSurface.presentationCalls == (1, 0), "New tab should register focus once")
         precondition(host.window == nil)

@@ -74,6 +74,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     #if DEBUG
     // Count calls at the API boundary so smoke tests can detect transient changes.
+    private(set) var sizeCalls = 0
     private(set) var presentationCalls = (focus: 0, visibility: 0)
     #endif
 
@@ -102,7 +103,8 @@ final class SurfaceHostView: NSView, SecureInputHost {
         }
     }
     var badgeBottom: CGFloat { upload.map { $0.height + 16 } ?? 8 }
-    var broadcastBadge: NSView?
+    var showsBroadcast = false
+    var disconnectStatus: UInt32?
     var acceptsInput: Bool { surface != nil && inputMode == .writable && !closing }
 
     /// Optional working directory the new shell should start in. Set when
@@ -112,7 +114,12 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     /// The shell's most recently reported working directory (via OSC 7 /
     /// libghostty's PWD action). Captured so we can persist it on quit.
-    var workingDirectory: String?
+    var workingDirectory: String? {
+        didSet {
+            guard workingDirectory != oldValue, let session, session.activeSurface === self else { return }
+            session.owner?.tabBar.refreshSubtitle(for: session)
+        }
+    }
 
     init(runtime: GhosttyRuntime, command: String? = nil, workingDirectory: String? = nil, prompts: AskpassSession? = nil,
          launch: SSHLaunch? = nil, restoredID: UUID? = nil) {
@@ -156,7 +163,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             // Leave the live terminal's Metal layer to Ghostty.
             if disconnected && surface == nil { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
-            if broadcastBadge != nil { layer?.borderColor = NSColor.systemRed.cgColor }
+            if showsBroadcast { layer?.borderColor = NSColor.systemRed.cgColor }
         }
     }
 
@@ -272,6 +279,9 @@ final class SurfaceHostView: NSView, SecureInputHost {
         ghostty_surface_set_content_scale(surface, xScale, yScale)
 
         let pxSize = convertToBacking(bounds.size)
+        #if DEBUG
+        sizeCalls += 1
+        #endif
         ghostty_surface_set_size(surface,
                                  UInt32(max(1, pxSize.width)),
                                  UInt32(max(1, pxSize.height)))
@@ -325,12 +335,12 @@ final class SurfaceHostView: NSView, SecureInputHost {
     @objc func copy(_ sender: Any?) { perform(action: "copy_to_clipboard") }
     @objc func paste(_ sender: Any?) {
         guard acceptsInput else { return }
-        guard broadcastBadge != nil else { perform(action: "paste_from_clipboard"); return }
+        guard showsBroadcast else { perform(action: "paste_from_clipboard"); return }
         guard let text = runtime.pasteboard.string(forType: .string), !text.isEmpty else { return }
         let peers = broadcastPeers
         guard !peers.isEmpty else { return }
         let send = { [weak self] in
-            guard let self, self.acceptsInput, self.broadcastBadge != nil, self.broadcastPeers == peers else { return }
+            guard let self, self.acceptsInput, self.showsBroadcast, self.broadcastPeers == peers else { return }
             for pane in [self] + peers {
                 if let surface = pane.surface { ghostty_surface_text(surface, text, UInt(text.utf8.count)) }
             }
