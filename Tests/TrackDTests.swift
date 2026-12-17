@@ -99,6 +99,44 @@ final class QuickTerminalTests: XCTestCase {
         XCTAssertFalse(state.shouldFocus(after: next))
     }
 
+    func testFocusCancellationBeforeAndAfterAppActivation() {
+        var state = QuickTerminalVisibility()
+        let slide = state.begin(showing: true, appActive: false)
+        XCTAssertFalse(state.shouldCancelOnResignActive)
+        XCTAssertTrue(state.focusPending)
+        // Another application or window can take focus before we ever become key.
+        state.cancelFocus()
+        state.appActivated()
+        XCTAssertFalse(state.focusPending)
+        XCTAssertFalse(state.shouldFocus(after: slide))
+        XCTAssertFalse(state.isCurrentReveal(slide))
+
+        let retry = state.begin(showing: true, appActive: false)
+        state.appActivated()
+        XCTAssertTrue(state.shouldCancelOnResignActive)
+        XCTAssertTrue(state.shouldFocus(after: retry))
+        state.cancelFocus()
+        XCTAssertFalse(state.shouldFocus(after: retry))
+        XCTAssertTrue(state.showing)
+
+        let active = state.begin(showing: true, appActive: true)
+        XCTAssertTrue(state.shouldCancelOnResignActive)
+        XCTAssertTrue(state.shouldFocus(after: active))
+        XCTAssertFalse(state.shouldFocus(after: retry))
+    }
+
+    func testSuccessfulHandoffEndsRetriesButPreservesDeferredShortcut() {
+        var state = QuickTerminalVisibility()
+        let token = state.begin(showing: true)
+        state.appActivated()
+        state.finishFocus()
+        XCTAssertFalse(state.focusPending)
+        XCTAssertFalse(state.shouldFocus(after: token))
+        XCTAssertTrue(state.isCurrentReveal(token))
+        state.cancelFocus()
+        XCTAssertFalse(state.isCurrentReveal(token))
+    }
+
     func testHeldHotkeyAndMissingRelease() {
         var presses = QuickTerminalKeyPresses()
         XCTAssertTrue(presses.accept(down: true, time: 0, repeatDelay: 1.2))

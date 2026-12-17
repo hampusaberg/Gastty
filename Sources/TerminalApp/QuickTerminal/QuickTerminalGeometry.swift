@@ -22,21 +22,41 @@ enum QuickTerminalGeometry {
 struct QuickTerminalVisibility {
     private(set) var showing = false
     private(set) var generation = 0
+    private enum Focus { case idle, awaitingActivation, activated }
+    private var focus: Focus = .idle
+
+    var focusPending: Bool { focus != .idle }
+    var shouldCancelOnResignActive: Bool { focus == .activated }
 
     @discardableResult
-    mutating func begin(showing: Bool) -> Int {
+    mutating func begin(showing: Bool, appActive: Bool = false) -> Int {
         self.showing = showing
+        focus = showing ? (appActive ? .activated : .awaitingActivation) : .idle
         generation += 1
         return generation
+    }
+
+    mutating func appActivated() {
+        if focusPending { focus = .activated }
+    }
+
+    mutating func finishFocus() {
+        focus = .idle
     }
 
     // A user switching windows during the slide cancels pending activation
     // and focus retries, even when auto-hide is turned off.
     mutating func cancelFocus() {
+        finishFocus()
         if showing { generation += 1 }
     }
 
     func shouldFocus(after token: Int) -> Bool {
+        focusPending && isCurrentReveal(token)
+    }
+
+    // A deferred menu shortcut may still run after successful activation.
+    func isCurrentReveal(_ token: Int) -> Bool {
         showing && token == generation
     }
 

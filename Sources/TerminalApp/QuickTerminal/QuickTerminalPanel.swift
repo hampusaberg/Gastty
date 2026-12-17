@@ -9,8 +9,8 @@ final class QuickTerminalPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     private var visibility = QuickTerminalVisibility()
-    private var revealing = false
     private var previousApp: NSRunningApplication?
+    private var focusObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
     init() {
         super.init(contentRect: Self.targetFrame(on: NSScreen.main),
@@ -76,18 +76,70 @@ final class QuickTerminalPanel: NSPanel {
         animate(to: frame.offsetBy(dx: 0, dy: 60), showing: false)
     }
 
-    private func finishReveal(_ token: Int) {
-        guard visibility.shouldFocus(after: token) else { return }
-        level = .floating
-        guard attachedSheet == nil, !hasKeyChild else {
-            revealing = false
-            return
+    // Before the panel first becomes key, switching away won't send it
+    // resignKey. Observe the handoff only until it succeeds or is cancelled.
+    private func observeFocusHandoff(_ token: Int) {
+        func observe(_ name: Notification.Name, in center: NotificationCenter = .default) {
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, self.visibility.shouldFocus(after: token) else { return }
+                    self.focusChanged(note)
+                }
+            }
+            focusObservers.append((center, observer))
         }
+        observe(NSWorkspace.didActivateApplicationNotification, in: NSWorkspace.shared.notificationCenter)
+        observe(NSApplication.didBecomeActiveNotification)
+        observe(NSApplication.didResignActiveNotification)
+        observe(NSWindow.didBecomeKeyNotification)
+    }
+
+    private func endFocusHandoff() {
+        guard visibility.focusPending else { return }
+        visibility.finishFocus()
+        for (center, observer) in focusObservers { center.removeObserver(observer) }
+        focusObservers.removeAll()
+    }
+
+    private func focusChanged(_ note: Notification) {
+        switch note.name {
+        case NSWorkspace.didActivateApplicationNotification:
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+                visibility.appActivated()
+            } else {
+                cancelFocus()
+            }
+        case NSApplication.didBecomeActiveNotification:
+            visibility.appActivated()
+        case NSApplication.didResignActiveNotification:
+            if visibility.shouldCancelOnResignActive { cancelFocus() }
+        case NSWindow.didBecomeKeyNotification:
+            if let window = note.object as? NSWindow, window !== self { cancelFocus() }
+        default:
+            break
+        }
+    }
+
+    private func canContinueFocus(_ token: Int) -> Bool {
+        guard visibility.shouldFocus(after: token) else { return false }
+        let key = NSApp.keyWindow
+        guard key == nil || key === self, attachedSheet == nil, !hasKeyChild else {
+            cancelFocus()
+            return false
+        }
+        return true
+    }
+
+    private func finishReveal(_ token: Int) {
+        guard canContinueFocus(token) else { return }
+        level = .floating
         makeKeyAndOrderFront(nil)
         (windowController as? TerminalWindowController)?.refreshSurfaceFocus()
-        revealing = false
+        guard canContinueFocus(token) else { return }
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
-        guard !ownsMenuFocus else { return }
+        guard visibility.shouldFocus(after: token) else { return }
+        if ownsMenuFocus { return endFocusHandoff() }
         // AppKit sometimes needs extra turns on a display with no other
         // Gastty windows. Stop on success, dismissal or a user focus change.
         DispatchQueue.main.async { [weak self] in self?.retryFocus(token, attempts: 10) }
@@ -96,21 +148,22 @@ final class QuickTerminalPanel: NSPanel {
     private var ownsMenuFocus: Bool { NSApp.isActive && NSApp.keyWindow === self }
 
     private func retryFocus(_ token: Int, attempts: Int) {
-        guard visibility.shouldFocus(after: token), isVisible, !ownsMenuFocus,
-              attachedSheet == nil, !hasKeyChild, attempts > 0 else { return }
+        guard canContinueFocus(token) else { return }
+        guard isVisible, !ownsMenuFocus, attempts > 0 else { return endFocusHandoff() }
         makeKeyAndOrderFront(nil)
-        if !ownsMenuFocus {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self] in
-                self?.retryFocus(token, attempts: attempts - 1)
-            }
+        guard visibility.shouldFocus(after: token) else { return }
+        if ownsMenuFocus { return endFocusHandoff() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self] in
+            self?.retryFocus(token, attempts: attempts - 1)
         }
     }
 
     override func becomeKey() {
+        let handoff = visibility.focusPending
         super.becomeKey()
         // Clicking a panel left open with auto-hide disabled also needs the
-        // application's menus. During the slide finishReveal owns activation.
-        if visibility.showing && !revealing && !NSApp.isActive {
+        // application's menus. Only finishReveal may activate during a handoff.
+        if visibility.showing && !handoff && !NSApp.isActive {
             rememberPreviousApp()
             NSApp.activate(ignoringOtherApps: true)
         }
@@ -128,7 +181,7 @@ final class QuickTerminalPanel: NSPanel {
         let token = visibility.generation
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         DispatchQueue.main.async { [weak self, weak responder] in
-            guard let self, let responder, self.visibility.shouldFocus(after: token),
+            guard let self, let responder, self.visibility.isCurrentReveal(token),
                   self.firstResponder === responder else { return }
             if !self.ownsMenuFocus || NSApp.mainMenu?.performKeyEquivalent(with: event) != true { NSSound.beep() }
         }
@@ -137,9 +190,10 @@ final class QuickTerminalPanel: NSPanel {
     private var animated: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     private func animate(to target: NSRect, showing: Bool) {
-        let token = visibility.begin(showing: showing)
-        revealing = showing
+        endFocusHandoff()
+        let token = visibility.begin(showing: showing, appActive: NSApp.isActive)
         if showing {
+            observeFocusHandoff(token)
             level = animated ? .popUpMenu : .floating
             if !NSApp.isActive { orderFrontRegardless() }
             makeKeyAndOrderFront(nil)
@@ -174,8 +228,12 @@ final class QuickTerminalPanel: NSPanel {
 
     override func resignKey() {
         super.resignKey()
+        cancelFocus()
+    }
+
+    private func cancelFocus() {
+        endFocusHandoff()
         visibility.cancelFocus()
-        revealing = false
         level = .floating
         checkAutoHide()
     }
@@ -204,6 +262,7 @@ final class QuickTerminalPanel: NSPanel {
     }
 
     override func close() {
+        endFocusHandoff()
         visibility.begin(showing: false)
         previousApp = nil
         super.close()
