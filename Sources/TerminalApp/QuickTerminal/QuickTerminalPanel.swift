@@ -4,8 +4,8 @@ import AppKit
 /// panel so the normal menu, Ghostty app focus and secure input all follow it.
 final class QuickTerminalPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    private var showing = false
-    private var transition = 0
+    private var visibility = QuickTerminalVisibility()
+    private var previousApp: NSRunningApplication?
 
     init() {
         super.init(contentRect: Self.targetFrame(), styleMask: [.borderless, .closable],
@@ -30,44 +30,46 @@ final class QuickTerminalPanel: NSPanel {
     }
 
     @objc func reposition() {
-        guard showing else { return }
-        transition += 1
+        guard visibility.showing else { return }
+        visibility.begin(showing: true)
         alphaValue = 1
         setFrame(Self.targetFrame(), display: true)
     }
 
     func toggle() {
-        if showing { hidePanel() } else { reveal() }
+        if visibility.showing { hidePanel(returnFocus: true) } else { reveal() }
     }
 
     func reveal() {
-        if !showing {
+        if !visibility.showing {
+            if !NSApp.isActive { previousApp = NSWorkspace.shared.frontmostApplication }
             let frame = Self.targetFrame()
-            showing = true
             if !isVisible {
                 setFrame(animated ? frame.offsetBy(dx: 0, dy: 60) : frame, display: false)
                 alphaValue = animated ? 0 : 1
             }
-            animate(to: frame)
+            animate(to: frame, showing: true)
         }
         makeKeyAndOrderFront(nil)
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
     }
 
-    private func hidePanel() {
-        guard showing, attachedSheet == nil else { return }
-        showing = false
-        animate(to: frame.offsetBy(dx: 0, dy: 60))
+    private func hidePanel(returnFocus: Bool = false) {
+        guard visibility.showing, attachedSheet == nil else { return }
+        let restore = returnFocus && isKeyWindow ? previousApp : nil
+        previousApp = nil
+        animate(to: frame.offsetBy(dx: 0, dy: 60), showing: false, restore: restore)
     }
 
     private var animated: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    private func animate(to target: NSRect) {
-        transition += 1
-        let token = transition
+    private func animate(to target: NSRect, showing: Bool, restore: NSRunningApplication? = nil) {
+        let token = visibility.begin(showing: showing)
         let end: () -> Void = { [weak self] in
-            guard let self, self.transition == token, !self.showing else { return }
+            guard let self, self.visibility.shouldOrderOut(after: token) else { return }
+            let stillKey = self.isKeyWindow
             self.orderOut(nil)
+            if stillKey && NSApp.isActive { restore?.activate(options: []) }
             // AppKit can delay its occlusion notification past orderOut.
             (self.windowController as? TerminalWindowController)?.syncSurfacePresentation()
         }
@@ -87,6 +89,10 @@ final class QuickTerminalPanel: NSPanel {
 
     override func resignKey() {
         super.resignKey()
+        checkAutoHide()
+    }
+
+    func checkAutoHide() {
         // Let AppKit finish attaching a sheet or making the palette key.
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.isKeyWindow, NSApp.keyWindow?.parent !== self,
@@ -96,8 +102,8 @@ final class QuickTerminalPanel: NSPanel {
     }
 
     override func close() {
-        showing = false
-        transition += 1
+        visibility.begin(showing: false)
+        previousApp = nil
         super.close()
     }
 }

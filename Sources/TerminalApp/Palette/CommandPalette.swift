@@ -123,6 +123,7 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
         pane = nil
         let owner = parent
         owner?.removeChildWindow(self)
+        if !restore { (owner as? QuickTerminalPanel)?.checkAutoHide() }
         orderOut(nil)
         items.removeAll()
         results.removeAll()

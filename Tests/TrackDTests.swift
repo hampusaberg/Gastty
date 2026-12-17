@@ -41,6 +41,20 @@ final class PaletteSearchTests: XCTestCase {
 }
 
 final class QuickTerminalTests: XCTestCase {
+    func testRapidTogglesIgnoreObsoleteCompletions() {
+        var state = QuickTerminalVisibility()
+        XCTAssertFalse(state.showing)
+        let show = state.begin(showing: true)
+        let hide = state.begin(showing: false)
+        XCTAssertFalse(state.shouldOrderOut(after: show))
+        state.begin(showing: true)
+        XCTAssertTrue(state.showing)
+        XCTAssertFalse(state.shouldOrderOut(after: hide))
+        let last = state.begin(showing: false)
+        XCTAssertFalse(state.shouldOrderOut(after: hide))
+        XCTAssertTrue(state.shouldOrderOut(after: last))
+    }
+
     func testFrameAndDrag() {
         let laptop = CGRect(x: 0, y: 80, width: 1440, height: 900)
         let left = CGRect(x: -1920, y: -300, width: 1920, height: 1080)

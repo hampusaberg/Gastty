@@ -173,11 +173,17 @@ final class KeyboardShortcutsView: NSView {
     // MARK: Actions
 
     private func canAssign(_ binding: ShortcutBinding, to id: String) -> Bool {
-        guard let conflict = registry.conflict(for: binding, excluding: id) else { return true }
+        let conflict = registry.conflict(for: binding, excluding: id)?.menuTitle
+        // A global hotkey must not swallow fixed menu equivalents like Quit.
+        let fixed = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
+            $0.identifier == nil && binding.isBound && $0.keyEquivalent.lowercased() == binding.key
+                && ShortcutModifiers(eventFlags: $0.keyEquivalentModifierMask) == binding.mods
+        }
+        guard let title = conflict ?? fixed?.title else { return true }
         registryChanged()
         let alert = NSAlert()
-        alert.messageText = "\(binding.displayString) is already assigned to \(conflict.menuTitle)."
-        alert.informativeText = "Clear that shortcut first or choose another combination."
+        alert.messageText = "\(binding.displayString) is already assigned to \(title)."
+        alert.informativeText = "Choose another combination."
         if let window { alert.beginSheetModal(for: window) }
         return false
     }

@@ -54,6 +54,10 @@ final class QuickTerminalHotKey {
             notice = "Record a shortcut with Control, Option or Command."
             return
         }
+        if let conflict = ShortcutRegistry.shared.conflict(for: binding, excluding: "quickTerminal") {
+            notice = "Shortcut also assigned to \(conflict.menuTitle). Choose another."
+            return
+        }
         guard installHandler() else {
             notice = "macOS couldn’t install the Quick Terminal hotkey handler."
             return

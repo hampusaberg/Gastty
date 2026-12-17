@@ -16,3 +16,21 @@ enum QuickTerminalGeometry {
         clamp(Int(((visible.maxY - bottom) / max(1, visible.height) * 100).rounded()))
     }
 }
+
+/// Only the latest transition may order the panel out. A second hotkey
+/// press can reverse the slide before AppKit delivers the first completion.
+struct QuickTerminalVisibility {
+    private(set) var showing = false
+    private var generation = 0
+
+    @discardableResult
+    mutating func begin(showing: Bool) -> Int {
+        self.showing = showing
+        generation += 1
+        return generation
+    }
+
+    func shouldOrderOut(after token: Int) -> Bool {
+        !showing && token == generation
+    }
+}
