@@ -31,8 +31,10 @@ function bench_sync {
         done
         [[ $reply == $'\e[0n' ]] || return 1
     } always {
-        [[ -z $saved ]] || /bin/stty "$saved" <&$fd || return 1
+        local restored=0
+        [[ -z $saved ]] || /bin/stty "$saved" <&$fd || restored=1
         exec {fd}>&-
+        (( ! restored )) || return 1
     }
 }
 

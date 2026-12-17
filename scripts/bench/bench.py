@@ -144,8 +144,8 @@ class Session:
         self.send("grid")
         path = self.home / "grid.done"
         wait_for(path.exists, 3, "missing settled grid", self.process)
-        fields = path.read_text().split()
-        if len(fields) != 2 or not all(len(v) <= 5 and v.isdecimal() and int(v) > 0 for v in fields):
+        fields = path.read_bytes().split()
+        if len(fields) != 2 or not all(len(v) <= 5 and v.isdigit() and int(v) > 0 for v in fields):
             raise RuntimeError("invalid settled grid")
         trial["grid"] = dict(zip(("columns", "lines"), map(int, fields)))
 
