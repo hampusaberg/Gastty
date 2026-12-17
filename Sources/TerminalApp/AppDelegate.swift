@@ -67,7 +67,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.mainMenu = makeMainMenu()
-        NSApp.applicationIconImage = Self.makeAppIcon()
         _ = SettingsStore.shared               // generates runtime.conf early
         _ = GhosttyRuntime.shared              // loads runtime.conf during init
         _ = WorkspaceStore.shared              // bootstrap workspaces + migrate
@@ -486,55 +485,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .applicationVersion: version,
             .version: build,
             .credits: credits,
-            .applicationIcon: Self.makeAppIcon(),
         ])
         NSApp.activate(ignoringOtherApps: true)
-    }
-
-    /// Generate a basic terminal-looking icon at runtime. macOS Sequoia
-    /// icons sit inside an 824pt squircle centered in a 1024pt canvas —
-    /// the empty padding is what makes them feel "right-sized" next to
-    /// system icons in the Dock and ⌘-Tab switcher.
-    private static func makeAppIcon() -> NSImage {
-        let size = NSSize(width: 1024, height: 1024)
-        let image = NSImage(size: size, flipped: false) { rect in
-            // Apple's icon grid: body occupies the center 824x824 of a
-            // 1024x1024 canvas, with corners rounded ≈22% of body size.
-            let bodyInset: CGFloat = 100
-            let body = rect.insetBy(dx: bodyInset, dy: bodyInset)
-            let radius: CGFloat = 184
-
-            // Background squircle
-            let bgPath = NSBezierPath(roundedRect: body, xRadius: radius, yRadius: radius)
-            NSColor(srgbRed: 0.07, green: 0.08, blue: 0.12, alpha: 1).setFill()
-            bgPath.fill()
-
-            // Subtle inner stroke for depth
-            let innerInset = body.insetBy(dx: 12, dy: 12)
-            let strokePath = NSBezierPath(roundedRect: innerInset,
-                                          xRadius: radius - 12,
-                                          yRadius: radius - 12)
-            NSColor(white: 1, alpha: 0.06).setStroke()
-            strokePath.lineWidth = 4
-            strokePath.stroke()
-
-            // Prompt glyph — sized relative to the body, not the canvas.
-            let text: NSString = "›_"
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedSystemFont(ofSize: body.height * 0.45, weight: .medium),
-                .foregroundColor: NSColor(srgbRed: 0.65, green: 0.78, blue: 1.0, alpha: 1),
-            ]
-            let glyphSize = text.size(withAttributes: attrs)
-            let glyphRect = NSRect(
-                x: body.midX - glyphSize.width / 2,
-                y: body.midY - glyphSize.height / 2 - 30,
-                width: glyphSize.width,
-                height: glyphSize.height
-            )
-            text.draw(in: glyphRect, withAttributes: attrs)
-            return true
-        }
-        return image
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

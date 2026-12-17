@@ -1,22 +1,14 @@
 #!/usr/bin/env swift
 //
-// Render the same prompt-glyph icon AppDelegate draws at runtime, write
-// out a multi-resolution .iconset, and convert it to an .icns via
-// iconutil. The .icns gets bundled into the .app so Finder / the Dock
-// (before launch) show the proper icon instead of the generic blank.
+// Render the app's prompt glyph at multiple resolutions and use
+// iconutil to package it for Finder, the Dock and the About panel.
 //
 // Usage:   scripts/generate-icon.swift [output-dir]
 // Default: writes Resources/AppIcon.icns relative to the repo root.
-//
-// Re-run this whenever the design in `AppDelegate.makeAppIcon()` changes
-// so the on-disk icns stays in sync with the runtime drawing.
 
 import Cocoa
 import Foundation
 
-/// Mirror of `AppDelegate.makeAppIcon()`. Kept here as a duplicate (rather
-/// than imported) because this is a standalone `swift` script and Cocoa
-/// is the only dependency we want to pull in.
 func renderIcon() -> NSImage {
     let size = NSSize(width: 1024, height: 1024)
     return NSImage(size: size, flipped: false) { rect in
