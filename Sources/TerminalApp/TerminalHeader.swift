@@ -32,7 +32,9 @@ final class TerminalHeader: NSView {
         reconnect = nil
         close = nil
         stop = nil
-        label.stringValue = state.title
+        if state.disconnected, let hint = pane.disconnectHint {
+            label.stringValue = hint + "  ·  " + state.title
+        } else { label.stringValue = state.title }
         setAccessibilityLabel("Pane status: " + label.stringValue)
         if state.disconnected {
             reconnect = button("Reconnect", action: #selector(pane.reconnectSSH(_:)))
@@ -46,7 +48,7 @@ final class TerminalHeader: NSView {
             stop?.setAccessibilityLabel("Stop broadcasting")
             stop?.bezelColor = .systemRed
         }
-        label.toolTip = state.title
+        label.toolTip = label.stringValue
         needsDisplay = true
         needsLayout = true
     }

@@ -46,8 +46,27 @@ extension SurfaceHostView {
         if status == 0 {
             closeDisconnected()
         } else {
+            if status == 255, launch?.connection.securityKeyID != nil || launch?.jump?.securityKeyID != nil {
+                disconnectHint = signingFailureHint()
+            }
             showDisconnected(status: status)
         }
+    }
+
+    // A PTY combines stdout and stderr. Inspect only the active screen on
+    // authentication failure. Keep the fixed hint, never the terminal contents.
+    private func signingFailureHint() -> String? {
+        guard let surface else { return nil }
+        var selection = ghostty_selection_s()
+        selection.top_left.tag = GHOSTTY_POINT_ACTIVE
+        selection.top_left.coord = GHOSTTY_POINT_COORD_TOP_LEFT
+        selection.bottom_right.tag = GHOSTTY_POINT_ACTIVE
+        selection.bottom_right.coord = GHOSTTY_POINT_COORD_BOTTOM_RIGHT
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let output = text.text else { return nil }
+        return KeyInstaller.signingFailure(String(cString: output))
     }
 
     func showDisconnected(status: UInt32?) {

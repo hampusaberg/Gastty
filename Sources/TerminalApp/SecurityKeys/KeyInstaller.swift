@@ -92,6 +92,13 @@ enum KeyInstaller {
         255: "SSH failed or authentication cancelled"
     ]
 
+    static func signingFailure(_ output: String) -> String? {
+        guard output.contains("C_Sign failed") || output.contains("C_Login failed") ||
+                output.contains("signing failed for") else { return nil }
+        return "Security key didn’t sign. Touch it when it blinks, check the PIN and use slot 9A. "
+            + "Slot 9C and PIN Always require the Yubico provider."
+    }
+
     static func installationSSH(_ target: InstallTarget) -> [String] {
         let identity = target.bootstrapFile.map { ["-i", ($0 as NSString).expandingTildeInPath] } ?? []
         return [target.bootstrapSSH, "-o", "StrictHostKeyChecking=ask"]
@@ -120,7 +127,9 @@ enum KeyInstaller {
         }
         let input = keys.map { $0.line + "\n" }.joined()
         let result = try await execute(installationSSH(target) + [remote], input)
-        guard result.status == 0 else { throw KeyFailure(failures[result.status] ?? "Install exited \(result.status)") }
+        guard result.status == 0 else {
+            throw KeyFailure(signingFailure(result.error) ?? failures[result.status] ?? "Install exited \(result.status)")
+        }
         switch result.output.split(whereSeparator: \.isNewline).last {
         case "gastty-added": progress("Added")
         case "gastty-match": progress("Already present or restricted")
@@ -130,7 +139,7 @@ enum KeyInstaller {
         // IdentityFile entries in ssh_config accumulate. Check the final signing
         // fingerprint as well as the authentication method and exit status.
         let proof = try await execute(verify(target, ssh: ssh, identity: primary.args), "")
-        let failure = KeyFailure("Couldn’t verify this key. Keep your existing login.")
+        let failure = KeyFailure((signingFailure(proof.error) ?? "Couldn’t verify this key.") + " Keep your existing login.")
         guard proof.status == 0 else { throw failure }
         if !authenticated(proof.error, primary.key, target: target) {
             // OpenSSH prints the resolved HostName for aliases. Resolve it

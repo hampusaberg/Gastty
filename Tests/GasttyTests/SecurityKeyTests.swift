@@ -419,3 +419,15 @@ extension SecurityKeyTests {
         } catch { XCTAssertTrue(card.log.isEmpty) }
     }
 }
+
+extension SecurityKeyTests {
+    func testPKCS11FailuresDoNotEchoOutput() throws {
+        for marker in ["C_Sign failed: 6", "C_Login failed", "signing failed for RSA"] {
+            let hint = try XCTUnwrap(KeyInstaller.signingFailure("debug1: example\n\(marker) private-output"))
+            for part in ["9A", "9C", "Yubico", "Touch", "PIN"] { XCTAssertTrue(hint.contains(part)) }
+            XCTAssertFalse(hint.contains("private-output"))
+        }
+        XCTAssertNil(KeyInstaller.signingFailure("Permission denied (publickey)."))
+        XCTAssertNil(KeyInstaller.signingFailure("Authenticated to example using publickey."))
+    }
+}
