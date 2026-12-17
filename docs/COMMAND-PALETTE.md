@@ -11,7 +11,7 @@ Press ⇧⌘P in a terminal window or choose **View → Command Palette**. Type 
 | `#` | Open tabs and windows, including Quick Terminal | `# logs` |
 | No prefix | All of the above, plus available snippets and other workspaces | `deploy` |
 
-Move with ↑ and ↓ or ⌃P and ⌃N. Press Return or click a row to choose it. Esc cancels and returns to the pane. Clicking outside dismisses the palette. The search field keeps query text out of the terminal.
+Move with ↑ and ↓ or ⌃P and ⌃N. Press Return or click a row to choose it. Esc cancels and returns to the pane. Clicking outside dismisses the palette. If you open Quick Connect with ⌘K while the palette is open, the connection opens in the palette’s original terminal window. The search field keeps query text out of the terminal.
 
 Gastty checks menu availability again after restoring pane focus. **Change Theme** opens the Settings theme browser. When matching system appearance it edits the light or dark theme for the current macOS appearance. **Split Right** and **Split Down** keep ⌘D and ⇧⌘D. Remap them and the palette under **Settings → Keyboard**.
 
@@ -19,9 +19,13 @@ Gastty checks menu availability again after restoring pane focus. **Change Theme
 
 ## Quick Terminal
 
-Press **Control + backtick** while Gastty is running, even from another app. **View → Toggle Quick Terminal** also works. The panel opens under the pointer’s display menu bar, joins Spaces and supports tabs, splits, Find and the command palette. The panel and its command palette use AppKit’s nonactivating panel style. Gastty orders the panel on the current Space before giving it keyboard focus, so regular windows stay put even over another app’s full-screen Space. Terminal input and Secure Keyboard Entry follow the key panel while the other app remains active.
+Press **Control + backtick** while Gastty is running, even from another app. **View → Toggle Quick Terminal** also works. The panel opens under the pointer’s display menu bar, joins Spaces and supports tabs, splits, Find and the command palette.
 
-A second press hides the panel and keeps the shells running. Closing the final pane or typing `exit` in the last shell ends that panel. The next toggle starts fresh.
+Quick Terminal uses AppKit’s nonactivating panel style for the initial slide. It positions the panel on the current Space and focuses the terminal before activating Gastty. This order helps keep regular windows in place. macOS may still switch Spaces when activating Gastty over a full-screen app.
+
+Once Gastty is active, the usual menu shortcuts, remaps, command palette and [broadcast paste confirmation](SSH.md#broadcast) work through the focused pane. If you press a Command shortcut during activation, Gastty checks that the same pane still has focus before asking the menu to handle it. If the menu is unavailable you may hear a beep. Wait for the slide to finish and try again. Secure Keyboard Entry also follows the panel during the handoff.
+
+A second press hides the panel and keeps the shells running. If you opened Quick Terminal from another app and stayed in the panel, Gastty asks macOS to return focus to that app. Choosing a different window takes precedence. Closing the final pane or typing `exit` in the last shell ends that panel. The next toggle starts fresh.
 
 In **Settings → Keyboard → Quick Terminal** you can
 
