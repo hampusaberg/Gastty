@@ -129,6 +129,7 @@ targets:
       - Sources/TerminalApp/Persistence
       - Sources/TerminalApp/Workspaces/Workspace.swift
       - Sources/TerminalApp/Workspaces/WorkspaceStore.swift
+      - Sources/TerminalApp/SSHModels
       - Sources/TerminalApp/SavedConnections/SavedConnection.swift
       - Sources/TerminalApp/SavedConnections/CredentialStore.swift
       - Sources/TerminalApp/SavedConnections/ConnectionStore.swift

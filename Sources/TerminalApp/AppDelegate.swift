@@ -512,6 +512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        controllers.forEach { $0.stopSSHServices() }
         ConnectionStore.shared.flushPending()
         // Snapshot tabs / splits / cwds so the next launch can rebuild
         // them. Saved to `state.json` in our App Support folder.
@@ -769,6 +770,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileMenu.addItem(.separator())
         addRegistryItem(to: fileMenu, id: "quickConnect",
                         action: #selector(showQuickConnect(_:)))
+        addRegistryItem(to: fileMenu, id: "reconnectSSH", action: #selector(SurfaceHostView.reconnectSSH(_:)))
         addRegistryItem(to: fileMenu, id: "openConnections",
                         action: #selector(showConnectionsWindow(_:)))
         let keys = fileMenu.addItem(withTitle: "Security Keys…", action: #selector(showSecurityKeys(_:)), keyEquivalent: "")
@@ -787,6 +789,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)),
                          keyEquivalent: "a")
+
+        editMenu.addItem(.separator())
+        addRegistryItem(to: editMenu, id: "snippets", action: #selector(SurfaceHostView.showSnippets(_:)))
+        addRegistryItem(to: editMenu, id: "broadcast", action: #selector(SurfaceHostView.toggleBroadcast(_:)))
 
         // ---- View
         let viewItem = NSMenuItem(); main.addItem(viewItem)

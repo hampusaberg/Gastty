@@ -71,7 +71,8 @@ final class GhosttyRuntime: ObservableObject {
 
             switch action.tag {
             case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
-                DispatchQueue.main.async { host.prompts?.close() }
+                let status = action.action.child_exited.exit_code
+                DispatchQueue.main.async { host.childExited(status) }
                 return true
 
             case GHOSTTY_ACTION_NEW_SPLIT:
@@ -223,7 +224,11 @@ final class GhosttyRuntime: ObservableObject {
             guard let userdata else { return }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
             DispatchQueue.main.async {
-                GhosttyRuntime.shared.handleSurfaceClose(host)
+                // A config reload can reset wait-after-command. The exit
+                // action owns SSH shutdown, even if a close follows it.
+                if host.connectionID == nil || !host.disconnected {
+                    GhosttyRuntime.shared.handleSurfaceClose(host)
+                }
             }
         }
 
@@ -322,7 +327,7 @@ extension GhosttyRuntime {
     enum ClipboardOperation { case paste, read, write, clear }
 
     static func confirmClipboard(on host: SurfaceHostView, operation: ClipboardOperation, pasteText: String = "",
-                                 completion: @escaping (Bool) -> Void) {
+                                 recipientCount: Int = 1, completion: @escaping (Bool) -> Void) {
         guard let window = host.window, window.isKeyWindow, window.firstResponder === host,
               window.attachedSheet == nil else {
             completion(false)
@@ -331,7 +336,7 @@ extension GhosttyRuntime {
         let alert = NSAlert()
         switch operation {
         case .paste:
-            alert.messageText = "Paste into this terminal?"
+            alert.messageText = recipientCount == 1 ? "Paste into this terminal?" : "Paste into all \(recipientCount) terminals?"
             alert.informativeText = "The clipboard contains text that could run commands immediately."
                 + "\n\n" + TerminalContent.pastePreview(pasteText)
         case .read:

@@ -8,6 +8,7 @@ import AppKit
 /// sidebar stays a fast "where do I want to go" surface.
 final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
 
+    private var tunnels = [UUID: SSHTunnel]()
     var onPick: ((SavedConnection) -> Void)?
     var onManageConnections: (() -> Void)?
     weak var hostWindow: NSWindow?
@@ -151,6 +152,10 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     @objc private func reload() {
         let store = ConnectionStore.shared
+        for (id, tunnel) in tunnels where !store.connections.contains(tunnel.connection) {
+            tunnel.stop()
+            tunnels.removeValue(forKey: id)
+        }
         folders = store.folders          // ALL folders — used by folderItem lookup
         rootConnections = store.rootConnections
         // Clear the cache so stale/empty-name stubs from earlier calls don't
@@ -185,6 +190,16 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
         switch item.row {
         case .connection(let connection):
+            let split = menu.addItem(withTitle: "Open in Right Split", action: #selector(openSplit(_:)), keyEquivalent: "")
+            split.target = self
+            split.representedObject = connection
+            if !connection.forwards.isEmpty {
+                let title = tunnels[connection.id] == nil ? "Start Tunnel Only" : "Stop Tunnel"
+                let tunnel = menu.addItem(withTitle: title, action: #selector(toggleTunnel(_:)), keyEquivalent: "")
+                tunnel.representedObject = connection
+                tunnel.target = self
+            }
+            menu.addItem(.separator())
             let edit = menu.addItem(withTitle: "Edit…",
                                     action: #selector(editConnection(_:)),
                                     keyEquivalent: "")
@@ -217,6 +232,38 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         }
 
         return menu
+    }
+
+    @objc private func openSplit(_ sender: NSMenuItem) {
+        guard let connection = sender.representedObject as? SavedConnection else { return }
+        (window?.windowController as? TerminalWindowController)?.openConnection(connection, inSplit: true)
+    }
+
+    func stopTunnels() {
+        for tunnel in tunnels.values { tunnel.stop() }
+        tunnels.removeAll()
+    }
+
+    @objc private func toggleTunnel(_ sender: NSMenuItem) {
+        guard let connection = sender.representedObject as? SavedConnection, let window else { return }
+        let id = connection.id
+        if let tunnel = tunnels.removeValue(forKey: id) {
+            tunnel.stop()
+        } else {
+            do {
+                tunnels[id] = try SSHTunnel(connection: connection, window: window) { [weak self] tunnel in
+                    guard let self, self.tunnels[id] === tunnel else { return }
+                    self.tunnels.removeValue(forKey: id)
+                    self.reload()
+                    guard let window = self.window else { return }
+                    let alert = NSAlert()
+                    alert.messageText = "Tunnel stopped for \(connection.displayName)"
+                    alert.informativeText = "Check your SSH connection and that the listening ports are available."
+                    alert.beginSheetModal(for: window)
+                }
+            } catch { NSAlert(error: error).beginSheetModal(for: window) }
+        }
+        reload()
     }
 
     @objc private func addSubFolder(_ sender: NSMenuItem) {
@@ -403,10 +450,11 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             cell.textField?.stringValue = folder.name.isEmpty ? "Untitled" : folder.name
             cell.textField?.font = .systemFont(ofSize: 12, weight: .medium)
         case .connection(let connection):
-            cell.imageView?.image = NSImage(systemSymbolName: "terminal",
-                                            accessibilityDescription: nil)
-            cell.imageView?.contentTintColor = .secondaryLabelColor
-            cell.textField?.stringValue = connection.displayName
+            let running = tunnels[connection.id] != nil
+            cell.imageView?.image = NSImage(systemSymbolName: running ? "network" : "terminal",
+                                            accessibilityDescription: running ? "Tunnel process running" : nil)
+            cell.imageView?.contentTintColor = running ? .systemGreen : .secondaryLabelColor
+            cell.textField?.stringValue = (running ? "Tunnel · " : "") + connection.displayName
             cell.textField?.font = .systemFont(ofSize: 12)
         }
         return cell

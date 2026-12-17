@@ -38,6 +38,7 @@ struct PersistedSessionState: Codable {
 
 indirect enum PersistedSplitNode: Codable {
     case leaf(workingDirectory: String?)
+    case ssh(UUID)
     case split(orientation: PersistedOrientation,
                first: PersistedSplitNode,
                second: PersistedSplitNode,
@@ -50,7 +51,7 @@ indirect enum PersistedSplitNode: Codable {
     // The `ratio` key is decoded with `decodeIfPresent` so legacy splits
     // default to 0.5.
     private enum OuterKey: String, CodingKey { case leaf, split }
-    private enum LeafKey: String, CodingKey { case workingDirectory }
+    private enum LeafKey: String, CodingKey { case workingDirectory, connectionID }
     private enum SplitKey: String, CodingKey {
         case orientation, first, second, ratio
     }
@@ -63,6 +64,10 @@ indirect enum PersistedSplitNode: Codable {
         let outer = try decoder.container(keyedBy: OuterKey.self)
         if outer.allKeys.contains(.leaf) {
             let inner = try outer.nestedContainer(keyedBy: LeafKey.self, forKey: .leaf)
+            if let id = try inner.decodeIfPresent(UUID.self, forKey: .connectionID) {
+                self = .ssh(id)
+                return
+            }
             let wd = try inner.decodeIfPresent(String.self, forKey: .workingDirectory)
             self = .leaf(workingDirectory: wd)
         } else if outer.allKeys.contains(.split) {
@@ -85,6 +90,9 @@ indirect enum PersistedSplitNode: Codable {
     func encode(to encoder: Encoder) throws {
         var outer = encoder.container(keyedBy: OuterKey.self)
         switch self {
+        case .ssh(let id):
+            var inner = outer.nestedContainer(keyedBy: LeafKey.self, forKey: .leaf)
+            try inner.encode(id, forKey: .connectionID)
         case .leaf(let wd):
             var inner = outer.nestedContainer(keyedBy: LeafKey.self, forKey: .leaf)
             try inner.encodeIfPresent(wd, forKey: .workingDirectory)

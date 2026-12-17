@@ -2,6 +2,20 @@
 # Runs locally under macOS Bash 3.2, from both saved sessions and Ghostty's
 # interactive shell functions. Only the fixed sh command below runs remotely.
 ssh_bin=${GASTTY_SSH_BIN:-ssh}
+# login(1) on Darwin may report zero regardless of the actual SSH status.
+# Open the private result once and unlink it now. Only Gastty and this
+# supervisor keep descriptors. Never pass the descriptor to the SSH client.
+if [[ $1 == pane ]]; then
+    result=$2
+    shift 2
+    exec 3>"$result" || exit 1
+    /bin/rm -f -- "$result"
+    /bin/bash "$0" "$@" 3>&-
+    status=$?
+    printf '%d\n' "$status" >&3
+    exit "$status"
+fi
+
 unset GASTTY_SSH_BIN
 mode=$1
 shift
