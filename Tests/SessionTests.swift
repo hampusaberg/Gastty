@@ -16,6 +16,7 @@ final class SurfaceHostView: NSView {
     var workingDirectory: String?
     var badgeBottom: CGFloat = 8
     var connectionID: UUID?
+    var launch: SSHLaunch?
     var inputMode = PaneInputMode.writable
     var acceptsInput: Bool { inputMode == .writable }
     var safeToMirror = true
@@ -30,6 +31,7 @@ final class SurfaceHostView: NSView {
                      launch: SSHLaunch? = nil, restoredID: UUID? = nil) {
         self.init(frame: .zero)
         initialWorkingDirectory = workingDirectory
+        self.launch = launch
         connectionID = launch?.connection.id ?? restoredID
         if restoredID != nil { inputMode = .disconnected }
     }
@@ -43,6 +45,7 @@ final class SurfaceHostView: NSView {
 }
 
 @MainActor final class TabBarView {
+    var isVertical = false
     var activeSession: Session?
     var onRefresh: ((Session) -> Void)?
     func refreshIndicators(for session: Session) { onRefresh?(session) }

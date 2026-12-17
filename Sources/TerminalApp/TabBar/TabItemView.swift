@@ -7,7 +7,7 @@ import AppKit
 /// - Double-click the title to rename (NSTextField becomes editable).
 /// - Click × to close.
 /// - Right-click opens a context menu (Rename / Close / Duplicate).
-/// - Click-and-drag horizontally to reorder.
+/// - Click-and-drag to reorder.
 ///
 /// IMPORTANT: with `.fullSizeContentView` on the host window the tab bar
 /// sits in the titlebar zone, where AppKit normally claims mouseDown for
@@ -22,6 +22,8 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
     let indicators = TabIndicators()
     private let titleField = NSTextField(labelWithString: "")
+    private lazy var titleCenter = titleField.centerYAnchor.constraint(equalTo: centerYAnchor)
+    private var subtitleField: NSTextField?
     private let closeButton = NSButton()
     private let backgroundLayer = CALayer()
 
@@ -73,7 +75,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
         refreshAccessibility()
         refreshIndicators()
         NSLayoutConstraint.activate([
-            titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleCenter,
             indicators.leadingAnchor.constraint(equalTo: leadingAnchor),
             indicators.trailingAnchor.constraint(equalTo: trailingAnchor),
             indicators.topAnchor.constraint(equalTo: topAnchor),
@@ -94,11 +96,49 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     // tap on the tab as a window-move grab.
     override var mouseDownCanMoveWindow: Bool { false }
 
-    /// Hard-pin our intrinsic height so NSStackView's `.fill` / `.gravityAreas`
-    /// distributions can't stretch us. Width stays flexible — horizontal
-    /// mode wants equal widths, vertical mode pins to the bar width.
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 28)
+    /// The field only exists in a rich vertical row. Its trailing edge follows
+    /// the indicator reservation when a pane gains or loses a badge.
+    func setRichRow(_ rich: Bool) {
+        guard rich != (subtitleField != nil) else { return }
+        titleCenter.constant = rich ? 8 : 0
+        if rich {
+            let subtitle = NSTextField(labelWithString: "")
+            subtitle.translatesAutoresizingMaskIntoConstraints = false
+            subtitle.font = .systemFont(ofSize: 11)
+            subtitle.textColor = .secondaryLabelColor
+            subtitle.lineBreakMode = .byTruncatingHead
+            subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            addSubview(subtitle)
+            NSLayoutConstraint.activate([
+                subtitle.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
+                subtitle.trailingAnchor.constraint(equalTo: titleField.trailingAnchor),
+                subtitle.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -8)
+            ])
+            subtitleField = subtitle
+            refreshSubtitle()
+        } else {
+            subtitleField?.removeFromSuperview()
+            subtitleField = nil
+        }
+    }
+
+    func refreshSubtitle() {
+        guard let subtitleField else { return }
+        let host = session.activeSurface
+        let text: String
+        if let target = host.launch?.connection.host {
+            text = target
+        } else if let id = host.connectionID {
+            text = ConnectionStore.shared.allConnections.first { $0.id == id }?.host ?? "SSH"
+        } else if let cwd = host.workingDirectory ?? host.initialWorkingDirectory {
+            text = (cwd as NSString).abbreviatingWithTildeInPath
+        } else {
+            text = "Local shell"
+        }
+        if subtitleField.stringValue != text {
+            subtitleField.stringValue = text
+            subtitleField.toolTip = text
+        }
     }
 
     /// Reflect the latest session title (called after a rename elsewhere).
@@ -114,6 +154,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
     }
 
     func refreshIndicators() {
+        refreshSubtitle()
         indicators.update(session)
         if toolTip != indicators.summary { toolTip = indicators.summary }
     }
@@ -133,6 +174,12 @@ final class TabItemView: NSView, NSTextFieldDelegate {
             ? NSColor.controlAccentColor.withAlphaComponent(0.25).cgColor
             : NSColor.controlBackgroundColor.withAlphaComponent(0.05).cgColor
         titleField.textColor = isActive ? .labelColor : .secondaryLabelColor
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if hit === titleField && !titleField.isEditable || hit != nil && hit === subtitleField { return self }
+        return hit
     }
 
     // MARK: - Mouse handling (single mouseDown consumes the whole sequence)
@@ -166,8 +213,8 @@ final class TabItemView: NSView, NSTextFieldDelegate {
             case .leftMouseDragged:
                 let curr = next.locationInWindow
                 if !didDrag {
-                    let dx = curr.x - startInWindow.x
-                    if abs(dx) < Self.dragThreshold { continue }
+                    let distance = tabBar?.isVertical == true ? curr.y - startInWindow.y : curr.x - startInWindow.x
+                    if abs(distance) < Self.dragThreshold { continue }
                     didDrag = true
                     if tabBar?.activeSession?.id != session.id {
                         tabBar?.activate(session: session)
@@ -212,6 +259,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
             if !new.isEmpty {
                 session.title = new
                 session.titleLocked = true
+                session.owner?.refreshSessionTitle(session)
             }
         }
         titleField.stringValue = session.title

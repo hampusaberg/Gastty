@@ -33,18 +33,17 @@ enum TabOrder {
 struct CodingAgent: Equatable {
     let name: String
     let commands: [String]
-    var bundleIDs: [String] = []
     var symbol = "sparkles"
 
     static let known = [
-        CodingAgent(name: "Claude Code", commands: ["claude", "claude-code"], bundleIDs: ["com.anthropic.claudefordesktop"]),
-        CodingAgent(name: "Codex", commands: ["codex", "codex-cli"], bundleIDs: ["com.openai.codex", "com.openai.chat"],
+        CodingAgent(name: "Claude Code", commands: ["claude", "claude-code"]),
+        CodingAgent(name: "Codex", commands: ["codex", "codex-cli"],
                     symbol: "chevron.left.forwardslash.chevron.right"),
         CodingAgent(name: "Gemini CLI", commands: ["gemini", "gemini-cli"], symbol: "sparkle"),
         CodingAgent(name: "Aider", commands: ["aider"], symbol: "hammer"),
         CodingAgent(name: "OpenCode", commands: ["opencode"], symbol: "terminal"),
         CodingAgent(name: "GitHub Copilot", commands: ["copilot", "github-copilot", "gh-copilot"], symbol: "airplane"),
-        CodingAgent(name: "Cursor Agent", commands: ["cursor-agent"], bundleIDs: ["com.todesktop.230313mzl4w4u92"], symbol: "cursorarrow"),
+        CodingAgent(name: "Cursor Agent", commands: ["cursor-agent"], symbol: "cursorarrow"),
         CodingAgent(name: "Amp", commands: ["amp"], symbol: "bolt")
     ]
 

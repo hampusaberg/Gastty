@@ -35,6 +35,7 @@ extension TabColor {
 /// reserve space beside the title. The bottom accent uses the full width.
 final class TabIndicators: NSView {
     private struct State: Equatable {
+        var pinned: Bool
         var tag: TabColor?
         var agent: CodingAgent?
         var locked = false
@@ -48,6 +49,8 @@ final class TabIndicators: NSView {
     private var state: State?
     private var icon: NSImage?
     private var dot: TabStatusDot?
+    private static let pin = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")?
+        .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
     private static let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Read-only pane")?
         .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
     private static let zoomLabel = "Zoomed pane"
@@ -62,7 +65,7 @@ final class TabIndicators: NSView {
 
     func update(_ session: Session) {
         let pane = session.activeSurface
-        let next = State(tag: session.tabColor, agent: pane.agent, locked: pane.isReadOnly,
+        let next = State(pinned: session.pinned, tag: session.tabColor, agent: pane.agent, locked: pane.isReadOnly,
                          zoomed: session.isZoomed, attention: session.attention, disconnected: pane.disconnected,
                          status: pane.commandStatus)
         guard next != state else { return }
@@ -75,6 +78,7 @@ final class TabIndicators: NSView {
         icon = state.agent?.icon
         dot = TabStatusDot(attention: state.attention, disconnected: state.disconnected, status: state.status)
         var labels: [String] = []
+        if state.pinned { labels.append("Pinned") }
         if let tag = state.tag { labels.append(tag.rawValue.capitalized + " tag") }
         if let agent = state.agent { labels.append(agent.name) }
         if state.locked { labels.append("Read-only pane") }
@@ -93,7 +97,7 @@ final class TabIndicators: NSView {
         setAccessibilityLabel(description)
         summary = isHidden ? nil : description
         let trailing: CGFloat = (state.locked ? 16 : 0) + (state.zoomed ? 16 : 0) + (dot == nil ? 0 : 12)
-        onLayoutChange?(icon == nil ? 8 : 28, trailing)
+        onLayoutChange?((icon == nil ? 8 : 28) + (state.pinned ? 16 : 0), trailing)
         if !isHidden { needsDisplay = true }
     }
 
@@ -110,9 +114,8 @@ final class TabIndicators: NSView {
                 edge.stroke()
             }
         }
-        if let icon {
-            draw(icon.isTemplate ? icon.withSymbolConfiguration(.init(paletteColors: [.labelColor])) : icon, at: 8, size: 14)
-        }
+        if state.pinned { draw(Self.pin, at: 8, size: 12) }
+        draw(icon?.withSymbolConfiguration(.init(paletteColors: [.labelColor])), at: state.pinned ? 24 : 8, size: 14)
         var x = bounds.maxX - 26
         if let dot {
             let color: NSColor

@@ -31,18 +31,9 @@ extension CodingAgent {
 
     @MainActor var icon: NSImage? {
         if let cached = Self.icons[name] { return cached }
-        let workspace = NSWorkspace.shared
-        for id in bundleIDs {
-            if let url = workspace.urlForApplication(withBundleIdentifier: id) {
-                let image = workspace.icon(forFile: url.path)
-                image.size = NSSize(width: 16, height: 16)
-                Self.icons[name] = image
-                return image
-            }
-        }
-        let fallback = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
-        Self.icons[name] = fallback
-        return fallback
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
+        Self.icons[name] = image
+        return image
     }
 }
 
