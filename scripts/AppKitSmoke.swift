@@ -572,6 +572,15 @@ struct Smoke {
         print("SSH retained exit 255, resolved a fresh UUID target and closed on exit 0")
         wc.activateTab(at: 0)
         window.makeFirstResponder(host)
+        func submitLine(in pane: SurfaceHostView) {
+            pane.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        }
+        func sendCommand(_ value: String, to pane: SurfaceHostView) {
+            ghostty_surface_text(pane.surface!, value, UInt(value.utf8.count))
+            submitLine(in: pane)
+        }
         host.showSnippets(nil)
         waitForWindow { window.attachedSheet?.isKeyWindow == true }
         let snippetViews = descendants(window.attachedSheet!.contentView!)
@@ -580,6 +589,10 @@ struct Smoke {
         snippetFields.first { $0.placeholderString?.contains("Single-line") == true }!.stringValue = "echo SNIPPET-INSERTED"
         snippetViews.compactMap { $0 as? NSButton }.first { $0.title == "Insert" }!.performClick(nil)
         waitForWindow { window.attachedSheet == nil && viewport().contains("SNIPPET-INSERTED") }
+        // Finish the fixture line before testing broadcast and prompt navigation.
+        host.hasShellMarkers = false
+        submitLine(in: host)
+        waitForWindow { host.hasShellMarkers }
         print("Snippet picker inserted into the original pane")
         let firstFolder = store.addFolder(name: "First")
         let secondFolder = store.addFolder(name: "Second")
@@ -764,12 +777,16 @@ struct Smoke {
         window.makeFirstResponder(second)
         second.toggleBroadcast(nil)
         board.clearContents()
-        precondition(board.setString("mirrortest", forType: .string))
+        precondition(board.setString("echo mirrortest", forType: .string))
         second.paste(nil)
         second.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                               timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                               characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7)!)
         waitForWindow { viewport().contains("mirrortestx") && viewport(second.surface!).contains("mirrortestx") }
+        host.hasShellMarkers = false
+        second.hasShellMarkers = false
+        submitLine(in: second)
+        waitForWindow { host.hasShellMarkers && second.hasShellMarkers }
         print("Broadcast mirrored text paste and a physical key")
         let other = wc.addNewSession(title: "Other")
         precondition(!session.broadcasting && host.broadcastBadge == nil && second.broadcastBadge == nil)
@@ -784,12 +801,6 @@ struct Smoke {
         precondition([host, second].allSatisfy { $0.presentation?.isVisible == true })
         precondition(host.presentation?.isFocused == false && second.presentation?.isFocused == true)
         print("Background tab occlusion and split focus passed")
-        func sendCommand(_ value: String, to pane: SurfaceHostView) {
-            ghostty_surface_text(pane.surface!, value, UInt(value.utf8.count))
-            pane.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                                                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
-        }
 
         window.makeFirstResponder(host)
         func mouse(_ type: NSEvent.EventType, y: CGFloat, flags: NSEvent.ModifierFlags = []) -> NSEvent {
@@ -832,9 +843,9 @@ struct Smoke {
         print("Picker selected all 80 lines after a real click and removed both local monitors")
 
         let url = "https://docs.example.com/" + String(repeating: "manual/", count: 90)
-        let fixture = NSHomeDirectory() + "/link"
-        try! "\u{1B}]8;;\(url)\u{7}Documentation\u{1B}]8;;\u{7}\n".write(toFile: fixture, atomically: true, encoding: .utf8)
-        sendCommand("clear; cat \(KeyTools.quote(fixture))", to: host)
+        let linkFile = NSHomeDirectory() + "/link"
+        try! "\u{1B}]8;;\(url)\u{7}Documentation\u{1B}]8;;\u{7}\n".write(toFile: linkFile, atomically: true, encoding: .utf8)
+        sendCommand("clear; cat \(KeyTools.quote(linkFile))", to: host)
         waitForWindow { viewport().hasPrefix("Documentation") }
         let initialFrame = window.frame
         var opened: URL?
