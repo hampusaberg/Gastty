@@ -2,7 +2,7 @@
 
 ## Command Palette
 
-Press ⇧⌘P in a terminal window or choose **View → Command Palette**. Type part of a name. Matches at the start of a title or at word boundaries rank higher, so `nt` finds **New Tab**. Underlines show the matching characters. Clear the query to see recent selections first. Gastty remembers the last 20 distinct selections until quit.
+Press ⇧⌘P in a terminal window, click **Palette** in the [tab sidebar](LAYOUT.md#sidebar) footer, or choose **View → Command Palette**. Type part of a name. Matches at the start of a title or at word boundaries rank higher, so `nt` finds **New Tab**. Underlines show the matching characters. Clear the query to see recent selections first. Gastty remembers the last 20 distinct selections until quit.
 
 | Start with | Search | Example |
 | --- | --- | --- |
@@ -13,13 +13,15 @@ Press ⇧⌘P in a terminal window or choose **View → Command Palette**. Type 
 
 Move with ↑ and ↓ or ⌃P and ⌃N. Press Return or click a row to choose it. Esc cancels and returns to the pane. Clicking outside dismisses the palette. If you open Quick Connect with ⌘K while the palette is open, the connection opens in the palette’s original terminal window. The search field keeps query text out of the terminal.
 
+Choose **Use Tab Sidebar** to switch between top tabs and sidebar rows. **Focus Tabs** moves keyboard focus to the selected tab. Use the arrow keys to browse, Shift-F10 for the row menu or Esc to return to the pane. Change row density in **Settings → Appearance → Sidebar rows**.
+
 Gastty checks menu availability again after restoring pane focus. **Change Theme** opens the Settings theme browser. When matching system appearance it edits the light or dark theme for the current macOS appearance. **Split Right** and **Split Down** keep ⌘D and ⇧⌘D. Remap them and the palette under **Settings → Keyboard**.
 
 **Snippet · Insert** sends a single line to the original pane without Return. **Snippet · Review** opens the [Snippets picker](SSH.md#snippets) for placeholders and snippets marked **Run immediately**. Check the command and destination before sending. Read-only panes, disconnected sessions and detected password prompts omit snippets. Password detection can miss prompts, especially on remote systems.
 
 ## Quick Terminal
 
-Press **Control + backtick** while Gastty is running, even from another app. **View → Toggle Quick Terminal** also works. The panel opens under the pointer’s display menu bar, joins Spaces and supports tabs, splits, Find and the command palette.
+Press **Control + backtick** while Gastty is running, even from another app. **View → Toggle Quick Terminal** also works. The panel opens under the pointer’s display menu bar, joins Spaces and supports tabs, splits, Find and the command palette. It follows the [tab layout](LAYOUT.md) preference, temporarily using compact top tabs when less than 280 points remain above the resize grip.
 
 Quick Terminal uses AppKit’s nonactivating panel style for the initial slide. It positions the panel on the current Space and focuses the terminal before activating Gastty. This order helps keep regular windows in place. macOS may still switch Spaces when activating Gastty over a full-screen app.
 

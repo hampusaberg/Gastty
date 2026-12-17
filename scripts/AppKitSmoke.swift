@@ -314,6 +314,9 @@ struct Smoke {
             precondition(command.keyEquivalent == "p" && command.keyEquivalentModifierMask.contains([.command, .shift]))
             let initialItems = PaletteSources.items(for: host, windows: [wc])
             precondition(!initialItems.contains { $0.id == "command:commandPalette" })
+            precondition(initialItems.contains { $0.id == "command:toggleTabLayout" && $0.shortcut == "⌥⌘S" })
+            precondition(initialItems.contains { $0.id == "command:focusTabs" })
+            precondition(!initialItems.contains { $0.id == "command:tabContextMenu" })
             precondition(ShortcutConflictDetector.canDispatch("commandPalette"))
             precondition(app.sendAction(command.action!, to: command.target, from: command))
             let palette = delegate.palette!
@@ -323,6 +326,26 @@ struct Smoke {
             precondition(!palette.hidesOnDeactivate && palette.collectionBehavior.contains(.fullScreenAuxiliary))
             delegate.showCommandPalette(nil)
             waitForWindow { window.firstResponder === host && host.presentation?.isFocused == true }
+
+            wc.applyLayout(.sidebar, density: .rich)
+            window.contentView!.layoutSubtreeIfNeeded()
+            let footer = bar.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "commandPalette" }!
+            let registry = ShortcutRegistry.shared
+            precondition(footer.title.contains(registry.binding(for: "commandPalette").displayString))
+            registry.setBinding(.init(key: "p", mods: [.control, .command]), for: "commandPalette")
+            precondition(footer.title.contains("⌃⌘P") && footer.toolTip?.contains("⌃⌘P") == true)
+            registry.resetBinding(for: "commandPalette")
+            precondition(footer.title.contains("⇧⌘P"))
+            precondition(app.sendAction(footer.action!, to: footer.target, from: footer))
+            waitForWindow { palette.isKeyWindow && palette.parent === window }
+            let search = descendants(palette.contentView!).compactMap { $0 as? NSSearchField }.first!
+            search.stringValue = "> Focus Tabs"
+            palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+            palette.runSelected()
+            waitForWindow { (window.firstResponder as? TabItemView)?.session === session }
+            window.makeFirstResponder(host)
+            wc.applyLayout(.top, density: .rich)
+            window.contentView!.layoutSubtreeIfNeeded()
 
             delegate.toggleQuickTerminal(nil)
             let quick = delegate.quickTerminal!
@@ -337,6 +360,10 @@ struct Smoke {
                 precondition(app.target(forAction: item.action!, to: nil, from: item) as? NSResponder === shell)
             }
             precondition(SecureKeyboard.shared.panelFocused)
+            panel.contentView!.layoutSubtreeIfNeeded()
+            precondition(!quick.tabBar.isVertical && quick.tabBar.frame.height == TerminalLayout.stripHeight)
+            let grip = panel.contentView!.subviews.compactMap { $0 as? QuickTerminalGrip }.first!
+            precondition(quick.tabBar.superview!.frame.minY == grip.frame.maxY)
             let original = shell.surface!
             let calls = shell.presentationCalls.visibility
             delegate.toggleQuickTerminal(nil)
