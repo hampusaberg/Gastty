@@ -3,7 +3,7 @@ import CoreText
 import GhosttyKit
 
 final class FontPreviewView: NSView {
-    static let sample = "if (x != 0 && y >= 1) => a -> b; www \u{E0A0} main"
+    static let sample = "0O 1lI != => ->"
     static let maxPointSize: CGFloat = 20
 
     let label = NSTextField(labelWithString: "")
