@@ -128,24 +128,29 @@ enum TabStatusDot: Equatable {
 /// Decide overflow before subtracting arrows so they disappear as soon as tabs fit.
 struct TabStripMetrics {
     static let spacing: CGFloat = 2
-    static let minimum: CGFloat = 144
+    static let minimum: CGFloat = 120
     static let arrows: CGFloat = 48
     let itemWidth: CGFloat
     let viewport: CGFloat
     let overflows: Bool
+    let visibleCount: Int
 
     init(available: CGFloat, count: Int) {
         let gaps = CGFloat(max(0, count - 1)) * Self.spacing
         let share = floor((available - gaps) / CGFloat(max(1, count)))
         overflows = count > 0 && share < Self.minimum
-        itemWidth = min(200, max(Self.minimum, share))
-        viewport = max(0, available - (overflows ? Self.arrows : 0))
+        let usable = max(0, available - (overflows ? Self.arrows : 0))
+        visibleCount = overflows ? Int((usable + Self.spacing) / (Self.minimum + Self.spacing)) : count
+        itemWidth = overflows ? Self.minimum : min(200, max(Self.minimum, share))
+        // Clip at a tab boundary, including the final scroll position.
+        viewport = max(0, CGFloat(visibleCount) * (itemWidth + Self.spacing) - Self.spacing)
     }
 }
 
 struct TerminalHeaderState: Equatable {
     var zoomed = false
     var disconnected = false
+    var exitStatus: UInt32?
     var readOnly = false
     var broadcasting = false
 
@@ -153,10 +158,40 @@ struct TerminalHeaderState: Equatable {
 
     var title: String {
         var labels = [String]()
-        if disconnected { labels.append("SSH disconnected") }
+        if disconnected { labels.append(exitStatus.map { "Disconnected (exit \($0))" } ?? "Disconnected") }
         if broadcasting { labels.append("Broadcasting") }
         if readOnly { labels.append("Read-only") }
         if zoomed { labels.append("Zoomed") }
         return labels.joined(separator: "  ·  ")
+    }
+}
+
+/// Resolve the final insets before changing the terminal frame. An overlay
+/// keeps exactly the same terminal size as its collapsed strip.
+struct TerminalLayout: Equatable {
+    static let railWidth: CGFloat = 240
+    static let stripHeight: CGFloat = 30
+    let size: CGSize
+    let preference: LayoutPreference
+    let collapsed: Bool
+    let density: SidebarRowDensity
+    let connections: Bool
+    let header: Bool
+
+    var expanded: Bool { preference == .sidebar && !collapsed }
+    var overlay: Bool { expanded && size.width < Self.railWidth + 480 }
+    var topInset: CGFloat { expanded && !overlay ? 0 : Self.stripHeight + 1 }
+    var leadingInset: CGFloat {
+        if expanded { return overlay ? 0 : Self.railWidth + 1 }
+        return preference == .top && connections && size.width >= 640 ? Self.railWidth + 1 : 0
+    }
+    var connectionsHeight: CGFloat {
+        guard connections else { return 0 }
+        if expanded { return floor((size.height - 120) * 0.43) }
+        return preference == .top ? terminal.height : 0
+    }
+    var terminal: CGRect {
+        CGRect(x: leadingInset, y: 0, width: size.width - leadingInset,
+               height: size.height - topInset - (header ? 30 : 0))
     }
 }

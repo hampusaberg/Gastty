@@ -50,10 +50,34 @@ final class TabLayoutTests: XCTestCase {
         let small = TabStripMetrics(available: exact - 1, count: 3)
         XCTAssertTrue(small.overflows)
         XCTAssertEqual(small.itemWidth, TabStripMetrics.minimum)
-        XCTAssertEqual(small.viewport, exact - 1 - TabStripMetrics.arrows)
+        XCTAssertEqual(small.visibleCount, 2)
+        XCTAssertEqual(small.viewport, 2 * TabStripMetrics.minimum + TabStripMetrics.spacing)
+        for width in 180...1200 {
+            let metrics = TabStripMetrics(available: CGFloat(width), count: 13)
+            XCTAssertLessThanOrEqual(metrics.viewport + TabStripMetrics.arrows, CGFloat(width))
+            XCTAssertEqual((metrics.viewport + 2).truncatingRemainder(dividingBy: metrics.itemWidth + 2), 0)
+        }
         let fit = TabStripMetrics(available: exact, count: 3)
         XCTAssertFalse(fit.overflows)
         XCTAssertEqual(fit.viewport, exact)
         XCTAssertEqual(TabStripMetrics(available: 12, count: 50).viewport, 0)
+    }
+}
+
+extension TabLayoutTests {
+    func testOverlayAndCollapsePreserveTerminalSize() {
+        func layout(width: CGFloat, collapsed: Bool) -> TerminalLayout {
+            TerminalLayout(size: CGSize(width: width, height: 600), preference: .sidebar, collapsed: collapsed,
+                           density: .rich, connections: true, header: false)
+        }
+        let narrow = layout(width: 560, collapsed: false)
+        XCTAssertTrue(narrow.overlay)
+        XCTAssertEqual(narrow.terminal, layout(width: 560, collapsed: true).terminal)
+        XCTAssertEqual(narrow.terminal.width, 560)
+        let wide = layout(width: 900, collapsed: false)
+        XCTAssertFalse(wide.overlay)
+        XCTAssertEqual(wide.terminal.height, 600)
+        XCTAssertEqual(wide.terminal.width, 659)
+        XCTAssertEqual(layout(width: 900, collapsed: true).connectionsHeight, 0)
     }
 }
