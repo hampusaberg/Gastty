@@ -452,6 +452,62 @@ struct Smoke {
         precondition([host, second].allSatisfy { $0.presentation?.isVisible == true })
         precondition(host.presentation?.isFocused == false && second.presentation?.isFocused == true)
         print("Background tab occlusion and split focus passed")
+        func sendCommand(_ value: String, to pane: SurfaceHostView) {
+            ghostty_surface_text(pane.surface!, value, UInt(value.utf8.count))
+            pane.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        }
+
+        let zoomKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+                                      timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                      characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+        session.rootNode.dividerRatio = 0.35
+        precondition(app.mainMenu!.performKeyEquivalent(with: zoomKey))
+        window.contentView!.layoutSubtreeIfNeeded()
+        precondition(session.isZoomed && second.zoomIndicator != nil && window.firstResponder === second)
+        precondition(host.window == nil && host.presentation?.isVisible == false && host.surface == surface)
+        guard case .split(_, _, _, let ratio) = session.toPersisted().root, ratio == 0.35 else {
+            fatalError("Zoom changed the persisted tree")
+        }
+        wc.activateTab(at: 1)
+        wc.activateTab(at: 0)
+        precondition(host.window == nil && window.firstResponder === second)
+        precondition(app.mainMenu!.performKeyEquivalent(with: zoomKey))
+        precondition(!session.isZoomed && host.window === window && window.firstResponder === second)
+        precondition((host.superview as? HalfSplitView)?.targetRatio == 0.35)
+        let equalize = "equalize_splits"
+        precondition(ghostty_surface_binding_action(second.surface!, equalize, UInt(equalize.utf8.count)))
+        waitForWindow { session.rootNode.dividerRatio == 0.5 }
+        second.toggleSplitZoom(nil)
+        GhosttyRuntime.shared.performSplit(from: second, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
+        let third = session.activeSurface
+        precondition(!session.isZoomed && third !== second && second.zoomIndicator == nil)
+        sendCommand("sleep 0.2 && printf '\\033]9;4;1;25\\007'", to: second)
+        let toggle = "toggle_split_zoom"
+        precondition(ghostty_surface_binding_action(third.surface!, toggle, UInt(toggle.utf8.count)))
+        waitForWindow { session.isZoomed && second.window == nil && second.progressBar?.progress?.percent == 25 }
+        precondition(second.presentation?.isVisible == false)
+        wc.handleSurfaceClose(third)
+        precondition(!session.isZoomed && session.activeSurface === host)
+        window.makeFirstResponder(second)
+        print("Zoom, tab switch, persistence, equalization, split and exit passed")
+
+        sendCommand("printf '\\033]9;4;1;50\\007'", to: second)
+        waitForWindow { second.progressBar?.progress?.percent == 50 }
+        window.contentView!.layoutSubtreeIfNeeded()
+        precondition(second.progressBar!.frame.height == 2 && second.progressBar!.frame.maxY == second.bounds.maxY)
+        sendCommand("printf '\\033]9;4;0\\007'", to: second)
+        waitForWindow { second.progressBar == nil }
+        sendCommand("sleep 0.2 && printf '\\007'", to: second)
+        wc.activateTab(at: 1)
+        waitForWindow { session.needsAttention }
+        wc.activateTab(at: 0)
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { second.presentation?.isFocused == true }
+        precondition(!session.needsAttention && window.firstResponder === second)
+        print("OSC 9;4 progress, background bell and attention clearing passed")
+
         let beforeClose = second.presentationCalls
         wc.handleSurfaceClose(host)
         precondition(host.window == nil && host.presentation?.isVisible == false)
