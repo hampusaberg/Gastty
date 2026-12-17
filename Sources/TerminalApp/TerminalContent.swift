@@ -18,7 +18,7 @@ enum TerminalContent {
         return url
     }
 
-    static func pastePreview(_ text: String) -> String {
+    static func pastePreview(_ text: String, limit: Int = 160) -> String {
         var preview = ""
         for scalar in text.unicodeScalars {
             let visible: String
@@ -34,7 +34,7 @@ enum TerminalContent {
                     visible = String(scalar)
                 }
             }
-            if preview.utf8.count + visible.utf8.count > 160 { return preview + "…" }
+            if preview.utf8.count + visible.utf8.count > limit { return preview + "…" }
             preview += visible
         }
         return preview

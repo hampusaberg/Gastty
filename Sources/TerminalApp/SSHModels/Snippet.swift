@@ -34,6 +34,8 @@ struct Snippet: Codable, Equatable, Identifiable {
         // POSIX quoting works only for a complete unquoted word. Refuse
         // substitutions inside quoted strings, escaped words or backticks.
         var quote: Unicode.Scalar?
+        var ansiQuoted = false
+        var dollar = false
         var escaped = false
         var start = command.startIndex
         for index in command.unicodeScalars.indices {
@@ -44,14 +46,17 @@ struct Snippet: Codable, Equatable, Identifiable {
                     throw KeyFailure("Use the placeholder as a separate, unquoted argument.")
                 }
             }
+            let startsANSI = dollar && scalar == "'"
+            dollar = quote == nil && !escaped && scalar == "$"
             if escaped {
                 escaped = false
-            } else if scalar == "\\" && quote != "'" {
+            } else if scalar == "\\" && (quote != "'" || ansiQuoted) {
                 escaped = true
             } else if scalar == quote {
                 quote = nil
             } else if quote == nil && (scalar == "'" || scalar == "\"" || scalar == "`") {
                 quote = scalar
+                ansiQuoted = startsANSI
             } else if quote == nil && scalar == " " {
                 start = command.unicodeScalars.index(after: index)
             }

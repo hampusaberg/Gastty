@@ -16,6 +16,23 @@ struct SavedCredential {
 
 let args = CommandLine.arguments
 var connection = SavedConnection(name: "", host: args[1], user: "tester")
+if args[2] == "drop" {
+    let paths = ["-leading", "a\nb\n", "$HOME", "`pwd`", "O'Hare", "雪", "\\\\", "\\'\""]
+    try Data((paths.joined(separator: "\0") + "\0").utf8).write(to: URL(fileURLWithPath: args[3]))
+    print("printf '%s\\0' " + DropPaths.text(paths))
+    exit(0)
+}
+if args[2] == "tunnel" {
+    let home = ProcessInfo.processInfo.environment["TEST_HOME"]!
+    let forward = PortForward(kind: .local, port: Int(args[3])!, host: "127.0.0.1", destinationPort: 22)
+    let options = try PortForward.arguments([forward])
+    let service = SSHService(launcher: home + "/gastty-ssh", ssh: "/usr/bin/ssh",
+                             arguments: ["-N", "-T", "-F", home + "/.ssh/config", "-o", "BatchMode=yes"]
+                                 + options + ["--", "tester@" + args[1]], environment: [:])
+    try service.start()
+    service.waitUntilExit()
+    exit(1)
+}
 if args[2] == "exercise" {
     let home = ProcessInfo.processInfo.environment["TEST_HOME"]!
     let launcher = home + "/gastty-ssh"

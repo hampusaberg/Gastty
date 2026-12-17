@@ -12,8 +12,12 @@ extension SurfaceHostView {
               let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                                                options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
-        window.makeFirstResponder(self)
-        if NSEvent.modifierFlags.contains(.option), let launch {
+        let optionDrop = NSEvent.modifierFlags.contains(.option)
+        guard !optionDrop || window.attachedSheet == nil else { return false }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        guard window.makeFirstResponder(self) else { return false }
+        if optionDrop, let launch {
             guard upload == nil else { NSSound.beep(); return false }
             let alert = NSAlert()
             alert.messageText = "Upload \(urls.count) file(s) to \(launch.transport.destination)?"
@@ -47,6 +51,22 @@ final class UploadIndicator: NSObject {
     private let stack = NSStackView()
     private let label = NSTextField(labelWithString: "Connecting…")
     private var cancelled = false
+    private var overwrite: (alert: NSAlert, reply: OverwriteReply)?
+
+    private final class OverwriteReply {
+        private let ready = DispatchSemaphore(value: 0)
+        private var approved = false
+
+        @MainActor func finish(_ approved: Bool) {
+            self.approved = approved
+            ready.signal()
+        }
+
+        func wait() -> Bool {
+            ready.wait()
+            return approved
+        }
+    }
 
     init(host: SurfaceHostView, launch: SSHLaunch, files: [URL], directory: String) throws {
         _ = try SFTPUpload.folder(directory)
@@ -81,7 +101,12 @@ final class UploadIndicator: NSObject {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let result = Result {
                 try transfer.send(files, directory: directory) { path in
-                    DispatchQueue.main.sync { self?.confirm(path) ?? false }
+                    let reply = OverwriteReply()
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { reply.finish(false); return }
+                        self.confirm(path, reply: reply)
+                    }
+                    return reply.wait()
                 } progress: { index in
                     DispatchQueue.main.async { [weak self] in
                         self?.label.stringValue = "Uploading \(index + 1) of \(files.count)…"
@@ -96,18 +121,34 @@ final class UploadIndicator: NSObject {
 
     func stop(immediately: Bool) {
         cancelled = true
+        if let pending = overwrite {
+            overwrite = nil
+            pending.reply.finish(false)
+            let sheet = pending.alert.window
+            sheet.sheetParent?.endSheet(sheet, returnCode: .cancel)
+        }
         prompts.close()
         transfer.cancel(immediately: immediately)
     }
 
-    private func confirm(_ path: String) -> Bool {
-        guard !cancelled, host?.window != nil else { return false }
+    private func confirm(_ path: String, reply: OverwriteReply) {
+        guard !cancelled, let window = host?.window, window.attachedSheet == nil,
+              let slash = path.unicodeScalars.lastIndex(of: "/") else { reply.finish(false); return }
+        let split = path.unicodeScalars.index(after: slash)
+        let name = String(path.unicodeScalars[split...])
+        let folder = String(path.unicodeScalars[..<split])
         let alert = NSAlert()
         alert.messageText = "Replace the existing remote file?"
-        alert.informativeText = TerminalContent.pastePreview(path)
+        alert.informativeText = "File: " + TerminalContent.pastePreview(name, limit: .max)
+            + "\nFolder: " + TerminalContent.pastePreview(folder)
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Replace")
-        return alert.runModal() == .alertSecondButtonReturn && !cancelled
+        overwrite = (alert, reply)
+        alert.beginSheetModal(for: window) { [weak self] result in
+            guard let self, self.overwrite?.reply === reply else { return }
+            self.overwrite = nil
+            reply.finish(result == .alertSecondButtonReturn && !self.cancelled && self.host?.window === window)
+        }
     }
 
     private func finish(_ result: Result<Void, Error>) {

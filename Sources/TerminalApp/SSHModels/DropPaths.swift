@@ -9,6 +9,7 @@ enum DropPaths {
             for scalar in path.unicodeScalars {
                 switch scalar {
                 case "'": word += "'\\''"
+                case "\\": word += "'\\\\'" // Fish also interprets escapes inside single quotes.
                 case "\n": word += "\n"
                 case _ where scalar.value < 32 || scalar.value == 127:
                     word += "'\"$(printf '\\" + String(scalar.value, radix: 8) + "')\"'"

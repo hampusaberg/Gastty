@@ -4,26 +4,19 @@ import Foundation
 /// authentication, multiplexing and encryption. Length-prefixed paths avoid
 /// both remote shell evaluation and the line/glob syntax of sftp batch files.
 final class SFTPUpload: @unchecked Sendable {
-    private let process = Process()
+    private let service: SSHService
     private let input = Pipe()
     private let output = Pipe()
     // Only the transfer queue touches sequence or either pipe after start.
-    // Foundation's Progress and Process handle cross-thread cancellation.
+    // Progress and SSHService handle cross-thread cancellation.
     private var sequence: UInt32 = 0
     private let cancellation = Progress(totalUnitCount: 1)
 
-    init(transport: SavedConnection.Transport, environment: [String: String], launcher: String?) {
-        let ssh = transport.binary ?? "/usr/bin/ssh"
-        // Use the launcher's non-interactive mode for the same askpass host-key policy.
-        process.executableURL = URL(fileURLWithPath: launcher == nil ? ssh : "/bin/bash")
-        var args = launcher.map { [$0, "jump", ssh] } ?? []
-        args += ["-T", "-o", "ClearAllForwardings=yes", "-o", "ControlMaster=no", "-o", "ForkAfterAuthentication=no"]
+    init(transport: SavedConnection.Transport, environment: [String: String], launcher: String) {
+        var args = ["-T", "-o", "ClearAllForwardings=yes", "-o", "ControlMaster=no", "-o", "ForkAfterAuthentication=no"]
         args += transport.options + transport.route + ["-s", "--", transport.destination, "sftp"]
-        process.arguments = args
-        process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, value in value }
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        service = SSHService(launcher: launcher, ssh: transport.binary ?? "/usr/bin/ssh", arguments: args,
+                             environment: environment, input: input, output: output)
     }
 
     /// Start on the owner thread before exposing the Cancel button.
@@ -31,16 +24,15 @@ final class SFTPUpload: @unchecked Sendable {
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
             throw KeyFailure("Could not start the SFTP transfer.")
         }
-        try process.run()
+        try service.start()
     }
 
     func cancel(immediately: Bool = false) {
         cancellation.cancel()
-        let stop = { [process] in if process.isRunning { process.terminate() } }
-        if immediately { stop() } else {
+        if immediately { service.stop() } else {
             // Let an active writer remove its staging file. Bound the wait
             // when the network is down or authentication has stalled.
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { stop() }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [service] in service.stop() }
         }
     }
 
@@ -49,7 +41,7 @@ final class SFTPUpload: @unchecked Sendable {
         defer {
             try? input.fileHandleForWriting.close()
             try? output.fileHandleForReading.close()
-            process.waitUntilExit()
+            service.waitUntilExit()
         }
         try write(Data([1]) + number(UInt32(3))) // INIT
         let version = try readPacket()
@@ -58,10 +50,7 @@ final class SFTPUpload: @unchecked Sendable {
         for (index, file) in files.enumerated() {
             if cancellation.isCancelled { throw CancellationError() }
             progress(index)
-            let path = folder + "/" + file.lastPathComponent
-            let exists = try checkExisting(path)
-            if exists && !confirm(path) { throw CancellationError() }
-            try upload(file, into: folder, path: path, replace: exists)
+            try upload(file, into: folder, confirm: confirm)
         }
     }
 
@@ -80,13 +69,23 @@ final class SFTPUpload: @unchecked Sendable {
         throw KeyFailure("Cannot check the remote destination. Check the directory and permissions.")
     }
 
-    private func upload(_ file: URL, into folder: String, path: String, replace: Bool) throws {
+    private func upload(_ file: URL, into folder: String, confirm: (String) -> Bool) throws {
+        let name = file.lastPathComponent
+        guard file.isFileURL, !name.isEmpty, name != ".", name != "..", !name.unicodeScalars.contains("/"),
+              !name.utf8.contains(0), !file.path.utf8.contains(0) else {
+            throw KeyFailure("Invalid local file name.")
+        }
         let fd = open(file.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw KeyFailure("Cannot open this file. Select a regular file instead of a link.") }
         let source = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? source.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw KeyFailure("Select regular files only.") }
+
+        let path = folder + "/" + name
+        let replace = try checkExisting(path)
+        if replace && !confirm(path) { throw CancellationError() }
+        if cancellation.isCancelled { throw CancellationError() }
 
         let staging = folder + "/.gastty-" + UUID().uuidString
         // OPEN with WRITE | CREAT | EXCL, permissions 0600. Never truncate a
@@ -100,9 +99,15 @@ final class SFTPUpload: @unchecked Sendable {
         }
         let handle = Data(reply.dropFirst(5))
         var complete = false
-        defer { if !complete { _ = try? request(13, field(staging)) } } // REMOVE
+        var handleOpen = true
+        defer {
+            if handleOpen { _ = try? request(4, handle) } // CLOSE before REMOVE
+            if !complete { _ = try? request(13, field(staging)) }
+        }
         try stream(source, handle: handle)
-        try requireOK(request(4, handle)) // CLOSE
+        let closeStatus = try request(4, handle)
+        handleOpen = false
+        try requireOK(closeStatus)
         if cancellation.isCancelled { throw CancellationError() }
         let names = field(staging) + field(path)
         if replace {
