@@ -55,8 +55,9 @@ struct KeyCommandRunner {
             guard ProcessInfo.processInfo.systemUptime < deadline else { throw KeyFailure("Command timed out.") }
             if !pending.isEmpty {
                 let sent = pending.withUnsafeBytes { write(writer.fileDescriptor, $0.baseAddress, $0.count) }
-                if sent > 0 { pending.removeFirst(sent) }
-                else if errno != EAGAIN && errno != EINTR { pending.removeAll() }
+                if sent > 0 {
+                    pending.removeFirst(sent)
+                } else if errno != EAGAIN && errno != EINTR { pending.removeAll() }
             }
             if pending.isEmpty && !closed { try writer.close(); closed = true }
             let outDone = try drain(stdout, &output), errDone = try drain(stderr, &error)

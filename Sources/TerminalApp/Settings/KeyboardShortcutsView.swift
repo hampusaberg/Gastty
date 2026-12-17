@@ -300,7 +300,7 @@ final class ShortcutRecorderButton: NSButton {
         }
         // Delete / Backspace (keyCode 51) with no modifiers clears.
         if event.keyCode == 51, event.modifierFlags
-            .intersection([.command, .shift, .option, .control]).isEmpty {
+            .isDisjoint(with: [.command, .shift, .option, .control]) {
             binding = .unbound
             onCapture?(.unbound)
             stopMonitor()

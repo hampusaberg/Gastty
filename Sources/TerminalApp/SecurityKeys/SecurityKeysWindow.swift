@@ -212,7 +212,8 @@ final class SecurityKeysWindow: NSWindowController {
 
     func reset(_ device: KeyDevice, app: String) {
         let detail = app == "PIV" ? "All smart card keys and certificates, including any used for Mac login, will be lost."
-            : "All FIDO2 passkeys and U2F registrations will be lost. Reinsert this key just before confirming, then touch it when it flashes."
+            : "All FIDO2 passkeys and U2F registrations will be lost. "
+                + "Reinsert this key just before confirming, then touch it when it flashes."
         guard confirm("Erase \(app) on \(device.model)?", detail + " This cannot be undone. Check your recovery options first.",
                       button: "Erase \(app)", typed: "ERASE \(app) \(device.serial)") else { return }
         change(app == "PIV" ? .resetPIV : .resetFIDO, device: device)

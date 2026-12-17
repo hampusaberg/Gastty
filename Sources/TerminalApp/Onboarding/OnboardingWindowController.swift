@@ -619,7 +619,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         stack.addArrangedSubview(title)
 
         let subtitle = NSTextField(wrappingLabelWithString:
-            "Press \"Start Using Gastty\" to open your first tab. Settings live under ⌘, and the Quick Connect palette is one keystroke away with ⌘K.")
+            "Press \"Start Using Gastty\" to open your first tab. Settings live under ⌘, "
+            + "and the Quick Connect palette is one keystroke away with ⌘K.")
         subtitle.font = .systemFont(ofSize: 14)
         subtitle.textColor = .secondaryLabelColor
         subtitle.alignment = .center

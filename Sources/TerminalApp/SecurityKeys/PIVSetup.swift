@@ -5,16 +5,19 @@ import YubiKit
 extension PIVSession {
     func inspect(_ slot: PIV.Slot) async -> CardSlot {
         var result = CardSlot(slot: slot)
-        do { result.publicKey = try await getMetadata(in: slot).publicKey }
-        catch { result.unknown = error.responseStatus?.rawStatus != 0x6a88 }
-        do { result.certificate = try await getCertificate(in: slot) }
-        catch { if error.responseStatus?.rawStatus != 0x6a82 { result.unknown = true } }
+        do {
+            result.publicKey = try await getMetadata(in: slot).publicKey
+        } catch { result.unknown = error.responseStatus?.rawStatus != 0x6a88 }
+        do {
+            result.certificate = try await getCertificate(in: slot)
+        } catch { if error.responseStatus?.rawStatus != 0x6a82 { result.unknown = true } }
         return result
     }
 
     func object(_ id: Data) async throws -> Data? {
-        do { return try await getObject(objectId: id) }
-        catch where error.responseStatus?.rawStatus == 0x6a82 { return nil }
+        do {
+            return try await getObject(objectId: id)
+        } catch where error.responseStatus?.rawStatus == 0x6a82 { return nil }
     }
 
     func checkPIN(_ pin: String) async throws {

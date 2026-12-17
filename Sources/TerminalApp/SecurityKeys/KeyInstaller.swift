@@ -94,19 +94,21 @@ enum KeyInstaller {
 
     static func installationSSH(_ target: InstallTarget) -> [String] {
         let identity = target.bootstrapFile.map { ["-i", ($0 as NSString).expandingTildeInPath] } ?? []
-        return [target.bootstrapSSH, "-o", "StrictHostKeyChecking=ask"] + target.bootstrapArgs + target.args + identity + ["--", "\(target.user)@\(target.host)"]
+        return [target.bootstrapSSH, "-o", "StrictHostKeyChecking=ask"]
+            + target.bootstrapArgs + target.args + identity + ["--", "\(target.user)@\(target.host)"]
     }
 
     static func verify(_ target: InstallTarget, ssh: String, identity: [String]) -> [String] {
         // Never reuse a master connection or a configured fallback identity.
         [ssh, "-vvv", "-o", "FingerprintHash=sha256", "-o", "StrictHostKeyChecking=yes", "-o", "PreferredAuthentications=publickey",
-         "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "BatchMode=no"] + target.args + identity + ["--", "\(target.user)@\(target.host)", "true"]
+         "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "BatchMode=no"]
+            + target.args + identity + ["--", "\(target.user)@\(target.host)", "true"]
     }
 
     typealias Execute = ([String], String) async throws -> KeyToolResult
 
     @MainActor static func session(target: InstallTarget, primary: KeyIdentity, backup: KeyIdentity?,
-                        execute: Execute, progress: (String) -> Void) async throws {
+                                   execute: Execute, progress: (String) -> Void) async throws {
         guard let ssh = primary.ssh else { throw KeyFailure("The SSH provider or key handle is missing.") }
         var keys = [primary.key]
         if let backup, backup.key != primary.key { keys.append(backup.key) }

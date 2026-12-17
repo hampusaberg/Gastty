@@ -280,7 +280,7 @@ struct ConnectionFolder: Identifiable, Codable, Hashable {
     var name: String
     /// `nil` = top-level folder; otherwise the id of the parent folder.
     /// Defaults to `nil` so existing stored JSON deserialises cleanly.
-    var parentID: UUID? = nil
+    var parentID: UUID?
 }
 
 /// Per-workspace placement record for one connection. A connection that

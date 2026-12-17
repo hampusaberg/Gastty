@@ -89,7 +89,8 @@ struct KeyPromptSheet: View {
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled((action == .management && !recoveryConfirmed) || !action.valid(device, current: current, new: new) || (needsNew && new != repeatValue) ||
+                .disabled((action == .management && !recoveryConfirmed) || !action.valid(device, current: current, new: new) ||
+                          (needsNew && new != repeatValue) ||
                           managementBytes.map { KeyDevice.hex(management, $0) == nil } == true)
             }
         }.padding(24).frame(width: 440)

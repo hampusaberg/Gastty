@@ -155,16 +155,18 @@ struct YubiKeyProvider: SecurityKeyProvider {
         if fido {
             for item in try await HIDFIDOConnection.availableDevices() {
                 let c = try await HIDFIDOConnection(device: item)
-                do { try await read(YubiKey(connection: c), card: nil, hid: c) }
-                catch { await c.close(error: nil); throw error }
+                do {
+                    try await read(YubiKey(connection: c), card: nil, hid: c)
+                } catch { await c.close(error: nil); throw error }
                 await c.close(error: nil)
                 if serial != nil && !devices.isEmpty { break }
             }
         } else {
             for item in try await USBSmartCardConnection.availableDevices() {
                 let c = try await USBSmartCardConnection(slot: item)
-                do { try await read(YubiKey(connection: c), card: c, hid: nil) }
-                catch { await c.close(error: nil); throw error }
+                do {
+                    try await read(YubiKey(connection: c), card: c, hid: nil)
+                } catch { await c.close(error: nil); throw error }
                 await c.close(error: nil)
                 if serial != nil && !devices.isEmpty { break }
             }
@@ -231,14 +233,16 @@ extension KeyDevice {
     func update(_ session: FIDOCommands, _ action: DeviceAction, _ current: String, _ new: String) async throws -> [Resident] {
         switch action {
         case .fidoPIN:
-            if fidoPINState == .unset { try await session.setCode(new) }
-            else { try await session.changeCode(current, new) }
+            if fidoPINState == .unset {
+                try await session.setCode(new)
+            } else { try await session.changeCode(current, new) }
         case .resetFIDO: try await session.erase()
         case .list, .delete:
             let manager = try await session.credentials(current)
             try Task.checkCancellation()
-            if case .delete(let item) = action { try await manager.remove(item.id) }
-            else { return try await manager.all() }
+            if case .delete(let item) = action {
+                try await manager.remove(item.id)
+            } else { return try await manager.all() }
         default: throw YubiKeyProvider.changed
         }
         return []

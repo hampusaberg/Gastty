@@ -179,7 +179,7 @@ struct SecurityKeysView: View {
                             Picker("Key type", selection: $type) {
                                 ForEach(Enrollment.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                             }
-                            Text("Apple’s built-in SSH provider requires RSA. AWS doesn’t accept P-256. Ed25519 is limited to Linux on EC2.")
+                            Text("Apple’s built-in SSH provider requires RSA. AWS rejects P-256. Ed25519 is limited to Linux on EC2.")
                         }
                     }
                     Button(slot.free ? "Create Key…" : "Finish Certificate…") {
@@ -251,7 +251,8 @@ struct SecurityKeysView: View {
         block("Amazon EC2") {
             Text("EC2 accepts RSA and ordinary Ed25519 (Linux only). ECDSA and FIDO2 keys aren’t supported.")
             if primary.key.ec2Compatible {
-                Text("Finder may not inherit AWS_PROFILE or region settings. Check the active account before importing.").foregroundStyle(.secondary)
+                Text("Finder may not inherit AWS_PROFILE or region settings. Check the active account before importing.")
+                    .foregroundStyle(.secondary)
                 let cmd = "aws " + KeyTools.command(primary.awsArguments)
                 Text(cmd).textSelection(.enabled).font(.system(.caption, design: .monospaced))
                 HStack {

@@ -326,8 +326,6 @@ final class TabBarView: NSView {
         scrollActiveTabIntoView()
     }
 
-    func activateNext() { advance(by: +1) }
-    func activatePrevious() { advance(by: -1) }
     func activate(index: Int) {
         guard sessions.indices.contains(index) else { return }
         setActive(session: sessions[index])
@@ -335,26 +333,7 @@ final class TabBarView: NSView {
     var count: Int { sessions.count }
     var isEmpty: Bool { sessions.isEmpty }
 
-    private func advance(by delta: Int) {
-        guard !sessions.isEmpty, let current = activeSession,
-              let idx = sessions.firstIndex(where: { $0.id == current.id }) else { return }
-        let next = (idx + delta + sessions.count) % sessions.count
-        setActive(session: sessions[next])
-    }
-
     func refreshTitle(for session: Session) { items[session.id]?.refreshTitle() }
-
-    func move(session: Session, to index: Int) {
-        guard let currentIndex = sessions.firstIndex(where: { $0.id == session.id }) else { return }
-        let clamped = max(0, min(sessions.count - 1, index))
-        if currentIndex == clamped { return }
-        let s = sessions.remove(at: currentIndex)
-        sessions.insert(s, at: clamped)
-        if let view = items[session.id] {
-            stack.removeArrangedSubview(view)
-            stack.insertArrangedSubview(view, at: clamped)
-        }
-    }
 
     /// Convert a mouse location (already in this view's coordinate space) to
     /// the index the dragged tab should snap to. The stack lives inside a
