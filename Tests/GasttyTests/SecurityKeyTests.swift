@@ -469,12 +469,65 @@ extension SecurityKeyTests {
 
 extension SecurityKeyTests {
     func testPKCS11FailuresDoNotEchoOutput() throws {
-        for marker in ["C_Sign failed: 6", "C_Login failed", "signing failed for RSA"] {
-            let hint = try XCTUnwrap(KeyInstaller.signingFailure("debug1: example\n\(marker) private-output"))
-            for part in ["9A", "9C", "Yubico", "Touch", "PIN"] { XCTAssertTrue(hint.contains(part)) }
-            XCTAssertFalse(hint.contains("private-output"))
+        func failure(_ trace: String) -> KeyInstaller.PIVFailure? {
+            KeyInstaller.signingFailure(trace, usesPIV: true)
         }
-        XCTAssertNil(KeyInstaller.signingFailure("Permission denied (publickey)."))
-        XCTAssertNil(KeyInstaller.signingFailure("Authenticated to example using publickey."))
+        let blocked = try XCTUnwrap(failure("pkcs11_login: C_Login failed: 164"))
+        XCTAssertEqual(blocked, .blocked)
+        XCTAssertTrue(blocked.detail.contains("PUK"))
+        XCTAssertTrue(blocked.detail.contains("Don’t retry"))
+        for code in [160, 162, 163] {
+            let rejection = try XCTUnwrap(failure("C_Login failed: \(code)\nC_Sign failed: 6"))
+            XCTAssertEqual(rejection, .rejected)
+            XCTAssertTrue(rejection.detail.contains("remaining attempts"))
+        }
+        for code in [6, 257] {
+            let hint = try XCTUnwrap(failure("debug1: example\nC_Sign failed: \(code) private-output"))
+            XCTAssertEqual(hint, .signing)
+            for part in ["9A", "9C", "Yubico", "Touch", "PIN"] { XCTAssertTrue(hint.detail.contains(part)) }
+            XCTAssertFalse(hint.detail.contains("private-output"))
+        }
+        XCTAssertEqual(failure("C_Sign failed: 60"), .other)
+        XCTAssertEqual(failure("C_Login failed: 1640"), .other)
+        XCTAssertEqual(failure("C_Login failed: 160\nC_Login failed: 164\nC_Sign failed: 6"), .blocked)
+        XCTAssertNil(failure("Permission denied (publickey)."))
+        XCTAssertNil(failure("Authenticated to example using publickey."))
+        for marker in ["signing failed for sk-ssh-ed25519", "signing failed for RSA: agent refused operation"] {
+            XCTAssertNil(failure(marker))
+            XCTAssertNil(KeyInstaller.signingFailure(marker, usesPIV: false))
+        }
+        XCTAssertNil(KeyInstaller.signingFailure("C_Login failed: 164", usesPIV: false))
+    }
+
+    func testPaneRequiresRecentPIVAuthenticationFailure() {
+        let marker = "C_Sign failed: 6\nsign_and_send_pubkey: signing failed for RSA"
+        let denied = "me@host: Permission denied (publickey)."
+        XCTAssertEqual(KeyInstaller.paneFailure(marker + "\n" + denied, usesPIV: true), .signing)
+        let jump = marker + "\n" + denied + "\nkex_exchange_identification: Connection closed by remote host" +
+            "\nConnection closed by UNKNOWN port 65535"
+        XCTAssertEqual(KeyInstaller.paneFailure(jump, usesPIV: true), .signing)
+        XCTAssertNil(KeyInstaller.paneFailure(marker + "\n" + denied, usesPIV: false))
+        XCTAssertNil(KeyInstaller.paneFailure(marker + "\nConnection to host closed.", usesPIV: true))
+        XCTAssertNil(KeyInstaller.paneFailure(marker + "\nAuthenticated to host\n" + denied, usesPIV: true))
+        XCTAssertNil(KeyInstaller.paneFailure(marker + "\nLast login: today\n" + denied, usesPIV: true))
+        XCTAssertNil(KeyInstaller.paneFailure(marker + String(repeating: "\noutput", count: 8) + "\n" + denied, usesPIV: true))
+        XCTAssertNil(KeyInstaller.paneFailure("sign_and_send_pubkey: signing failed for sk-ssh-ed25519", usesPIV: true))
+    }
+
+    func testInstallerIdentifiesPIVBootstrapAndJump() throws {
+        let key = try XCTUnwrap(SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)))
+        let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9a-example.pub"), key: key)
+        var host = SavedConnection(name: "", host: "destination", user: "me")
+        var hop = SavedConnection(name: "", host: "jump", user: "me")
+        host.securityKeyID = identity.id
+        var target = try InstallTarget(connection: host, jump: nil, identities: [identity], account: { _ in nil })
+        XCTAssertTrue(target.bootstrapUsesPIV)
+        XCTAssertFalse(target.jumpUsesPIV)
+        host.securityKeyID = nil
+        host.jumphostConnectionID = hop.id
+        hop.securityKeyID = identity.id
+        target = try InstallTarget(connection: host, jump: hop, identities: [identity], account: { _ in nil })
+        XCTAssertFalse(target.bootstrapUsesPIV)
+        XCTAssertTrue(target.jumpUsesPIV)
     }
 }

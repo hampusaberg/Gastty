@@ -9,12 +9,15 @@ struct SSHLaunch {
     let transport: SavedConnection.Transport
     let command: String
     let result: SSHExitStatus
+    let usesPIV: Bool
 
     init(_ connection: SavedConnection, credential: SavedCredential?) throws {
         self.connection = connection
         let effective = connection.applying(credential)
         jump = connection.jumphostConnectionID.flatMap { SavedConnection.resolve($0, in: ConnectionStore.shared.allConnections) }
-        transport = try effective.transport(jump: jump, identities: KeyIdentity.load())
+        let identities = KeyIdentity.load()
+        transport = try effective.transport(jump: jump, identities: identities)
+        usesPIV = KeyIdentity.isPIV(effective.securityKeyID, in: identities) || KeyIdentity.isPIV(jump?.securityKeyID, in: identities)
         result = try SSHExitStatus()
         command = try effective.command(using: transport, statusFile: result.path)
     }
@@ -46,8 +49,8 @@ extension SurfaceHostView {
         if status == 0 {
             closeDisconnected()
         } else {
-            if status == 255, launch?.connection.securityKeyID != nil || launch?.jump?.securityKeyID != nil {
-                disconnectHint = signingFailureHint()
+            if status == 255, let launch, launch.usesPIV {
+                disconnectHint = signingFailureHint(for: launch)
             }
             showDisconnected(status: status)
         }
@@ -55,7 +58,7 @@ extension SurfaceHostView {
 
     // A PTY combines stdout and stderr. Inspect only the active screen on
     // authentication failure. Keep the fixed hint, never the terminal contents.
-    private func signingFailureHint() -> String? {
+    private func signingFailureHint(for launch: SSHLaunch) -> KeyInstaller.PIVFailure? {
         guard let surface else { return nil }
         var selection = ghostty_selection_s()
         selection.top_left.tag = GHOSTTY_POINT_ACTIVE
@@ -66,7 +69,7 @@ extension SurfaceHostView {
         guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
         defer { ghostty_surface_free_text(surface, &text) }
         guard let output = text.text else { return nil }
-        return KeyInstaller.signingFailure(String(cString: output))
+        return KeyInstaller.paneFailure(String(cString: output), usesPIV: launch.usesPIV)
     }
 
     func showDisconnected(status: UInt32?) {

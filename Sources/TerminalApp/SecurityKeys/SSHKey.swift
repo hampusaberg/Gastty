@@ -89,8 +89,15 @@ struct KeyIdentity: Identifiable, Hashable {
     var pivSlot: String? {
         let parts = url.lastPathComponent.split(separator: "-", maxSplits: 2)
         guard !key.isFIDO, parts.count == 3, ["PIV", "YKCS11"].contains(parts[0]) else { return nil }
-        return parts[1].lowercased()
+        let slot = parts[1].lowercased()
+        return ["9a", "9c", "9d", "9e"].contains(slot) ? slot : nil
     }
+
+    static func isPIV(_ id: String?, in identities: [KeyIdentity]) -> Bool {
+        guard let id else { return false }
+        return identities.first { $0.id == id }?.pivSlot != nil
+    }
+
     var ssh: String? {
         if key.isFIDO {
             guard FileManager.default.fileExists(atPath: file) else { return nil }

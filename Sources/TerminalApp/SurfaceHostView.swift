@@ -106,7 +106,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var badgeBottom: CGFloat { upload.map { $0.height + 16 } ?? 8 }
     var showsBroadcast = false
     var disconnectStatus: UInt32?
-    var disconnectHint: String?
+    var disconnectHint: KeyInstaller.PIVFailure?
     var acceptsInput: Bool { surface != nil && inputMode == .writable && !closing }
 
     /// Optional working directory the new shell should start in. Set when

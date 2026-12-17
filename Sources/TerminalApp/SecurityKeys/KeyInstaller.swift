@@ -13,6 +13,8 @@ struct InstallTarget {
     var bootstrapArgs = [String]()
     var bootstrapCard: String?
     var jumpCard: String?
+    var bootstrapUsesPIV = false
+    var jumpUsesPIV = false
     var route: [String] = []
     var jump: String?
 
@@ -92,11 +94,64 @@ enum KeyInstaller {
         255: "SSH failed or authentication cancelled"
     ]
 
-    static func signingFailure(_ output: String) -> String? {
-        guard output.contains("C_Sign failed") || output.contains("C_Login failed") ||
-                output.contains("signing failed for") else { return nil }
-        return "Security key didn’t sign. Touch it when it blinks, check the PIN and use slot 9A. "
-            + "Slot 9C and PIN Always require the Yubico provider."
+    enum PIVFailure: String {
+        case blocked = "PIN blocked"
+        case rejected = "PIN rejected"
+        case signing = "Security key didn’t sign"
+        case other = "Security key error"
+
+        var detail: String {
+            switch self {
+            case .blocked: return "The PIV PIN is blocked. Don’t retry. Use your PUK to unblock it with Yubico tools."
+            case .rejected: return "The PIV PIN was rejected. Check remaining attempts in Security Keys before trying again."
+            case .signing:
+                return "Security key didn’t sign. Touch it when it blinks, check the PIN and use slot 9A. "
+                    + "Slot 9C and PIN Always require the Yubico provider."
+            case .other: return "Security key authentication failed. Check the device and provider in Security Keys."
+            }
+        }
+    }
+
+    static func signingFailure(_ output: String, usesPIV: Bool) -> PIVFailure? {
+        guard usesPIV else { return nil }
+        var failure: PIVFailure?
+        for line in output.split(whereSeparator: \.isNewline) {
+            func code(after marker: String) -> Substring? {
+                guard let range = line.range(of: marker) else { return nil }
+                return line[range.upperBound...].drop(while: \.isWhitespace).prefix(while: \.isNumber)
+            }
+            // A blocked or rejected PIN takes priority over subsequent signing errors.
+            if let code = code(after: "C_Login failed:") {
+                if code == "164" { return .blocked }
+                if ["160", "162", "163"].contains(code) { failure = .rejected }
+                if failure == nil { failure = .other }
+            } else if let code = code(after: "C_Sign failed:"), failure != .rejected {
+                if code == "6" || code == "257" { failure = .signing }
+                if failure == nil { failure = .other }
+            }
+        }
+        return failure
+    }
+
+    // Exit 255 also covers established connections that later drop. Require a
+    // recent provider diagnostic and a terminal authentication failure, not a
+    // stale warning from before a successful fallback login.
+    static func paneFailure(_ output: String, usesPIV: Bool) -> PIVFailure? {
+        guard usesPIV else { return nil }
+        let tail = output.suffix(2048).split(whereSeparator: \.isNewline).suffix(8)
+        // The destination may report a failed key exchange after jump authentication fails.
+        let last = tail.last { line in
+            !line.allSatisfy(\.isWhitespace) && !line.hasPrefix("kex_exchange_identification:") &&
+                !line.hasPrefix("Connection closed by UNKNOWN port ")
+        }
+        guard let last,
+              last.contains("Permission denied (") || last.contains("C_Login failed:") ||
+              last.contains("C_Sign failed:") || last.contains("sign_and_send_pubkey: signing failed") ||
+              last.contains("No more authentication methods to try") else { return nil }
+        let attempt = tail.reversed().prefix {
+            !$0.contains("Authenticated to ") && !$0.contains("Last login:")
+        }
+        return signingFailure(attempt.reversed().joined(separator: "\n"), usesPIV: usesPIV)
     }
 
     static func installationSSH(_ target: InstallTarget) -> [String] {
@@ -128,7 +183,8 @@ enum KeyInstaller {
         let input = keys.map { $0.line + "\n" }.joined()
         let result = try await execute(installationSSH(target) + [remote], input)
         guard result.status == 0 else {
-            throw KeyFailure(signingFailure(result.error) ?? failures[result.status] ?? "Install exited \(result.status)")
+            let hint = signingFailure(result.error, usesPIV: target.bootstrapUsesPIV || target.jumpUsesPIV)
+            throw KeyFailure(hint?.detail ?? failures[result.status] ?? "Install exited \(result.status)")
         }
         switch result.output.split(whereSeparator: \.isNewline).last {
         case "gastty-added": progress("Added")
@@ -139,7 +195,8 @@ enum KeyInstaller {
         // IdentityFile entries in ssh_config accumulate. Check the final signing
         // fingerprint as well as the authentication method and exit status.
         let proof = try await execute(verify(target, ssh: ssh, identity: primary.args), "")
-        let failure = KeyFailure((signingFailure(proof.error) ?? "Couldn’t verify this key.") + " Keep your existing login.")
+        let hint = signingFailure(proof.error, usesPIV: primary.pivSlot != nil || target.jumpUsesPIV)
+        let failure = KeyFailure((hint?.detail ?? "Couldn’t verify this key.") + " Keep your existing login.")
         guard proof.status == 0 else { throw failure }
         if !authenticated(proof.error, primary.key, target: target) {
             // OpenSSH prints the resolved HostName for aliases. Resolve it

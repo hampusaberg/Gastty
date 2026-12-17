@@ -393,6 +393,8 @@ extension InstallTarget {
                       bootstrapFile: credential?.identityFile ?? connection.identityFile)
         let jumpRoute = try connection.jumpRoute(jump, identities: identities)
         route = jumpRoute.arguments
+        bootstrapUsesPIV = KeyIdentity.isPIV(connection.securityKeyID, in: identities)
+        jumpUsesPIV = KeyIdentity.isPIV(jump?.securityKeyID, in: identities)
         name = connection.displayName
         hop = route.isEmpty ? "" : " via " + jumpRoute.label
         let prompts = CredentialStore.promptRoute(for: connection, jump: jump, account: account)
