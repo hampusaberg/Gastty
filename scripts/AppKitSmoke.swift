@@ -60,6 +60,12 @@ struct Smoke {
         let flags = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift,
                                      timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                      characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56)!
+        for repeated in [false, true] {
+            let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                       windowNumber: window.windowNumber, context: nil, characters: "a",
+                                       charactersIgnoringModifiers: "a", isARepeat: repeated, keyCode: 0)!
+            precondition(key.ghosttyKeyDownAction == (repeated ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS))
+        }
         host.flagsChanged(with: flags)
         print("Modifier forwarded")
 
