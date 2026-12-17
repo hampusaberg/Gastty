@@ -101,15 +101,18 @@ jobs:
       - name: Install build tools
         run: |
           brew update
-          brew install zig@0.15 xcodegen create-dmg
+          brew install xcodegen create-dmg
 
-      - name: Cache Zig package downloads
+      - name: Install verified Zig toolchain
+        run: ./scripts/install-zig.sh >> "$GITHUB_PATH"
+
+      - name: Cache Zig build artifacts
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
-            ~/.cache/zig
             vendor/ghostty/.zig-cache
-          key: zig-${{ runner.os }}-${{ hashFiles('vendor/ghostty/build.zig.zon') }}
+            vendor/ghostty/zig-pkg
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-zig.sh', 'vendor/ghostty/build.zig.zon') }}
 
       - name: Build libghostty xcframework (universal)
         # Release builds ship the universal slice (macos-arm64 + x86_64)

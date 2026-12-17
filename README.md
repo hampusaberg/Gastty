@@ -25,10 +25,11 @@ For rapid iteration: open `Gastty.xcodeproj` in Xcode and hit `⌘R`. Xcode rebu
 Requires: macOS 13+, Homebrew, Xcode 15+.
 
 ```sh
-brew install zig@0.15 xcodegen
+brew install xcodegen
 git clone --recursive git@github.com:hampusaberg/Gastty.git
 cd Gastty
-./scripts/build-libghostty.sh      # ~5 min first run, cached after
+zig_dir=$(./scripts/install-zig.sh)   # Verify Zig 0.17.0 in a private directory
+PATH="$zig_dir:$PATH" ./scripts/build-libghostty.sh
 xcodegen                            # generates Gastty.xcodeproj
 xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
            -derivedDataPath build/ -destination 'platform=macOS' build
@@ -74,6 +75,8 @@ The [YubiKey SSH prototype](docs/yubikey-demo/README.md) is available under **Fi
 Saved connections and plain `ssh host` in a Ghostty-integrated shell use **Automatic** by default. On the first login, Gastty checks for `xterm-ghostty` and uses `tic` to install a missing entry under the remote user’s `~/.terminfo`. Setup and login normally share one SSH connection. Gastty respects your SSH multiplexing settings. With `ControlPath none`, the first login may prompt twice because setup needs a separate connection. The login uses the account’s normal shell. If installation fails, Gastty uses `xterm-256color`. The server controls whether it accepts `COLORTERM`, `TERM_PROGRAM`, and `TERM_PROGRAM_VERSION` through `AcceptEnv`.
 
 Gastty caches successes for 30 days and fallbacks for one day in `~/Library/Caches/com.hampusaberg.Gastty/ssh`. After rebuilding a host, choose **Check on every login** in the connection editor to refresh the cache. For appliances or accounts that disallow remote commands, choose **Always use xterm-256color** to skip setup entirely.
+
+Gastty leaves existing remote terminfo entries in place because it cannot tell whether you customized them. Checking again after an upgrade will still use a working older entry, which may lack newer capabilities such as Ghostty 1.4’s overline controls (`Smol` and `Rmol`).
 
 In Bash, zsh, and fish, an existing `ssh` function takes precedence over Gastty’s wrapper. To disable the wrapper for typed commands, set `shell-integration-features = no-ssh-env,no-ssh-terminfo` in your Ghostty config. To keep environment forwarding, set `shell-integration-features = ssh-env,no-ssh-terminfo` to skip installation. Use `command ssh` to bypass the shell function. Ghostty skips automatic integration for Apple’s `/bin/bash`. You can source `"$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"` manually in that shell.
 

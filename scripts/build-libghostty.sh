@@ -3,32 +3,18 @@
 #
 # Output: Frameworks/GhosttyKit.xcframework/
 #
-# This uses Ghostty's own build system (build.zig) which produces a fat
-# xcframework (arm64 + arm64-simulator + x86_64 as configured) targeting macOS.
-
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GHOSTTY="$ROOT/vendor/ghostty"
 OUT="$ROOT/Frameworks"
 
-# Ghostty pins to a specific Zig minor (currently 0.15.2). Homebrew's `zig`
-# formula tracks latest stable, which is too new. Prefer the keg-only zig@0.15.
-if [ -x /opt/homebrew/opt/zig@0.15/bin/zig ]; then
-  export PATH="/opt/homebrew/opt/zig@0.15/bin:$PATH"
+if ! command -v zig >/dev/null || [[ "$(zig version)" != 0.17.0 ]]; then
+  echo "error: Ghostty 1.4 requires Zig 0.17.0 on PATH. See scripts/install-zig.sh." >&2
+  exit 1
 fi
 
-ZIG_VERSION="$(zig version)"
-case "$ZIG_VERSION" in
-  0.15.*) ;;
-  *)
-    echo "error: need Zig 0.15.x to build Ghostty 1.3, got $ZIG_VERSION" >&2
-    echo "  brew install zig@0.15" >&2
-    exit 1
-    ;;
-esac
-
-if [ ! -d "$GHOSTTY" ]; then
+if [ ! -f "$GHOSTTY/build.zig" ]; then
   echo "error: $GHOSTTY missing — run: git submodule update --init --recursive" >&2
   exit 1
 fi
@@ -37,14 +23,12 @@ mkdir -p "$OUT"
 
 cd "$GHOSTTY"
 
-# `native` produces just the local machine's macOS arch slice. Avoids
-# building iOS slices, which the runner's Xcode/iOS SDK may not support.
-# Set XCFRAMEWORK_TARGET=universal to opt back in (release workflow does this).
+# Native for development, universal (arm64 and x86_64 macOS) for release.
 XCFRAMEWORK_TARGET="${XCFRAMEWORK_TARGET:-native}"
 
 echo "==> Building libghostty xcframework (target=$XCFRAMEWORK_TARGET, takes a few minutes)…"
 zig build \
-  -Doptimize=ReleaseFast \
+  -Doptimize=fast \
   -Demit-xcframework=true \
   -Demit-macos-app=false \
   "-Dxcframework-target=$XCFRAMEWORK_TARGET"
@@ -78,13 +62,9 @@ SRC_RES="$GHOSTTY/zig-out/share"
 rm -rf "$RES_OUT/terminfo" "$RES_OUT/ghostty"
 mkdir -p "$RES_OUT/terminfo/78" "$RES_OUT/ghostty"
 
-if [ -d "$SRC_RES/terminfo/78" ]; then
-  cp -R "$SRC_RES/terminfo/78/xterm-ghostty" "$RES_OUT/terminfo/78/"
-fi
-if [ -d "$SRC_RES/ghostty/shell-integration" ]; then
-  cp -R "$SRC_RES/ghostty/shell-integration" "$RES_OUT/ghostty/"
-  python3 "$ROOT/scripts/adapt-ssh.py" "$RES_OUT/ghostty/shell-integration"
-fi
+cp "$SRC_RES/terminfo/78/xterm-ghostty" "$RES_OUT/terminfo/78/"
+cp -R "$SRC_RES/ghostty/shell-integration" "$RES_OUT/ghostty/"
+python3 "$ROOT/scripts/adapt-ssh.py" "$RES_OUT/ghostty/shell-integration"
 if [ -d "$SRC_RES/ghostty/themes" ]; then
   cp -R "$SRC_RES/ghostty/themes" "$RES_OUT/ghostty/"
 fi

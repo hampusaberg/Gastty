@@ -5,10 +5,11 @@ Thanks for taking the time. This file is the short version of "how this project 
 ## Quick start
 
 ```sh
-brew install zig@0.15 xcodegen
+brew install xcodegen
 git clone --recursive git@github.com:hampusaberg/Gastty.git
 cd Gastty
-./scripts/build-libghostty.sh      # ~5 min first run, cached after
+zig_dir=$(./scripts/install-zig.sh)   # Verify Zig 0.17.0 in a private directory
+PATH="$zig_dir:$PATH" ./scripts/build-libghostty.sh
 xcodegen                            # regenerates Gastty.xcodeproj
 open Gastty.xcodeproj               # ⌘R to build + run
 ```
