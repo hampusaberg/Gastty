@@ -165,7 +165,7 @@ final class Session {
 
     func toggleZoom() {
         guard !rootNode.isLeaf else { return }
-        if isZoomed, owner?.tabBar.activeSession === self, owner?.window?.isKeyWindow == true, NSApp.isActive {
+        if isZoomed, owner?.tabBar.activeSession === self, owner?.window?.isKeyWindow == true, SecureKeyboard.shared.hasKeyboardFocus {
             setAttention(false)
         }
         if !isZoomed { broadcasting = false }

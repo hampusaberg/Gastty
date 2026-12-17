@@ -125,7 +125,7 @@ final class TabBarView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let window, convert(event.locationInWindow, from: nil).y < TerminalLayout.stripHeight else { return }
+        guard let window, window.isMovable, convert(event.locationInWindow, from: nil).y < TerminalLayout.stripHeight else { return }
         if event.clickCount == 2 {
             switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
             case "Minimize": window.performMiniaturize(nil)
@@ -138,7 +138,7 @@ final class TabBarView: NSView {
     }
 
     private var leadingInset: CGFloat {
-        guard let window, !window.styleMask.contains(.fullScreen) else { return 8 }
+        guard let window, window.styleMask.contains(.titled), !window.styleMask.contains(.fullScreen) else { return 8 }
         guard let zoom = window.standardWindowButton(.zoomButton) else { return 80 }
         return max(76, ceil(zoom.convert(zoom.bounds, to: self).maxX) + 10)
     }

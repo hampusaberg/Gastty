@@ -29,6 +29,53 @@ final class TabLayoutTests: XCTestCase {
         XCTAssertEqual(layoutFlags, [true, true, true, false, false])
     }
 
+    private var quickChanges = 0
+
+    @objc private func recordQuickChange(_ notification: Notification) { quickChanges += 1 }
+
+    func testQuickTerminalAndLayoutUpdatesSkipConfigReload() {
+        let store = SettingsStore(inMemory: AppSettings())
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(recordChange(_:)), name: SettingsStore.changedNotification, object: store)
+        center.addObserver(self, selector: #selector(recordQuickChange(_:)), name: SettingsStore.quickTerminalChanged, object: store)
+        defer { center.removeObserver(self, name: nil, object: store) }
+        store.update { $0.quickTerminalHeight = 65 }
+        XCTAssertEqual(quickChanges, 1)
+        XCTAssertTrue(layoutFlags.isEmpty)
+        store.update {
+            $0.tabLayout = .sidebar
+            $0.quickTerminalAutoHide.toggle()
+        }
+        XCTAssertEqual(quickChanges, 2)
+        XCTAssertEqual(layoutFlags, [true])
+        store.update { $0.sidebarRowDensity = .minimal }
+        XCTAssertEqual(quickChanges, 2)
+        store.update {
+            $0.quickTerminalEnabled.toggle()
+            $0.tabLayout = .top
+            $0.fontSize += 1
+        }
+        XCTAssertEqual(quickChanges, 3)
+        XCTAssertEqual(layoutFlags, [true, true, false])
+    }
+
+    func testShortPanelUsesTopTabsWithoutLosingConnectionsOrHeader() {
+        func layout(height: CGFloat, collapsed: Bool) -> TerminalLayout {
+            TerminalLayout(size: CGSize(width: 900, height: height), preference: .sidebar, collapsed: collapsed,
+                           density: .rich, connections: true, header: true)
+        }
+        for collapsed in [false, true] {
+            let short = layout(height: 126, collapsed: collapsed)
+            XCTAssertEqual(short.preference, .top)
+            XCTAssertFalse(short.collapsed)
+            XCTAssertEqual(short.connectionsHeight, 95)
+            XCTAssertEqual(short.terminal, CGRect(x: 241, y: 0, width: 659, height: 65))
+            let tall = layout(height: TerminalLayout.minimumSidebarHeight, collapsed: collapsed)
+            XCTAssertEqual(tall.preference, .sidebar)
+            XCTAssertEqual(tall.collapsed, collapsed)
+        }
+    }
+
     func testLegacyAndUnknownLayoutSettings() throws {
         for json in [#"{"theme":"Nord"}"#, #"{"theme":"Nord","tabLayout":"future","sidebarRowDensity":false}"#] {
             let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))

@@ -226,7 +226,9 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     func syncPresentation(isFirstResponder: Bool? = nil) {
         guard !defersPresentation, let surface else { return }
-        let next = SurfacePresentation(occlusion: window?.occlusionState,
+        // An ordered-out Quick Terminal remains attached to its window.
+        let occlusion = window?.isVisible == true ? window?.occlusionState : nil
+        let next = SurfacePresentation(occlusion: occlusion,
                                        isMiniaturized: window?.isMiniaturized == true,
                                        isKeyWindow: !closing && window?.isKeyWindow == true,
                                        isFirstResponder: isFirstResponder ?? (window?.firstResponder === self))
@@ -358,6 +360,9 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
     @objc override func selectAll(_ sender: Any?) { perform(action: "select_all") }
 
+    @objc func splitRight(_ sender: Any?) { runtime.performSplit(from: self, direction: GHOSTTY_SPLIT_DIRECTION_RIGHT) }
+    @objc func splitDown(_ sender: Any?) { runtime.performSplit(from: self, direction: GHOSTTY_SPLIT_DIRECTION_DOWN) }
+
     @objc func toggleSplitZoom(_ sender: Any?) { session?.toggleZoom() }
     @objc func equalizeSplits(_ sender: Any?) { session?.equalizeSplits() }
     @objc func previousPrompt(_ sender: Any?) { perform(action: "jump_to_prompt:-1") }
@@ -387,7 +392,9 @@ extension SurfaceHostView: NSMenuItemValidation {
             return session?.rootNode.isLeaf == false
         case #selector(previousPrompt(_:)), #selector(nextPrompt(_:)), #selector(selectCommandOutput(_:)):
             return canNavigatePrompts
-        case #selector(showSnippets(_:)), #selector(paste(_:)):
+        case #selector(showSnippets(_:)):
+            return acceptsInput && !requestsSecureInput
+        case #selector(paste(_:)):
             return acceptsInput
         case #selector(reconnectSSH(_:)):
             return disconnected

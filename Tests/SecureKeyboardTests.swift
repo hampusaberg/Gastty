@@ -47,6 +47,25 @@ final class SecureKeyboardTests: XCTestCase {
         XCTAssertEqual(input.calls, ["enable", "disable", "enable", "disable"])
     }
 
+    @MainActor func testNonactivatingPanelOwnsInputUntilItResignsKey() {
+        let input = Input()
+        input.active = false
+        let keyboard = input.keyboard
+        let pane = Pane()
+        keyboard.focus(pane, active: true)
+        XCTAssertFalse(keyboard.enabled)
+        keyboard.panelFocused = true
+        keyboard.update()
+        XCTAssertTrue(keyboard.protects(pane))
+        XCTAssertTrue(keyboard.toggle())
+        keyboard.focus(pane, active: false)
+        XCTAssertTrue(keyboard.enabled)
+        keyboard.panelFocused = false
+        keyboard.update()
+        XCTAssertFalse(keyboard.enabled)
+        XCTAssertEqual(input.calls, ["enable", "disable"])
+    }
+
     @MainActor func testFocusTransferAndPaneClose() {
         let input = Input()
         let first = Pane(), next = Pane()

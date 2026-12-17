@@ -22,7 +22,8 @@ final class ShortcutRegistryTests: XCTestCase {
         let registry = ShortcutRegistry(overrides: [:])
         let ids = Set(registry.entries.map(\.id))
         XCTAssertEqual(ids.count, registry.entries.count)
-        for id in ["toggleTabLayout", "settings", "secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast",
+        for id in ["commandPalette", "quickTerminal", "chooseTheme", "splitRight", "splitDown", "focusTabs", "tabContextMenu",
+                   "toggleTabLayout", "settings", "secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast",
                    "toggleSplitZoom", "equalizeSplits", "previousPrompt", "nextPrompt"] {
             XCTAssertTrue(ids.contains(id), id)
         }
@@ -58,5 +59,44 @@ final class ShortcutRegistryTests: XCTestCase {
             isARepeat: false, keyCode: 0))
         XCTAssertEqual(ShortcutBinding.key(for: letter), "a")
         XCTAssertEqual(ShortcutModifiers(eventFlags: letter.modifierFlags), .command)
+    }
+}
+
+final class ShortcutDispatchTests: XCTestCase {
+    @MainActor private final class Target: NSObject, NSMenuItemValidation {
+        var available = true
+        var validations = 0
+
+        @objc func performCommand(_ sender: Any?) {}
+
+        func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+            validations += 1
+            return available
+        }
+    }
+
+    @MainActor func testAutoEnabledMenuUsesFreshTargetValidation() {
+        let target = Target()
+        let item = NSMenuItem(title: "Reset", action: #selector(Target.performCommand(_:)), keyEquivalent: "")
+        item.target = target
+        item.isEnabled = false
+        XCTAssertTrue(ShortcutConflictDetector.canDispatch(item, autoenablesItems: true, appActive: true))
+        XCTAssertFalse(ShortcutConflictDetector.canDispatch(item, autoenablesItems: false, appActive: true))
+        target.available = false
+        item.isEnabled = true
+        XCTAssertFalse(ShortcutConflictDetector.canDispatch(item, autoenablesItems: true, appActive: true))
+        XCTAssertTrue(ShortcutConflictDetector.canDispatch(item, autoenablesItems: false, appActive: true))
+        XCTAssertEqual(target.validations, 2)
+    }
+
+    @MainActor func testInactiveOrHiddenCommandsNeverExpectDispatch() {
+        let target = Target()
+        let item = NSMenuItem(title: "Palette", action: #selector(Target.performCommand(_:)), keyEquivalent: "")
+        item.target = target
+        XCTAssertFalse(ShortcutConflictDetector.canDispatch(item, autoenablesItems: true, appActive: false))
+        XCTAssertFalse(ShortcutConflictDetector.canDispatch(item, autoenablesItems: false, appActive: false))
+        item.isHidden = true
+        XCTAssertFalse(ShortcutConflictDetector.canDispatch(item, autoenablesItems: true, appActive: true))
+        XCTAssertEqual(target.validations, 0)
     }
 }

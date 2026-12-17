@@ -3,9 +3,13 @@ import GhosttyKit
 
 extension SurfaceHostView {
     @objc func showSnippets(_ sender: Any?) {
-        guard acceptsInput, let window, let directory = PrivateStorage.supportDirectory() else { return }
+        showSnippetPicker(selected: nil)
+    }
+
+    func showSnippetPicker(selected: UUID?) {
+        guard acceptsInput, !requestsSecureInput, let window, let directory = PrivateStorage.supportDirectory() else { return }
         let store = SnippetStore(url: directory.appendingPathComponent("snippets.json"))
-        SnippetPicker(host: self, store: store).present(in: window)
+        SnippetPicker(host: self, store: store).present(in: window, selected: selected)
     }
 
     /// The edit sheet captures one pane. Never redirect a pending command to
@@ -14,7 +18,7 @@ extension SurfaceHostView {
         try snippet.validate()
         guard let session, let window, session.owner?.tabBar.activeSession === session,
               session.activeSurface === self, window.firstResponder === self,
-              acceptsInput, let surface, snippet.available(for: connectionID) else {
+              acceptsInput, !requestsSecureInput, let surface, snippet.available(for: connectionID) else {
             throw KeyFailure("The target pane changed. Open Snippets again.")
         }
         ghostty_surface_text(surface, snippet.command, UInt(snippet.command.utf8.count))
@@ -50,7 +54,7 @@ private final class SnippetPicker: NSObject, NSTextFieldDelegate {
         self.store = store
     }
 
-    func present(in window: NSWindow) {
+    func present(in window: NSWindow, selected: UUID?) {
         guard let host, let session = host.session, let index = session.rootNode.allLeaves().firstIndex(of: host) else { return }
         let target = host.launch?.transport.destination ?? "Local terminal"
         alert.messageText = "Snippets for \(target) · Pane \(index + 1)"
@@ -91,7 +95,7 @@ private final class SnippetPicker: NSObject, NSTextFieldDelegate {
         send.target = self
         send.action = #selector(useItem)
         alert.addButton(withTitle: "Cancel")
-        do { try reload() } catch {
+        do { try reload(selected: selected) } catch {
             NSAlert(error: error).beginSheetModal(for: window)
             return
         }

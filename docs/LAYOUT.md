@@ -14,10 +14,12 @@ The sidebar button beside the window controls collapses the rail to a slim top s
 
 - The workspace picker sits above a single scrolling Tabs list. **Settings → Appearance → Sidebar rows** offers **Rich** (default) or **Minimal**. Rich rows add the selected pane’s local directory or saved SSH host. Both retain [status indicators and pin controls](APPEARANCE.md#tab-indicators).
 - **View → Toggle Connections Sidebar** (⌘S) opens or closes Connections below Tabs. From a collapsed rail, ⌘S expands the rail and shows Connections. With top tabs, Connections opens at the left below the strip. Folder expansion is remembered while the window stays open.
-- The footer opens Settings and Quick Connect. If the command palette is registered, it takes the Quick Connect position. Button hints follow the current bindings in **Settings → Keyboard**. The defaults are ⌘, for Settings and ⌘K for Quick Connect.
+- The footer opens Settings (⌘,) and the [Command Palette](COMMAND-PALETTE.md#command-palette) (⇧⌘P). Button hints follow the current bindings in **Settings → Keyboard**. Quick Connect remains available with ⌘K.
 - Below 720 points wide, the expanded rail overlays the left side. Click outside it or use its sidebar button to dismiss it. Opening or dismissing the overlay keeps the terminal grid the same size. With top tabs, Connections overlays the terminal below 640 points.
 
 In both layouts, right-click for Rename, Duplicate, Pin Tab, Tab Color and Close. Click the close button or middle-click to close. Pins come first, with a divider before regular tabs. Drag within either group. ⌘1–⌘8 select in display order and ⌘9 selects the last tab.
+
+[Quick Terminal](COMMAND-PALETTE.md#quick-terminal) shares the tab layout and row density. If the area above its resize grip is less than 280 points tall, compact top tabs keep the tab list accessible. Drag the bottom edge down to restore the preferred layout.
 
 ## Keyboard navigation
 

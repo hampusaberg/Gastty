@@ -15,6 +15,11 @@ final class SecureKeyboard {
     private(set) var manual = false
     private(set) var enabled = false
     private weak var focused: SecureInputHost?
+    // A nonactivating panel can own keyboard input while another application
+    // remains frontmost. Its key notifications also drive libghostty focus.
+    var panelFocused = false
+    var hasKeyboardFocus: Bool { isActive() || panelFocused }
+
     private var terminating = false
     private let enable: () -> OSStatus
     private let disable: () -> OSStatus
@@ -45,7 +50,7 @@ final class SecureKeyboard {
         let wasEnabled = enabled
         manual.toggle()
         update()
-        if manual && isActive() && !enabled {
+        if manual && hasKeyboardFocus && !enabled {
             manual = false
             return false
         }
@@ -55,7 +60,7 @@ final class SecureKeyboard {
     }
 
     func update() {
-        let wanted = !terminating && (manual || (automatic && focused?.requestsSecureInput == true)) && isActive()
+        let wanted = !terminating && (manual || (automatic && focused?.requestsSecureInput == true)) && hasKeyboardFocus
         guard wanted != enabled, (wanted ? enable() : disable()) == noErr else { return }
         enabled = wanted
         notifyChange()

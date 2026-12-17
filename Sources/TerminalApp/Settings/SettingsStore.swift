@@ -6,6 +6,7 @@ import Foundation
 final class SettingsStore {
     static let shared = SettingsStore()
 
+    static let quickTerminalChanged = Notification.Name("SettingsStore.quickTerminalChanged")
     static let layoutOnlyKey = "layoutOnly"
     static let changedNotification = Notification.Name("TerminalSettingsDidChange")
 
@@ -14,14 +15,19 @@ final class SettingsStore {
     private(set) var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
+            if persistent { save() }
             var previous = oldValue
+            previous.quickTerminalHeight = settings.quickTerminalHeight
+            previous.quickTerminalAutoHide = settings.quickTerminalAutoHide
+            previous.quickTerminalEnabled = settings.quickTerminalEnabled
+            if previous != oldValue { NotificationCenter.default.post(name: Self.quickTerminalChanged, object: self) }
+            guard previous != settings else { return }
+
+            // A combined panel and layout update also needs no config reload.
             previous.tabLayout = settings.tabLayout
             previous.sidebarRowDensity = settings.sidebarRowDensity
             let layoutOnly = previous == settings
-            if persistent {
-                save()
-                if !layoutOnly { writeRuntimeConf() }
-            }
+            if persistent && !layoutOnly { writeRuntimeConf() }
             NotificationCenter.default.post(name: Self.changedNotification, object: self, userInfo: [Self.layoutOnlyKey: layoutOnly])
         }
     }

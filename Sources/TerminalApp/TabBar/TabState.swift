@@ -169,6 +169,7 @@ struct TerminalHeaderState: Equatable {
 /// Resolve the final insets before changing the terminal frame. An overlay
 /// keeps exactly the same terminal size as its collapsed strip.
 struct TerminalLayout: Equatable {
+    static let minimumSidebarHeight: CGFloat = 280
     static let railWidth: CGFloat = 240
     static let stripHeight: CGFloat = 30
     let size: CGSize
@@ -177,6 +178,17 @@ struct TerminalLayout: Equatable {
     let density: SidebarRowDensity
     let connections: Bool
     let header: Bool
+
+    init(size: CGSize, preference: LayoutPreference, collapsed: Bool, density: SidebarRowDensity, connections: Bool, header: Bool) {
+        self.size = size
+        // Quick Terminal can shrink below the regular window minimum.
+        // Keep tabs reachable without changing the saved sidebar preference.
+        self.preference = size.height < Self.minimumSidebarHeight ? .top : preference
+        self.collapsed = self.preference == .sidebar && collapsed
+        self.density = density
+        self.connections = connections
+        self.header = header
+    }
 
     var expanded: Bool { preference == .sidebar && !collapsed }
     var overlay: Bool { expanded && size.width < Self.railWidth + 480 }

@@ -8,6 +8,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let fontSizeStepper = NSStepper()
     private let fontSizeField = NSTextField()
     private let cursorPopup = NSPopUpButton()
+    private let tabView = NSTabView()
     /// Button showing the current theme name; clicking opens the
     /// searchable `ThemeBrowserController` sheet for picking any of the
     /// 512 bundled themes.
@@ -52,7 +53,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func buildTabbedLayout() {
         guard let content = window?.contentView else { return }
 
-        let tabView = NSTabView()
         tabView.translatesAutoresizingMaskIntoConstraints = false
 
         let appearance = NSTabViewItem(identifier: "appearance")
@@ -277,6 +277,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             $0.agentIcons = agentIcons.state == .on
         }
         loadFromStore()
+    }
+
+    func chooseTheme() {
+        guard window?.attachedSheet == nil else { return }
+        tabView.selectTabViewItem(at: 0)
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        openThemeBrowser(matchSystem.state == .on ? (dark ? darkButton : lightButton) : themeButton)
     }
 
     @objc private func openThemeBrowser(_ sender: NSButton) {

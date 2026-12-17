@@ -14,8 +14,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var appearanceObservation: NSKeyValueObservation?
     private var controllers: [TerminalWindowController] = []
+    private(set) var palette: CommandPalette?
+    private(set) var quickTerminal: TerminalWindowController?
     private var connectionsWindow: ConnectionsWindowController?
     private var securityKeysWindow: SecurityKeysWindow?
+    private weak var quickConnectOwner: TerminalWindowController?
     private var quickConnectPanel: QuickConnectPanel?
     private var settingsWindow: SettingsWindowController?
     private var onboardingWindow: OnboardingWindowController?
@@ -139,6 +142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
+        QuickTerminalHotKey.shared.start { [weak self] in self?.toggleQuickTerminal(nil) }
+        NotificationCenter.default.addObserver(self, selector: #selector(quickTerminalChanged),
+                                               name: SettingsStore.quickTerminalChanged, object: nil)
+
         // Hunt for shortcut conflicts. Exact App-Shortcuts overrides
         // are queued for the first window to display; the behavioural
         // monitor stays running for the whole session and surfaces
@@ -187,12 +194,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidResignActive(_ notification: Notification) {
         syncAppFocus()
         controllers.forEach { $0.syncSurfacePresentation() }
+        quickTerminal?.syncSurfacePresentation()
+    }
+
+    private static let panelFocusNotifications = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification]
+
+    private func observePanelFocus(_ panel: NSPanel) {
+        for name in Self.panelFocusNotifications {
+            NotificationCenter.default.addObserver(self, selector: #selector(panelFocusChanged(_:)), name: name, object: panel)
+        }
+    }
+
+    @objc private func panelFocusChanged(_ note: Notification) { syncAppFocus() }
+
+    // NSApplication.keyWindow can be nil for a nonactivating panel.
+    private var focusedPanel: NSPanel? {
+        if let palette, palette.isKeyWindow { return palette }
+        if let panel = quickTerminal?.window as? QuickTerminalPanel, panel.isKeyWindow { return panel }
+        return nil
+    }
+
+    private var focusedWindow: NSWindow? { focusedPanel ?? NSApp.keyWindow }
+
+    // Resolve the owner before presenting another panel changes the key window.
+    var focusedTerminalWindow: NSWindow? {
+        let focused = focusedWindow
+        return (focused as? CommandPalette)?.parent ?? focused
     }
 
     private func syncAppFocus() {
+        SecureKeyboard.shared.panelFocused = focusedPanel != nil
         SecureKeyboard.shared.update()
         if let app = GhosttyRuntime.shared.app {
-            ghostty_app_set_focus(app, NSApp.isActive)
+            ghostty_app_set_focus(app, SecureKeyboard.shared.hasKeyboardFocus)
         }
     }
 
@@ -240,7 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// to the right place. Also captures frames for re-use in
     /// `didSwitch`.
     @objc private func workspaceWillSwitch(_ note: Notification) {
-        AppPersistence.save(snapshotState())
+        AppPersistence.saveOpenWindows(snapshotState())
         TunnelRegistry.shared.stopAll()
         pendingSwitchFrames = controllers.compactMap { $0.window?.frame }
     }
@@ -280,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for controller in controllers {
                 controller.applyLayout(settings.tabLayout, density: settings.sidebarRowDensity)
             }
+            quickTerminal?.applyLayout(settings.tabLayout, density: settings.sidebarRowDensity)
             return
         }
         GhosttyRuntime.shared.reloadConfig()
@@ -290,13 +325,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for controller in controllers {
             controller.applySettings(SettingsStore.shared.settings)
         }
-        let appearance = controllers.first?.window?.appearance
+        quickTerminal?.applySettings(SettingsStore.shared.settings)
+        let appearance = controllers.first?.window?.appearance ?? quickTerminal?.window?.appearance
         settingsWindow?.window?.appearance = appearance
         connectionsWindow?.window?.appearance = appearance
         quickConnectPanel?.refreshAppearance()
     }
 
+    @objc private func quickTerminalChanged() {
+        QuickTerminalHotKey.shared.refresh()
+        (quickTerminal?.window as? QuickTerminalPanel)?.reposition()
+    }
+
+    @objc func toggleQuickTerminal(_ sender: Any?) {
+        guard NSApp.modalWindow == nil else { return }
+        if quickTerminal == nil {
+            let panel = QuickTerminalPanel()
+            quickTerminal = TerminalWindowController(runtime: .shared, panel: panel)
+            observePanelFocus(panel)
+        }
+        if palette?.isVisible == true { palette?.dismiss() }
+        (quickTerminal?.window as? QuickTerminalPanel)?.toggle()
+    }
+
     @objc private func shortcutsDidChange(_ note: Notification) {
+        QuickTerminalHotKey.shared.refresh()
         NSApp.mainMenu = makeMainMenu()
     }
 
@@ -328,6 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = makeMainMenu()
         conflictDetector.restartBehaviouralMonitoring()
         conflictDetector.suppressBehaviouralDetection(for: 8)
+        quickTerminal?.refreshSurfaceFocus()
         for controller in controllers {
             controller.refreshSurfaceFocus()
         }
@@ -505,6 +559,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    @objc func showCommandPalette(_ sender: Any?) {
+        conflictDetector.noteActionFired(for: "commandPalette")
+        if let palette, palette.isVisible {
+            palette.dismiss()
+            return
+        }
+        guard let controller = focusedWindow?.windowController as? TerminalWindowController,
+              let host = controller.tabBar.activeSession?.activeSurface, let window = controller.window,
+              window.attachedSheet == nil, host.window === window else { return }
+        window.makeFirstResponder(host)
+        if palette == nil {
+            let panel = CommandPalette()
+            observePanelFocus(panel)
+            palette = panel
+        }
+        var windows = controllers
+        if let quickTerminal { windows.append(quickTerminal) }
+        palette?.present(over: host, items: PaletteSources.items(for: host, windows: windows))
+    }
+
+    @objc private func changeTheme(_ sender: Any?) {
+        conflictDetector.noteActionFired(for: "chooseTheme")
+        showSettings(sender)
+        settingsWindow?.chooseTheme()
+    }
+
     @objc func showSettings(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "settings")
         if settingsWindow == nil {
@@ -546,6 +626,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if quickTerminal?.hasRunningProcesses == true {
+            let alert = NSAlert()
+            alert.messageText = "Quit Gastty?"
+            alert.informativeText = "Quitting will stop running processes in Quick Terminal."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Quit")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
         guard !TunnelRegistry.shared.isEmpty else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Stop SSH tunnels and quit Gastty?"
@@ -558,13 +647,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         TunnelRegistry.shared.stopAll()
+        QuickTerminalHotKey.shared.stop()
+        quickTerminal?.stopSSHServices()
         controllers.forEach { $0.stopSSHServices() }
         SecureKeyboard.shared.shutdown()
         ConnectionStore.shared.flushPending()
         // Snapshot tabs / splits / cwds so the next launch can rebuild
         // them. Saved to `state.json` in our App Support folder.
         // The last window may already have saved its layout in willClose.
-        if !controllers.isEmpty { AppPersistence.save(snapshotState()) }
+        AppPersistence.saveOpenWindows(snapshotState())
     }
 
     private func snapshotState() -> PersistedAppState {
@@ -621,6 +712,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// otherwise close the tab. If it was the last tab, the window closes too.
     @objc func closeActiveSession(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "closeActive")
+        if palette?.isKeyWindow == true {
+            palette?.dismiss()
+            return
+        }
         if let controller = currentTerminalController() {
             controller.closeActivePaneOrTab()
         } else {
@@ -680,17 +775,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showQuickConnect(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "quickConnect")
+        quickConnectOwner = focusedTerminalWindow?.windowController as? TerminalWindowController
         if quickConnectPanel == nil {
             quickConnectPanel = QuickConnectPanel(
                 onPick: { [weak self] connection in
-                    self?.openConnection(connection)
+                    guard let owner = self?.quickConnectOwner, let window = owner.window else {
+                        self?.openConnection(connection)
+                        return
+                    }
+                    if let panel = window as? QuickTerminalPanel { panel.reveal() } else { window.makeKeyAndOrderFront(nil) }
+                    owner.openConnection(connection)
                 },
                 onManageConnections: { [weak self] in
                     self?.showConnectionsWindow(nil)
                 }
             )
         }
-        quickConnectPanel?.present()
+        quickConnectPanel?.present(over: quickConnectOwner?.window)
     }
 
     /// Inject `reset\n` into the focused surface. Use case: a TUI that
@@ -709,7 +810,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         conflictDetector.noteActionFired(for: "resetTerminal")
         guard let controller = currentTerminalController(),
               let host = controller.tabBar.activeSession?.activeSurface,
-              host.acceptsInput, let surface = host.surface else { return }
+              host.acceptsInput, !host.requestsSecureInput, let surface = host.surface else { return }
         let bytes = "reset\n"
         bytes.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(strlen(ptr)))
@@ -728,8 +829,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func terminalWindowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow,
-              let index = controllers.firstIndex(where: { $0.window === window }) else { return }
+        guard let window = notification.object as? NSWindow else { return }
+        if palette?.parent === window { palette?.dismiss(restore: false) }
+        if window === quickTerminal?.window {
+            for name in Self.panelFocusNotifications {
+                NotificationCenter.default.removeObserver(self, name: name, object: window)
+            }
+            quickTerminal = nil
+            syncAppFocus()
+            terminateIfIdle()
+            return
+        }
+        guard let index = controllers.firstIndex(where: { $0.window === window }) else { return }
         if controllers.count == 1 { AppPersistence.save(snapshotState()) }
         controllers.remove(at: index)
         terminateIfIdle()
@@ -737,7 +848,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var activity: AppActivity {
         let tunnels = TunnelRegistry.shared
-        return AppActivity(hasTerminals: !controllers.isEmpty, hasTunnels: !tunnels.isEmpty,
+        return AppActivity(hasTerminals: !controllers.isEmpty || quickTerminal != nil, hasTunnels: !tunnels.isEmpty,
                            hasWindows: NSApp.windows.contains { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) },
                            hasModal: NSApp.modalWindow != nil, pendingTunnelAlerts: tunnels.pendingAlertCount)
     }
@@ -754,8 +865,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func currentTerminalController() -> TerminalWindowController? {
-        if let c = NSApp.keyWindow?.windowController as? TerminalWindowController { return c }
-        return controllers.last
+        focusedTerminalWindow?.windowController as? TerminalWindowController ?? controllers.last
     }
 
     // MARK: - Menu construction
@@ -866,6 +976,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // ---- View
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
+        addRegistryItem(to: viewMenu, id: "commandPalette", action: #selector(showCommandPalette(_:)))
+        addRegistryItem(to: viewMenu, id: "chooseTheme", action: #selector(changeTheme(_:)))
+        // Carbon owns the global equivalent, even when Gastty isn't active.
+        let quick = viewMenu.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminal(_:)),
+                                     keyEquivalent: "")
+        quick.identifier = NSUserInterfaceItemIdentifier("quickTerminal")
+        quick.target = self
         addRegistryItem(to: viewMenu, id: "toggleTabLayout", action: #selector(toggleTabLayout(_:)))
         addRegistryItem(to: viewMenu, id: "focusTabs", action: #selector(TerminalWindowController.focusTabs(_:)))
         addRegistryItem(to: viewMenu, id: "tabContextMenu", action: #selector(TabItemView.showTabMenu(_:)))
@@ -881,6 +998,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "zoomReset",
                         action: #selector(SurfaceHostView.zoomReset(_:)))
         viewMenu.addItem(.separator())
+        addRegistryItem(to: viewMenu, id: "splitRight", action: #selector(SurfaceHostView.splitRight(_:)))
+        addRegistryItem(to: viewMenu, id: "splitDown", action: #selector(SurfaceHostView.splitDown(_:)))
         addRegistryItem(to: viewMenu, id: "toggleSplitZoom",
                         action: #selector(SurfaceHostView.toggleSplitZoom(_:)))
         addRegistryItem(to: viewMenu, id: "equalizeSplits",
@@ -963,12 +1082,16 @@ extension AppDelegate: NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(showCommandPalette(_:)) {
+            guard let window = focusedWindow, window.attachedSheet == nil, !window.isSheet else { return false }
+            return window.windowController is TerminalWindowController || window is CommandPalette
+        }
         if item.action == #selector(toggleTabLayout(_:)) {
             item.state = SettingsStore.shared.settings.tabLayout == .sidebar ? .on : .off
         }
         if item.action == #selector(resetActiveTerminal(_:)) {
             guard let host = currentTerminalController()?.tabBar.activeSession?.activeSurface else { return false }
-            return host.acceptsInput
+            return host.acceptsInput && !host.requestsSecureInput
         }
         if item.action == #selector(toggleSecureKeyboard(_:)) {
             let keyboard = SecureKeyboard.shared

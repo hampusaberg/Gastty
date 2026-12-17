@@ -35,16 +35,13 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
         panel.standardWindowButton(.closeButton)?.isHidden = true
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
-        panel.hidesOnDeactivate = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
 
         super.init()
 
-        // Self-delegate the panel so we can dismiss on `windowDidResignKey`
-        // — i.e. the user clicked anywhere outside the panel. The existing
-        // `hidesOnDeactivate` only fires when the entire app deactivates;
-        // it doesn't catch a click on our own terminal window, which is
-        // what a user expects to dismiss a floating palette.
+        // Dismiss on key loss, including clicks on another Gastty window.
         panel.delegate = self
         layoutPanel()
         searchField.delegate = self
@@ -132,12 +129,12 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
         panel.appearance = anchorWindow?.appearance
     }
 
-    func present() {
+    func present(over owner: NSWindow? = nil) {
         refresh()
         // Anchor the panel over the currently keyed terminal window so it
         // feels like part of the app, not a system-wide overlay. Fall back
         // to the screen if no terminal window is up.
-        anchorWindow = NSApp.windows.first(where: { $0.isVisible && $0.windowController is TerminalWindowController })
+        anchorWindow = owner ?? NSApp.windows.first(where: { $0.isVisible && $0.windowController is TerminalWindowController })
                        ?? NSApp.keyWindow
         refreshAppearance()
         let size = panel.frame.size
@@ -149,6 +146,7 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
             y: target.midY - size.height / 2 + size.height * 0.15
         )
         panel.setFrameOrigin(origin)
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(searchField)
         searchField.stringValue = ""

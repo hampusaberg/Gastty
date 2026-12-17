@@ -308,6 +308,100 @@ struct Smoke {
             [view] + view.subviews.flatMap(descendants)
         }
 
+        do {
+            precondition(delegate.palette == nil && delegate.quickTerminal == nil)
+            let command = menu.first { $0.title == "Command Palette…" }!
+            precondition(command.keyEquivalent == "p" && command.keyEquivalentModifierMask.contains([.command, .shift]))
+            let initialItems = PaletteSources.items(for: host, windows: [wc])
+            precondition(!initialItems.contains { $0.id == "command:commandPalette" })
+            precondition(initialItems.contains { $0.id == "command:toggleTabLayout" && $0.shortcut == "⌥⌘S" })
+            precondition(initialItems.contains { $0.id == "command:focusTabs" })
+            precondition(!initialItems.contains { $0.id == "command:tabContextMenu" })
+            precondition(ShortcutConflictDetector.canDispatch("commandPalette"))
+            precondition(app.sendAction(command.action!, to: command.target, from: command))
+            let palette = delegate.palette!
+            waitForWindow { palette.isKeyWindow && palette.firstResponder is NSTextView }
+            precondition(palette.parent === window && host.presentation?.isFocused == false)
+            precondition(delegate.focusedTerminalWindow === window)
+            precondition(!palette.hidesOnDeactivate && palette.collectionBehavior.contains(.fullScreenAuxiliary))
+            delegate.showCommandPalette(nil)
+            waitForWindow { window.firstResponder === host && host.presentation?.isFocused == true }
+
+            wc.applyLayout(.sidebar, density: .rich)
+            window.contentView!.layoutSubtreeIfNeeded()
+            let footer = bar.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "commandPalette" }!
+            let registry = ShortcutRegistry.shared
+            precondition(footer.title.contains(registry.binding(for: "commandPalette").displayString))
+            registry.setBinding(.init(key: "p", mods: [.control, .command]), for: "commandPalette")
+            precondition(footer.title.contains("⌃⌘P") && footer.toolTip?.contains("⌃⌘P") == true)
+            registry.resetBinding(for: "commandPalette")
+            precondition(footer.title.contains("⇧⌘P"))
+            precondition(app.sendAction(footer.action!, to: footer.target, from: footer))
+            waitForWindow { palette.isKeyWindow && palette.parent === window }
+            let search = descendants(palette.contentView!).compactMap { $0 as? NSSearchField }.first!
+            search.stringValue = "> Focus Tabs"
+            palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+            palette.runSelected()
+            waitForWindow { (window.firstResponder as? TabItemView)?.session === session }
+            window.makeFirstResponder(host)
+            wc.applyLayout(.top, density: .rich)
+            window.contentView!.layoutSubtreeIfNeeded()
+
+            delegate.toggleQuickTerminal(nil)
+            let quick = delegate.quickTerminal!
+            let panel = quick.window as! QuickTerminalPanel
+            precondition(panel.styleMask.contains(.nonactivatingPanel))
+            let shell = quick.tabBar.activeSession!.activeSurface
+            waitForWindow(quick) {
+                app.isActive && app.keyWindow === panel && panel.level == .floating && shell.presentation?.isFocused == true
+            }
+            for title in ["Paste", "Split Right", "Read-Only Pane"] {
+                let item = menu.first { $0.title == title }!
+                precondition(app.target(forAction: item.action!, to: nil, from: item) as? NSResponder === shell)
+            }
+            precondition(SecureKeyboard.shared.panelFocused)
+            panel.contentView!.layoutSubtreeIfNeeded()
+            precondition(!quick.tabBar.isVertical && quick.tabBar.frame.height == TerminalLayout.stripHeight)
+            let grip = panel.contentView!.subviews.compactMap { $0 as? QuickTerminalGrip }.first!
+            precondition(quick.tabBar.superview!.frame.minY == grip.frame.maxY)
+            let original = shell.surface!
+            let calls = shell.presentationCalls.visibility
+            delegate.toggleQuickTerminal(nil)
+            waitForWindow(quick) { !panel.isVisible && shell.presentation?.isVisible == false }
+            precondition(shell.presentation?.isFocused == false && shell.presentationCalls.visibility > calls)
+            precondition(!SecureKeyboard.shared.panelFocused)
+            delegate.toggleQuickTerminal(nil)
+            waitForWindow(quick) {
+                app.isActive && app.keyWindow === panel && panel.level == .floating && shell.presentation?.isFocused == true
+            }
+            precondition(shell.surface == original && delegate.quickTerminal === quick)
+
+            delegate.showCommandPalette(nil)
+            waitForWindow(quick) { palette.isKeyWindow && palette.parent === panel }
+            precondition(delegate.focusedTerminalWindow === panel)
+            precondition(palette.collectionBehavior.contains(.canJoinAllSpaces))
+            let regularCount = wc.sessionCount
+            delegate.newTabInCurrentWindow(nil)
+            precondition(quick.sessionCount == 2 && wc.sessionCount == regularCount)
+            delegate.selectTab(menu.first { $0.title == "Show Tab 1" }!)
+            precondition(quick.tabBar.activeSession?.activeSurface === shell)
+            GhosttyRuntime.shared.handleSurfaceClose(quick.tabBar.sessions[1].activeSurface)
+            precondition(quick.sessionCount == 1)
+            let field = descendants(palette.contentView!).compactMap { $0 as? NSSearchField }.first!
+            field.stringValue = "> Split Right"
+            palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            palette.runSelected()
+            waitForWindow(quick) { quick.tabBar.activeSession?.rootNode.allLeaves().count == 2 }
+            precondition(!palette.isVisible && panel.isKeyWindow && window.firstResponder === host)
+            let newPane = quick.tabBar.activeSession!.activeSurface
+            precondition(newPane !== shell && panel.firstResponder === newPane)
+            GhosttyRuntime.shared.handleSurfaceClose(newPane)
+            GhosttyRuntime.shared.handleSurfaceClose(shell)
+            waitForWindow { delegate.quickTerminal == nil }
+            window.makeKeyAndOrderFront(nil)
+            waitForWindow { host.presentation?.isFocused == true }
+            print("Palette focus, menu routing, Quick Terminal hide, resume and exit passed")
+        }
         // Navigate without selecting, then collapse while the field editor has
         // text the title cell has not yet committed.
         do {
@@ -376,9 +470,17 @@ struct Smoke {
             waitForWindow(demo) { locked.workingDirectory != nil }
             enter("false", on: locked)
             waitForWindow(demo) { locked.commandStatus == .failure(1) }
+            let snippet = Snippet(name: "Smoke fixture", command: "echo smoke")
+            let store = SnippetStore(url: PrivateStorage.supportDirectory()!.appendingPathComponent("snippets.json"))
+            try! store.update(snippet.id, with: snippet)
+            let writableItems = PaletteSources.items(for: locked, windows: [demo])
+            precondition(writableItems.contains { $0.source == .snippet && $0.title == snippet.name })
             locked.toggleReadOnly(nil)
             waitForWindow(demo) { locked.isReadOnly }
+            precondition(!ShortcutConflictDetector.canDispatch("resetTerminal"))
             precondition(!locked.validateMenuItem(menu.first { $0.title == "Paste" }!))
+            let lockedItems = PaletteSources.items(for: locked, windows: [demo])
+            precondition(!lockedItems.contains { $0.source == .snippet || $0.title == "Snippets…" || $0.title == "Paste" })
             for title in ["Jump to Previous Prompt", "Jump to Next Prompt", "Select Command Output…"] {
                 precondition(locked.validateMenuItem(menu.first { $0.title == title }!))
             }

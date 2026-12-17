@@ -46,6 +46,7 @@ struct ShortcutConflict: Equatable {
 
 // MARK: - Detector
 
+@MainActor
 final class ShortcutConflictDetector {
 
     /// Posted when new behavioural conflicts are detected. UI listens
@@ -164,7 +165,7 @@ final class ShortcutConflictDetector {
         }
         // We only care about Cmd-modified events — anything without
         // Cmd is normal terminal input.
-        guard event.modifierFlags.contains(.command) else { return }
+        guard event.modifierFlags.contains(.command), NSApp.isActive else { return }
         guard let chars = ShortcutBinding.key(for: event), !chars.isEmpty else { return }
 
         let pressed = ShortcutBinding(
@@ -176,13 +177,12 @@ final class ShortcutConflictDetector {
         // Find any registered entry currently bound to this combo.
         // Only delegate actions report noteActionFired. Responder-chain
         // actions still participate in the exact App Shortcuts scan.
-        let matches = registry.entries.filter { !$0.usesResponderChain && registry.binding(for: $0.id) == pressed }
-        guard !matches.isEmpty else { return }
+        guard let match = registry.entries.first(where: {
+            !$0.usesResponderChain && $0.id != "quickTerminal" && registry.binding(for: $0.id) == pressed
+        }), Self.canDispatch(match.id) else { return }
 
         let now = Date()
-        for match in matches {
-            pendingFires[match.id] = now
-        }
+        pendingFires[match.id] = now
 
         // After the firing window, anything still pending is suspect.
         DispatchQueue.main.asyncAfter(deadline: .now() + firingWindow) { [weak self] in
@@ -190,7 +190,29 @@ final class ShortcutConflictDetector {
         }
     }
 
+    // Check at key-down, before a successful action could change focus.
+    // For auto-enabled menus, isEnabled is only a snapshot from the last update.
+    static func canDispatch(_ id: String) -> Bool {
+        guard let main = NSApp.mainMenu else { return false }
+        let identifier = NSUserInterfaceItemIdentifier(id)
+        for root in main.items {
+            guard let menu = root.submenu, let item = menu.items.first(where: { $0.identifier == identifier }) else { continue }
+            return canDispatch(item, autoenablesItems: menu.autoenablesItems, appActive: NSApp.isActive)
+        }
+        return false
+    }
+
+    static func canDispatch(_ item: NSMenuItem, autoenablesItems: Bool, appActive: Bool) -> Bool {
+        guard appActive, !item.isHidden, let target = item.target as? NSMenuItemValidation else { return false }
+        return autoenablesItems ? target.validateMenuItem(item) : item.isEnabled
+    }
+
     private func flushPendingConflicts(pressedAt: Date) {
+        // AppKit can deactivate between key-down and the delayed check.
+        guard NSApp.isActive else {
+            pendingFires.removeAll()
+            return
+        }
         var newConflicts: [ShortcutConflict] = []
         for (entryId, ts) in pendingFires where ts == pressedAt {
             pendingFires.removeValue(forKey: entryId)

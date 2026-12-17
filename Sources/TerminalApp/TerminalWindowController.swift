@@ -10,6 +10,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     private let runtime: GhosttyRuntime
     let tabBar = TabBarView()
+    private let root = NSView()
     private let surfaceContainer = NSView()
     private let backgroundEffect = NSVisualEffectView()
     private let chromeSeparator = NSView()
@@ -32,21 +33,23 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// Initialize and (by default) open one fresh session. Pass `restoring:`
     /// to rebuild a saved window from `PersistedWindowState` instead — the
     /// auto-opened first session is skipped.
-    init(runtime: GhosttyRuntime, restoring state: PersistedWindowState? = nil) {
+    init(runtime: GhosttyRuntime, restoring state: PersistedWindowState? = nil, panel: QuickTerminalPanel? = nil) {
         self.runtime = runtime
         runtime.applyAppearance(NSApp.effectiveAppearance)
         self.restoreState = state
 
-        let window = NSWindow(
+        let window = panel ?? NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "Gastty"
-        window.contentMinSize = NSSize(width: 400, height: 280)
-        window.titlebarSeparatorStyle = .none
-        window.center()
+        if panel == nil {
+            window.contentMinSize = NSSize(width: 400, height: TerminalLayout.minimumSidebarHeight)
+            window.titlebarSeparatorStyle = .none
+            window.center()
+        }
         window.tabbingMode = .disallowed       // we own tabs now
         window.titleVisibility = .hidden       // hide title text; chrome stays
         // Make the title bar background blend with the content beneath it —
@@ -55,9 +58,21 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
 
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        root.frame = window.contentView?.bounds ?? window.frame
         root.autoresizingMask = [.width, .height]
-        window.contentView = root
+        if panel != nil {
+            // Reserve a strip outside the shared layout so the resize grip
+            // never covers the terminal, Connections or the sidebar footer.
+            let content = NSView(frame: root.frame)
+            let grip = QuickTerminalGrip(frame: NSRect(x: 0, y: 0, width: content.bounds.width, height: 9))
+            grip.autoresizingMask = [.width, .maxYMargin]
+            root.frame = content.bounds.divided(atDistance: grip.frame.height, from: .minYEdge).remainder
+            content.addSubview(root)
+            content.addSubview(grip)
+            window.contentView = content
+        } else {
+            window.contentView = root
+        }
 
         super.init(window: window)
         window.delegate = self
@@ -225,6 +240,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         showCloseConfirmation(on: window, messageText: messageText, informativeText: informativeText, proceed: proceed)
     }
 
+    var hasRunningProcesses: Bool {
+        needsCloseConfirmation(tabBar.sessions.flatMap { $0.rootNode.allLeaves() })
+    }
+
     private func needsCloseConfirmation(_ scope: [SurfaceHostView]) -> Bool {
         scope.contains { host in
             guard let surface = host.surface else { return false }
@@ -263,7 +282,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     @objc func focusTabs(_ sender: Any?) {
-        if railCollapsed { toggleTabRail() }
+        if lastLayout?.collapsed == true { toggleTabRail() }
         tabBar.focusActiveTab()
     }
 
@@ -274,7 +293,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func toggleConnectionsSidebar() {
-        if railCollapsed {
+        if lastLayout?.collapsed == true {
             railCollapsed = false
             isSidebarVisible = true
         } else {
@@ -283,7 +302,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         updateWindowLayout()
     }
 
-    private func makeConnections(in root: NSView) -> ConnectionsSidebar {
+    private func makeConnections() -> ConnectionsSidebar {
         let panel = ConnectionsSidebar(collapsedFolders: collapsedFolders)
         panel.hostWindow = window
         panel.onPick = { [weak self] connection in self?.openConnection(connection) }
@@ -299,7 +318,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// The root owns manually positioned siblings. Only the single final
     /// container frame reaches the split tree, preserving focus and scrollback.
     private func updateWindowLayout() {
-        guard let window, !window.isMiniaturized, window.occlusionState.contains(.visible), let root = window.contentView else { return }
+        guard let window, !window.isMiniaturized, window.occlusionState.contains(.visible) else { return }
         let layout = TerminalLayout(size: root.bounds.size, preference: preference, collapsed: railCollapsed,
                                     density: rowDensity, connections: isSidebarVisible, header: terminalHeader != nil)
         guard layout != lastLayout else { return }
@@ -308,7 +327,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let height = root.bounds.height
         let rail = TerminalLayout.railWidth
         let strip = TerminalLayout.stripHeight
-        tabBar.configure(layout: preference, collapsed: railCollapsed, density: rowDensity, connectionsHeight: layout.connectionsHeight)
+        tabBar.configure(layout: layout.preference, collapsed: layout.collapsed,
+                         density: rowDensity, connectionsHeight: layout.connectionsHeight)
         tabBar.frame = layout.expanded ? NSRect(x: 0, y: 0, width: rail, height: height)
             : NSRect(x: 0, y: height - strip, width: width, height: strip)
         chromeSeparator.frame = layout.expanded ? NSRect(x: rail, y: 0, width: 1, height: height)
@@ -329,7 +349,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             overlayDismiss = nil
         }
         if layout.connectionsHeight > 0 {
-            let panel = sidebar ?? makeConnections(in: root)
+            let panel = sidebar ?? makeConnections()
             panel.frame = NSRect(x: 0, y: layout.expanded ? 32 : 0, width: rail, height: layout.connectionsHeight)
         } else if let sidebar {
             collapsedFolders = sidebar.collapsedFolderIDs
@@ -370,7 +390,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func refreshTerminalHeader() {
         guard let window, !window.isMiniaturized, window.occlusionState.contains(.visible),
-              let root = window.contentView, let session = tabBar.activeSession else { return }
+              let session = tabBar.activeSession else { return }
         let pane = session.activeSurface
         let state = TerminalHeaderState(zoomed: session.isZoomed, disconnected: pane.disconnected,
                                         exitStatus: pane.disconnectStatus, readOnly: pane.isReadOnly, broadcasting: session.broadcasting)
@@ -399,7 +419,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - TabBarDelegate
 
     func tabBar(_ bar: TabBarView, didActivate session: Session) {
-        if window?.isKeyWindow == true && NSApp.isActive { session.setAttention(false) }
+        if window?.isKeyWindow == true && SecureKeyboard.shared.hasKeyboardFocus { session.setAttention(false) }
         for other in bar.sessions where other !== session && other.broadcasting { other.broadcasting = false }
         refreshTerminalHeader()
         installSurfaceView(for: session)
@@ -633,8 +653,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         // changes and a confirmed window close use close() directly.
         guard !tabBar.isEmpty else { return true }
         guard sender.attachedSheet == nil else { return false }
-        let panes = tabBar.sessions.flatMap { $0.rootNode.allLeaves() }
-        guard needsCloseConfirmation(panes) else { return true }
+        guard hasRunningProcesses else { return true }
         showCloseConfirmation(on: sender, messageText: "Close Window?",
                               informativeText: "Closing this window will stop running processes in all its tabs and panes.") {
             sender.close()
