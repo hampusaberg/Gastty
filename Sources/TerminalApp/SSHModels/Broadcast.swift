@@ -1,7 +1,6 @@
 import Foundation
 
 enum Broadcast {
-    /// Iterate only the source session's leaves. A detached tab has no window.
     static func peers<Pane: AnyObject, Window: AnyObject>(
         of source: Pane, in leaves: [Pane], window: (Pane) -> Window?, acceptsInput: (Pane) -> Bool
     ) -> [Pane] {

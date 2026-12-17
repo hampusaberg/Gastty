@@ -1,26 +1,12 @@
 import AppKit
 import Foundation
 
-/// Reads ghostty's bundled theme files (`Resources/ghostty/themes/`)
-/// — 512 of them as of writing — and parses out the colors needed to
-/// draw a preview swatch (background, foreground, cursor, plus
-/// `palette = 4` as an accent stand-in).
-///
-/// Parsing is lazy and cached: the first `colors(for:)` call for a given
-/// theme reads the file and stores the result; subsequent calls reuse
-/// the in-memory copy. Enumeration is eager but cheap (one directory
-/// listing) so the browser can present the list immediately.
 @MainActor
 enum ThemeRepository {
-
     struct Colors {
         let background: NSColor
         let foreground: NSColor
         let cursor: NSColor?
-        /// Pulled from `palette = 4` (the "blue" slot in the standard
-        /// 16-colour palette). Used purely for preview swatches —
-        /// gives every theme a visual accent without making us pick a
-        /// favourite among the eight palette colours.
         let accent: NSColor?
 
         static let fallback = Colors(background: .black,
@@ -29,9 +15,6 @@ enum ThemeRepository {
                                      accent: nil)
     }
 
-    /// All theme names available in the bundle, sorted case-insensitive.
-    /// Empty if the bundle is missing the themes folder (shouldn't
-    /// happen in shipped builds).
     static func allThemes() -> [String] {
         guard let dir = themesDirectoryPath else { return [] }
         let fm = FileManager.default
@@ -70,7 +53,6 @@ enum ThemeRepository {
             case "cursor-color":
                 cursor = parseHex(value)
             case "palette":
-                // Format: `palette = 4=#7aa2f7`. We only care about slot 4.
                 if let split = value.firstIndex(of: "="),
                    value[..<split].trimmingCharacters(in: .whitespaces) == "4" {
                     let colorPart = value[value.index(after: split)...]
@@ -92,8 +74,6 @@ enum ThemeRepository {
         return result
     }
 
-    // MARK: - Internal
-
     private static var cache: [String: Colors] = [:]
 
     private static let themesDirectoryPath: String? = {
@@ -104,7 +84,6 @@ enum ThemeRepository {
     private static func parseHex(_ raw: String) -> NSColor? {
         var hex = raw
         if hex.hasPrefix("#") { hex.removeFirst() }
-        // Some theme files use `0x` prefix.
         if hex.hasPrefix("0x") || hex.hasPrefix("0X") { hex.removeFirst(2) }
         guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
         let r = CGFloat((value >> 16) & 0xFF) / 255

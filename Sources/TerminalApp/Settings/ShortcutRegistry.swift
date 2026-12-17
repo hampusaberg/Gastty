@@ -1,25 +1,5 @@
 import AppKit
 
-/// Single source of truth for every app-level menu shortcut Gastty owns.
-///
-/// AppDelegate builds the menu from this registry instead of hard-coding
-/// `keyEquivalent` strings inline, so the same data drives:
-///   - The actual menu items at runtime
-///   - The Settings → Keyboard pane (lets users remap)
-///   - The conflict detector (cross-references against NSUserKeyEquivalents)
-///
-/// User overrides live in `UserDefaults` under `GasttyShortcutOverrides`
-/// as a `[String: ShortcutBinding]` keyed by the registry entry's
-/// stable `id` (e.g. `"quickConnect"`). System-level shortcuts (Quit,
-/// Hide, Copy/Paste, tab-switch ⌘1-9) intentionally aren't
-/// in the registry — those are macOS conventions we don't want users to
-/// be able to reassign and break muscle memory across the OS.
-
-// MARK: - Modifiers
-
-/// Subset of NSEvent.ModifierFlags that we let users assign — capslock
-/// and function key intentionally excluded. Mirrors the standard
-/// command/shift/option/control set every macOS app uses.
 struct ShortcutModifiers: OptionSet, Codable, Hashable {
     let rawValue: Int
 
@@ -30,9 +10,6 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable {
 
     init(rawValue: Int) { self.rawValue = rawValue }
 
-    /// Convert from AppKit's modifier mask. Filters down to the four
-    /// modifiers we represent and drops everything else (function,
-    /// caps lock, numpad-pad).
     init(eventFlags: NSEvent.ModifierFlags) {
         var s = ShortcutModifiers()
         if eventFlags.contains(.command) { s.insert(.command) }
@@ -42,7 +19,6 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable {
         self = s
     }
 
-    /// Project back to AppKit's mask for assigning to NSMenuItem.
     var eventFlags: NSEvent.ModifierFlags {
         var f: NSEvent.ModifierFlags = []
         if contains(.command) { f.insert(.command) }
@@ -52,8 +28,6 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable {
         return f
     }
 
-    /// "⇧⌥⌘" style display string. Order matches the macOS convention
-    /// shown in menu items: Ctrl, Opt, Shift, Cmd.
     var displayString: String {
         var s = ""
         if contains(.control) { s += "⌃" }
@@ -64,22 +38,13 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable {
     }
 }
 
-// MARK: - Binding
-
-/// A specific key combo. The `key` is the character that should appear
-/// in `NSMenuItem.keyEquivalent` — lowercase ASCII for letters, "1"-"9"
-/// for digits, or a single character for symbols. Empty string means
-/// "unbound" (no shortcut active for this action).
 struct ShortcutBinding: Codable, Hashable {
     var key: String
     var mods: ShortcutModifiers
-    // The global Carbon hotkey needs a physical key, even for non-US layouts.
     var keyCode: UInt16?
 
     static let unbound = ShortcutBinding(key: "", mods: [])
 
-    /// Shift-comma can produce "<" or ";" depending on the input source.
-    /// Use the same key as the Reload Config menu item for conflict checks.
     static func key(for event: NSEvent) -> String? {
         if event.modifierFlags.contains(.shift), event.characters(byApplyingModifiers: []) == "," { return "," }
         return event.charactersIgnoringModifiers?.lowercased()
@@ -98,7 +63,6 @@ struct ShortcutBinding: Codable, Hashable {
         .select: "Select", .execute: "Execute", .undo: "Undo", .redo: "Redo", .find: "Find", .help: "Help", .modeSwitch: "Mode Switch",
     ]
 
-    /// Human-readable form, e.g. "⌘K", "⇧⌘D", or "—" when unbound.
     var displayString: String {
         guard isBound else { return "—" }
         guard key.unicodeScalars.count == 1, let scalar = key.unicodeScalars.first else {
@@ -113,40 +77,19 @@ struct ShortcutBinding: Codable, Hashable {
     }
 }
 
-// MARK: - Entry
-
-/// One row in the registry — a user-facing action with a default
-/// binding the user can override. `id` is the stable identifier used
-/// in persistence; it never changes even when the menu title is
-/// reworded.
 struct ShortcutEntry: Identifiable {
     let id: String
     let menuTitle: String
     let `default`: ShortcutBinding
-    /// Section header in the Settings pane — keeps related actions
-    /// grouped (Tabs & Windows, Connections, View, etc.).
     let category: String
-    // Contextual actions may legitimately be disabled outside the terminal.
     var usesResponderChain = false
 }
 
-// MARK: - Registry
-
-/// Lives for the app's lifetime. Maintains the default registry plus
-/// user overrides, persists overrides to `UserDefaults`, and notifies
-/// observers via `Self.changedNotification` when anything changes so
-/// AppDelegate can rebuild the menu.
 final class ShortcutRegistry {
-
     static let shared = ShortcutRegistry()
 
-    /// Posted whenever an override is set or cleared. AppDelegate
-    /// listens and rebuilds the main menu in response.
     static let changedNotification = Notification.Name("ShortcutRegistry.changed")
 
-    /// Stable, ordered list of every shortcut we let users rebind.
-    /// Adding a new menu item? Add it here too and pull its binding
-    /// via `binding(for:)` when building the menu.
     let entries: [ShortcutEntry] = [
         .init(id: "commandPalette", menuTitle: "Command Palette…",
               default: .init(key: "p", mods: [.command, .shift]), category: "Gastty"),
@@ -213,16 +156,11 @@ final class ShortcutRegistry {
               default: .init(key: "\u{f701}", mods: [.command]), category: "View", usesResponderChain: true),
         .init(id: "selectCommandOutput", menuTitle: "Select Command Output…",
               default: .unbound, category: "View", usesResponderChain: true),
-        // No default shortcut — leaves the slot open for users to
-        // assign whatever fits their muscle memory. Common picks are
-        // ⌥⌘R or ⌘⇧K (Terminal.app uses ⌘K for the same idea, but
-        // we've already given ⌘K to Quick Connect).
         .init(id: "resetTerminal",    menuTitle: "Reset Terminal",
               default: .unbound,
               category: "View"),
     ]
 
-    /// Override map keyed by entry id. Empty by default.
     private var overrides: [String: ShortcutBinding] = [:]
 
     private let defaultsKey = "GasttyShortcutOverrides"
@@ -235,14 +173,10 @@ final class ShortcutRegistry {
         self.overrides = overrides
     }
 
-    // MARK: Lookup
-
     func entry(for id: String) -> ShortcutEntry? {
         entries.first(where: { $0.id == id })
     }
 
-    /// The binding actually in effect for `id` — override if set,
-    /// otherwise the default.
     func binding(for id: String) -> ShortcutBinding {
         if let override = overrides[id] { return override }
         return entry(for: id)?.default ?? .unbound
@@ -256,19 +190,11 @@ final class ShortcutRegistry {
         }
     }
 
-    /// True when the binding for `id` differs from its default.
     func isOverridden(_ id: String) -> Bool {
         guard let override = overrides[id] else { return false }
         return override != (entry(for: id)?.default ?? .unbound)
     }
 
-    // MARK: Mutation
-
-    /// Assign a new binding to `id`. Pass `.unbound` to clear the
-    /// shortcut entirely. The override survives if it equals the
-    /// default — we treat "user set it to exactly the default" as a
-    /// no-op rather than a meaningful override so resetting all
-    /// overrides has the same effect as deleting them.
     func setBinding(_ binding: ShortcutBinding, for id: String) {
         if let entry = entry(for: id), binding == entry.default {
             overrides.removeValue(forKey: id)
@@ -279,23 +205,18 @@ final class ShortcutRegistry {
         NotificationCenter.default.post(name: Self.changedNotification, object: nil)
     }
 
-    /// Wipe a single override, returning to the default binding.
     func resetBinding(for id: String) {
         guard overrides.removeValue(forKey: id) != nil else { return }
         saveOverrides()
         NotificationCenter.default.post(name: Self.changedNotification, object: nil)
     }
 
-    /// Wipe every override at once — used by the "Restore Defaults"
-    /// button in the Settings pane.
     func resetAll() {
         guard !overrides.isEmpty else { return }
         overrides.removeAll()
         saveOverrides()
         NotificationCenter.default.post(name: Self.changedNotification, object: nil)
     }
-
-    // MARK: Persistence
 
     private func loadOverrides() {
         guard let data = UserDefaults.standard.data(forKey: defaultsKey),

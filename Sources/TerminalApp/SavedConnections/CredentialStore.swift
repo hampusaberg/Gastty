@@ -2,8 +2,6 @@ import AppKit
 import Foundation
 import Security
 
-/// A reusable set of SSH auth details: username and optional identity file.
-/// The SSH password (if any) is kept in the macOS Keychain — never in JSON.
 struct SavedCredential: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var name: String
@@ -11,12 +9,6 @@ struct SavedCredential: Identifiable, Codable, Hashable {
     var identityFile: String?
 }
 
-/// Process-wide store for saved credentials.
-///
-/// Non-sensitive fields (`name`, `user`, `identityFile`) are persisted as
-/// JSON alongside the connections file. Passwords live in Keychain under
-/// `kSecClassGenericPassword` with the bundle ID as the service name and
-/// `credential:<uuid>` as the account key.
 final class CredentialStore {
     static let shared = CredentialStore()
     static let changedNotification = Notification.Name("TerminalCredentialsDidChange")
@@ -27,8 +19,6 @@ final class CredentialStore {
         Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
 
     private init() { load() }
-
-    // MARK: - CRUD
 
     func add(_ credential: SavedCredential, password: String? = nil) {
         if let password, !password.isEmpty { setPassword(password, for: credential.id) }
@@ -56,8 +46,6 @@ final class CredentialStore {
         credentials.first { $0.id == id }
     }
 
-    // MARK: - Keychain
-
     private static func account(for id: UUID) -> String { "credential:\(id.uuidString)" }
 
     private static func passwordItem(_ id: UUID) -> [CFString: Any] {
@@ -74,7 +62,6 @@ final class CredentialStore {
     private func setPassword(_ password: String, for id: UUID) {
         guard !password.isEmpty else { deletePassword(for: id); return }
         let query = Self.passwordItem(id)
-        // Apply the same accessibility to older items when replacing the password.
         let attributes = Self.passwordAttributes(password)
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
@@ -109,8 +96,6 @@ final class CredentialStore {
         SecItemDelete(Self.passwordItem(id) as CFDictionary)
     }
 
-    // MARK: - Persistence
-
     private struct File: Codable {
         var version: Int
         var credentials: [SavedCredential]
@@ -140,8 +125,6 @@ final class CredentialStore {
         NotificationCenter.default.post(name: Self.changedNotification, object: self)
     }
 
-    // MARK: - SSH_ASKPASS password injection
-
     static func promptSession(for connection: SavedConnection, window: NSWindow?,
                               helper: String? = AskpassSession.bundledHelper,
                               lookup: (UUID) -> SavedConnection? = { id in
@@ -160,8 +143,6 @@ final class CredentialStore {
         return user
     }
 
-    /// Ambiguous prompts and hardware routes still need an accurate hop
-    /// count for the installer, but must never offer a saved password.
     static func promptRoute(for connection: SavedConnection, jump: SavedConnection?,
                             account: (UUID) -> String? = passwordAccount) -> (accounts: [String: UUID], hopCount: Int) {
         let hops = jump.map { [$0.host] } ?? connection.jumpSpec?.components(separatedBy: ",") ?? []
@@ -183,7 +164,6 @@ final class CredentialStore {
         return (accounts, count)
     }
 
-    /// The host of one manual hop: `[user@]host[:port]` or `[user@][v6]:port`.
     static func hopHost(_ hop: String) -> String {
         var host = Substring(hop.trimmingCharacters(in: .whitespaces))
         if let at = host.lastIndex(of: "@") { host = host[host.index(after: at)...] }

@@ -1,4 +1,3 @@
-// Verify the exact artifact against the public key in the built app before publishing.
 import CryptoKit
 import Foundation
 

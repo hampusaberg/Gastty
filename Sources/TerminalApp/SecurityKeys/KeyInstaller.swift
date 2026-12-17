@@ -61,8 +61,6 @@ struct InstallTarget {
 enum KeyInstaller {
     static let sshTimeout: TimeInterval = 115
 
-    // One fixed command, one or two canonical public lines on stdin. The
-    // login shell sees no newlines, apostrophes or history expansion tokens.
     static let remote = "exec sh -c " + KeyTools.quote(#"""
     set -eu; umask 077; export LC_ALL=C;
     cd "$HOME" || exit 65;
@@ -120,7 +118,6 @@ enum KeyInstaller {
                 guard let range = line.range(of: marker) else { return nil }
                 return line[range.upperBound...].drop(while: \.isWhitespace).prefix(while: \.isNumber)
             }
-            // A blocked or rejected PIN takes priority over subsequent signing errors.
             if let code = code(after: "C_Login failed:") {
                 if code == "164" { return .blocked }
                 if ["160", "162", "163"].contains(code) { failure = .rejected }
@@ -133,13 +130,9 @@ enum KeyInstaller {
         return failure
     }
 
-    // Exit 255 also covers established connections that later drop. Require a
-    // recent provider diagnostic and a terminal authentication failure, not a
-    // stale warning from before a successful fallback login.
     static func paneFailure(_ output: String, usesPIV: Bool) -> PIVFailure? {
         guard usesPIV else { return nil }
         let tail = output.suffix(2048).split(whereSeparator: \.isNewline).suffix(8)
-        // The destination may report a failed key exchange after jump authentication fails.
         let last = tail.last { line in
             !line.allSatisfy(\.isWhitespace) && !line.hasPrefix("kex_exchange_identification:") &&
                 !line.hasPrefix("Connection closed by UNKNOWN port ")
@@ -161,7 +154,6 @@ enum KeyInstaller {
     }
 
     static func verify(_ target: InstallTarget, ssh: String, identity: [String]) -> [String] {
-        // Never reuse a master connection or a configured fallback identity.
         [ssh, "-vvv", "-o", "FingerprintHash=sha256", "-o", "StrictHostKeyChecking=yes", "-o", "PreferredAuthentications=publickey",
          "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "BatchMode=no"]
             + target.args + identity + ["--", "\(target.user)@\(target.host)", "true"]
@@ -192,15 +184,11 @@ enum KeyInstaller {
         default: throw KeyFailure("Missing installer result. Check the server.")
         }
         try Task.checkCancellation()
-        // IdentityFile entries in ssh_config accumulate. Check the final signing
-        // fingerprint as well as the authentication method and exit status.
         let proof = try await execute(verify(target, ssh: ssh, identity: primary.args), "")
         let hint = signingFailure(proof.error, usesPIV: primary.pivSlot != nil || target.jumpUsesPIV)
         let failure = KeyFailure((hint?.detail ?? "Couldn’t verify this key.") + " Keep your existing login.")
         guard proof.status == 0 else { throw failure }
         if !authenticated(proof.error, primary.key, target: target) {
-            // OpenSSH prints the resolved HostName for aliases. Resolve it
-            // locally with the same options, without another login.
             let args = verify(target, ssh: ssh, identity: primary.args)
             let config = try await KeyCommandRunner().run(ssh, ["-G"] + args.dropFirst(2).dropLast())
             guard config.status == 0, let resolved = config.output.split(whereSeparator: \.isNewline)
@@ -213,8 +201,6 @@ enum KeyInstaller {
     }
 
     static func authenticated(_ trace: String, _ key: SSHPublicKey, target: InstallTarget) -> Bool {
-        // ProxyJump shares stderr. Consume each signature once, including
-        // when a hop completes with a different authentication method.
         var signed = false
         var verified = false
         for line in trace.split(whereSeparator: \.isNewline) {

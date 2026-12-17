@@ -1,11 +1,7 @@
 import AppKit
 import GhosttyKit
 
-/// Inline find bar — slides in at the top of a surface area when ⌘F is
-/// pressed. Drives libghostty's `search:<needle>` and `end_search` binding
-/// actions so the terminal renderer highlights matches.
 final class SearchBar: NSView, NSTextFieldDelegate {
-
     private let searchField = NSTextField()
     private let countLabel = NSTextField(labelWithString: "")
     private let prevButton = NSButton()
@@ -38,8 +34,6 @@ final class SearchBar: NSView, NSTextFieldDelegate {
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(countLabel)
 
-        // Previous → down chevron, next → up chevron (per user's spatial
-        // preference; left/right felt wrong for a list of matches).
         configure(button: prevButton, symbol: "chevron.down", label: "Previous match", action: #selector(findPrevious(_:)))
         configure(button: nextButton, symbol: "chevron.up", label: "Next match", action: #selector(findNext(_:)))
         configure(button: closeButton, symbol: "xmark", label: "Close Find", action: #selector(close(_:)))
@@ -119,8 +113,6 @@ final class SearchBar: NSView, NSTextFieldDelegate {
         }
     }
 
-    // MARK: - Driving libghostty
-
     private func sendSearchAction(needle: String) {
         guard let s = surface?.surface else { return }
         invokeBindingAction("search:\(needle)", on: s)
@@ -130,8 +122,6 @@ final class SearchBar: NSView, NSTextFieldDelegate {
         let len = name.lengthOfBytes(using: .utf8)
         _ = ghostty_surface_binding_action(surface, name, UInt(len))
     }
-
-    // MARK: - Field events
 
     func controlTextDidChange(_ obj: Notification) {
         sendSearchAction(needle: searchField.stringValue)
@@ -152,8 +142,6 @@ final class SearchBar: NSView, NSTextFieldDelegate {
             return false
         }
     }
-
-    // MARK: - Navigation
 
     @objc private func findNext(_ sender: Any?) {
         guard let surface = surface?.surface else { return }

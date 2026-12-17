@@ -1,8 +1,6 @@
 import AppKit
 import Foundation
 
-/// Process-wide settings store. Persists `AppSettings` to JSON and a sibling
-/// `runtime.conf` (Ghostty config syntax) that GhosttyRuntime loads.
 final class SettingsStore {
     static let shared = SettingsStore()
 
@@ -23,7 +21,6 @@ final class SettingsStore {
             if previous != oldValue { NotificationCenter.default.post(name: Self.quickTerminalChanged, object: self) }
             guard previous != settings else { return }
 
-            // A combined panel and layout update also needs no config reload.
             previous.tabLayout = settings.tabLayout
             previous.sidebarRowDensity = settings.sidebarRowDensity
             let layoutOnly = previous == settings
@@ -46,8 +43,6 @@ final class SettingsStore {
         } else {
             self.settings = AppSettings()
         }
-        // Always write the runtime.conf on startup so it's there for the
-        // initial GhosttyRuntime load.
         writeRuntimeConf()
     }
 
@@ -57,13 +52,9 @@ final class SettingsStore {
         settings = copy
     }
 
-    /// Absolute path to the generated `runtime.conf` file. Stable across
-    /// launches — pass to `ghostty_config_load_file`.
     static func runtimeConfPath() -> String? {
         runtimeConfURL()?.path
     }
-
-    // MARK: - Persistence
 
     private func save() {
         if let url = Self.settingsURL() {

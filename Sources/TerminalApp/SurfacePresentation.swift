@@ -1,7 +1,5 @@
 import AppKit
 
-/// AppKit reports window visibility independently of keyboard focus.
-/// A detached pane (including every pane of a background tab) has no window.
 struct SurfacePresentation {
     let isVisible: Bool
     let isFocused: Bool
@@ -12,8 +10,6 @@ struct SurfacePresentation {
     }
 }
 
-/// A disconnected transcript replaces the per-process lock. Reconnecting
-/// creates a new host, so late read-only events cannot unlock the transcript.
 enum PaneInputMode {
     case writable, readOnly, disconnected
 }

@@ -1,13 +1,6 @@
 import AppKit
 
-/// Left-side sidebar listing all saved connections, grouped by folder.
-///
-/// Single-click on a connection fires `onPick`, which the host window uses
-/// to spawn a new tab. The sidebar is read-only on purpose — adding, editing,
-/// folder management, and reordering live in the Connections window so the
-/// sidebar stays a fast "where do I want to go" surface.
 final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
-
     private let tunnels = TunnelRegistry.shared
     var onPick: ((SavedConnection) -> Void)?
     var onCollapse: (() -> Void)?
@@ -26,21 +19,14 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private let manageButton = NSButton()
     private let addFolderButton = NSButton()
 
-    /// Snapshot of folders displayed at the top level.
     private var folders: [ConnectionFolder] = []
-    /// Snapshot of root-level connections shown after the folders.
     private var rootConnections: [SavedConnection] = []
-    /// Folder IDs the user has collapsed. Folders default to expanded.
     private(set) var collapsedFolderIDs: Set<UUID> = []
 
     init(collapsedFolders: Set<UUID>) {
         collapsedFolderIDs = collapsedFolders
         super.init(frame: .zero)
         wantsLayer = true
-        // Start transparent. `TerminalWindowController.applySettings` calls
-        // `applyChromeColor` immediately afterwards with the live theme tint
-        // so the sidebar matches the tab bar and benefits from the same
-        // behind-window blur.
         layer?.backgroundColor = NSColor.clear.cgColor
         layer?.masksToBounds = true
         layoutContents()
@@ -112,10 +98,6 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         outline.addTableColumn(col)
         outline.outlineTableColumn = col
 
-        // Clear background on every layer in the scroll/outline stack so the
-        // sidebar's tinted layer (set via applyChromeColor) shows through —
-        // and so the behind-window blur reads consistently with the rest of
-        // the chrome.
         outline.backgroundColor = .clear
         scrollView.documentView = outline
         scrollView.hasVerticalScroller = true
@@ -146,10 +128,6 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         ])
     }
 
-    /// Tint the sidebar to match the chrome (theme background × opacity).
-    /// The behind-window blur applied by the host window's
-    /// `NSVisualEffectView` shows through this layer in proportion to the
-    /// color's alpha — same trick the tab bar uses.
     func applyChromeColor(_ color: NSColor) {
         wantsLayer = true
         layer?.backgroundColor = color.cgColor
@@ -168,14 +146,10 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         }
         pendingReload = false
         let store = ConnectionStore.shared
-        folders = store.folders          // ALL folders — used by folderItem lookup
+        folders = store.folders
         rootConnections = store.rootConnections
-        // Clear the cache so stale/empty-name stubs from earlier calls don't
-        // persist. Items are recreated with fresh data during reloadData().
         folderItems = [:]
         outline.reloadData()
-        // Expand top-level folders that haven't been collapsed by the user;
-        // expandChildren: true recurses into sub-folders automatically.
         for folder in store.topLevelFolders where !collapsedFolderIDs.contains(folder.id) {
             outline.expandItem(folderItem(for: folder.id), expandChildren: true)
         }
@@ -326,10 +300,6 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         let row = outline.clickedRow
         guard row >= 0,
               let item = outline.item(atRow: row) as? RowItem else { return }
-        // Single-click only acts on folders (toggle expansion when the row
-        // body is clicked, not just the disclosure arrow). Connections
-        // require a double-click to open so a click can select without
-        // accidentally spawning a session.
         if case .folder = item.row {
             if outline.isItemExpanded(item) {
                 outline.collapseItem(item)
@@ -348,10 +318,6 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         }
     }
 
-    // MARK: - Outline data
-
-    /// Boxed row item — `NSOutlineView` requires reference identity to track
-    /// expand/collapse state across reloads, so we keep a small class wrapper.
     private final class RowItem: NSObject {
         let row: Row
         init(_ row: Row) { self.row = row }

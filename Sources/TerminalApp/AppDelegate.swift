@@ -3,15 +3,8 @@ import GhosttyKit
 import Sparkle
 import UserNotifications
 
-/// Owns the macOS application lifecycle: builds the menu bar, opens the first
-/// window on launch, and brokers actions like new-window / new-tab / close.
-///
-/// We do menus and windows in AppKit (not SwiftUI's `.commands` / `WindowGroup`)
-/// because SwiftUI's window machinery doesn't give us reliable control over
-/// the responder chain plumbing needed for custom tab bars and panels.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-
     private var appearanceObservation: NSKeyValueObservation?
     private var controllers: [TerminalWindowController] = []
     private(set) var palette: CommandPalette?
@@ -23,29 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindowController?
     private var onboardingWindow: OnboardingWindowController?
 
-    /// Watches for menu shortcut conflicts — both the exact, named
-    /// variety (App Shortcuts overrides) and the behavioural variety
-    /// (third-party event-tap interceptors). Holds the lifetime of
-    /// the NSEvent monitor.
     private let conflictDetector = ShortcutConflictDetector()
-    /// Conflicts surfaced once we have a window to attach a sheet to.
-    /// Drained when the first terminal window opens.
     private var pendingConflictDiagnostics: [ShortcutConflict] = []
-    /// True once we've shown a conflict diagnostic this session.
-    /// Don't badger the user repeatedly inside one launch.
     private var didShowConflictDiagnostic = false
 
-    /// Sparkle's controller — owns the background update timer + the UI
-    /// it presents when a new version is available. Held by AppDelegate
-    /// for the app's lifetime. Reads its config from Info.plist
-    /// (`SUFeedURL`, `SUPublicEDKey`, `SUEnableAutomaticChecks`).
-    ///
-    /// Sparkle 2.x refuses to start when the host bundle isn't signed
-    /// with a Developer ID certificate, which Debug builds never have —
-    /// instead it surfaces a "The updater failed to start" alert that's
-    /// pure noise during local development. Gate the controller behind
-    /// `#if !DEBUG` so Debug runs skip Sparkle entirely; Release builds
-    /// (which is what ships in the DMG) get the full machinery.
     #if DEBUG
     private let updaterController: SPUStandardUpdaterController? = nil
     #else
@@ -58,8 +32,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         super.init()
-        // SwiftUI can proxy NSApp.delegate. Observe closes directly and use
-        // the controller list so minimized and hidden windows stay alive.
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(terminalWindowWillClose(_:)),
@@ -71,8 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.mainMenu = makeMainMenu()
-        _ = SettingsStore.shared               // generates runtime.conf early
-        syncAppFocus()                         // initializes libghostty with runtime.conf
+        _ = SettingsStore.shared
+        syncAppFocus()
         GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance)
         appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async {
@@ -81,12 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        _ = WorkspaceStore.shared              // bootstrap workspaces + migrate
-        _ = ConnectionStore.shared             // loads from active workspace
+        _ = WorkspaceStore.shared
+        _ = ConnectionStore.shared
 
-        // Listen for workspace switches so we can save the current
-        // tabs/splits into the OLD workspace's state before AppKit
-        // closes them, then restore the new workspace's state.
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(workspaceWillSwitch(_:)),
@@ -101,31 +70,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         UNUserNotificationCenter.current().delegate = self
-        // Request permission for terminal and command-finished alerts.
-        // Async — the user sees the system prompt once on first launch;
-        // until they grant it, command-finished notifications silently
-        // no-op. Not fatal if they decline.
         UNUserNotificationCenter.current().requestAuthorization(
             options: [.alert, .sound]
-        ) { _, _ in /* user choice persists in macOS settings */ }
+        ) { _, _ in }
 
-        // First-run onboarding takes precedence over both restore and
-        // new-window — once the user finishes (or dismisses), the
-        // continuation opens the first terminal window for them.
         if !SettingsStore.shared.settings.hasCompletedOnboarding {
-            // Run the appcast probe BEFORE the welcome window so a
-            // user on a stale DMG (e.g. a colleague's old copy passed
-            // around in Slack) is offered the latest version first.
-            // The check resolves to `.upToDate` on any failure mode
-            // (no network, slow feed, malformed XML) so first launch
-            // stays snappy even when offline.
             checkForUpdateThenOnboard()
         } else {
             openInitialWindows()
         }
 
-        // Any change in Settings → regenerate config and broadcast to every
-        // live surface + update each window's chrome (opacity / blur).
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(settingsDidChange(_:)),
@@ -133,8 +87,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        // Rebuild the main menu whenever the shortcut registry changes
-        // so user remaps apply immediately — no relaunch needed.
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(shortcutsDidChange(_:)),
@@ -146,10 +98,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(quickTerminalChanged),
                                                name: SettingsStore.quickTerminalChanged, object: nil)
 
-        // Hunt for shortcut conflicts. Exact App-Shortcuts overrides
-        // are queued for the first window to display; the behavioural
-        // monitor stays running for the whole session and surfaces
-        // event-tap interceptors as they happen.
         pendingConflictDiagnostics = conflictDetector.scanForKnownConflicts()
         flushPendingConflictsIfPossible()
         conflictDetector.startBehaviouralMonitoring()
@@ -160,18 +108,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        // Wake from sleep AND becoming the active app both need the
-        // same recovery: rebuild the menu (so AppKit re-validates
-        // every target/action), reinstall the conflict detector's
-        // NSEvent monitor (its CFRunLoop source can be stale after
-        // deep sleep), and re-push surface focus to libghostty on
-        // every window (otherwise the cursor stops highlighting and
-        // kitty-protocol keys get encoded for an unfocused surface,
-        // which leaks the tail of CSI sequences as literal text —
-        // exactly the "5u9;5u9" symptom seen after an overnight
-        // sleep). NSWorkspace handles sleep/wake, NSApplication
-        // handles activation — we subscribe to both so neither path
-        // misses.
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(performPostSleepRecovery(_:)),
@@ -207,7 +143,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func panelFocusChanged(_ note: Notification) { syncAppFocus() }
 
-    // NSApplication.keyWindow can be nil for a nonactivating panel.
     private var focusedPanel: NSPanel? {
         if let palette, palette.isKeyWindow { return palette }
         if let panel = quickTerminal?.window as? QuickTerminalPanel, panel.isKeyWindow { return panel }
@@ -216,7 +151,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var focusedWindow: NSWindow? { focusedPanel ?? NSApp.keyWindow }
 
-    // Resolve the owner before presenting another panel changes the key window.
     var focusedTerminalWindow: NSWindow? {
         let focused = focusedWindow
         return (focused as? CommandPalette)?.parent ?? focused
@@ -239,7 +173,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
 
-        // Wait until the update check and onboarding have both finished.
         ConnectionStore.shared.onSaveFailure = Self.showSaveFailure
     }
 
@@ -257,33 +190,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - Workspace switching
-
-    /// Frames of the current windows captured at `willSwitch` and
-    /// re-applied to the new workspace's restored windows in
-    /// `didSwitch` so the user's chosen window layout (size + screen
-    /// position) is preserved across the switch. Without this, each
-    /// workspace's windows snap back to whatever frame was saved when
-    /// they were last quit, which feels jarring.
     private var pendingSwitchFrames: [NSRect] = []
 
-    /// Fired BEFORE `WorkspaceStore.activeID` changes. Snapshot the
-    /// current windows into the OLD workspace's state.json — at this
-    /// point `WorkspaceStore.activeWorkspaceDirectory` still resolves
-    /// to the old workspace's folder, so `AppPersistence.save` writes
-    /// to the right place. Also captures frames for re-use in
-    /// `didSwitch`.
     @objc private func workspaceWillSwitch(_ note: Notification) {
         AppPersistence.saveOpenWindows(snapshotState())
         TunnelRegistry.shared.stopAll()
         pendingSwitchFrames = controllers.compactMap { $0.window?.frame }
     }
 
-    /// Fired AFTER the active workspace changed. Open the new
-    /// workspace's saved tabs FIRST, then close the old windows — that
-    /// way the in-between moment isn't "zero terminal windows," which
-    /// would trigger `applicationShouldTerminateAfterLastWindowClosed`
-    /// and quit the app mid-switch.
     @objc private func workspaceDidSwitch(_ note: Notification) {
         let oldControllers = controllers
         let frames = pendingSwitchFrames
@@ -294,15 +208,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             openNewWindow(self)
         }
-        // Re-position the restored windows over the OLD workspace's
-        // window frames, by index. Anything past the captured count
-        // (e.g. target has more windows than we started with) keeps
-        // its restored frame.
         for (idx, frame) in frames.enumerated() where idx < controllers.count {
             controllers[idx].window?.setFrame(frame, display: true)
         }
-        // The old controllers are no longer in the active set, so their
-        // close notifications cannot terminate the new workspace.
         for old in oldControllers {
             old.window?.close()
         }
@@ -353,30 +261,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = makeMainMenu()
     }
 
-    /// Shared recovery for `NSWorkspace.didWakeNotification` AND
-    /// `NSApplication.didBecomeActiveNotification`. Idempotent — if
-    /// both fire close together the second is a cheap no-op since
-    /// rebuilding the menu and re-pushing focus to surfaces that
-    /// are already in the right state is harmless.
-    ///
-    /// Steps:
-    ///   1. Replace `NSApp.mainMenu` with a freshly-built copy so
-    ///      every `keyEquivalent` and target reference is
-    ///      re-validated. Stale menus are the cause of ⌘T / ⌘W
-    ///      silently failing after wake.
-    ///   2. Reinstall the conflict detector's NSEvent monitor.
-    ///      The CFRunLoop event source backing the monitor can be
-    ///      in an undefined state after deep sleep — a clean
-    ///      remove + re-add resets it.
-    ///   3. Suppress behavioural conflict detection for 8 seconds
-    ///      (up from 5 — overnight sleep recovery is slower than
-    ///      `pmset sleepnow`) to swallow any transient missed
-    ///      dispatches during AppKit's own recovery.
-    ///   4. Re-push surface focus to every open window. AppKit
-    ///      doesn't reliably restore firstResponder across deep
-    ///      sleep, so libghostty thinks the surface is unfocused
-    ///      and serves the unfocused cursor + unfocused-surface
-    ///      key encoding.
     @objc private func performPostSleepRecovery(_ note: Notification) {
         NSApp.mainMenu = makeMainMenu()
         conflictDetector.restartBehaviouralMonitoring()
@@ -393,11 +277,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         flushPendingConflictsIfPossible()
     }
 
-    /// Present the conflict alert if we have something to say AND a
-    /// window to anchor a sheet to. Called from both detector paths
-    /// (launch scan + behavioural monitor) and after each new window
-    /// opens. Idempotent and self-throttling — only fires once per
-    /// launch even if both detection layers find issues.
     private func flushPendingConflictsIfPossible() {
         guard !pendingConflictDiagnostics.isEmpty,
               !didShowConflictDiagnostic,
@@ -432,9 +311,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Human-readable rollup of detected conflicts. Distinguishes
-    /// exact (macOS App Shortcuts remap) from behavioural (event-tap
-    /// app of unknown identity) so the user knows where to look.
     private static func describe(conflicts: [ShortcutConflict]) -> String {
         let lines: [String] = conflicts.map { c in
             let original = c.originalBinding.displayString
@@ -452,16 +328,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return lines.joined(separator: "\n\n") + "\n\nYou can also reassign these shortcuts under Gastty Settings → Keyboard."
     }
 
-    /// Probe the appcast on launch and, if a newer version is shipping,
-    /// offer the user the chance to grab it before they bother going
-    /// through onboarding. Always shows onboarding at the end of the
-    /// flow — either the user picks "Continue" (immediate), or they
-    /// pick "Update" (Sparkle's install dialog takes over; the
-    /// onboarding window sits behind it as a fallback if they cancel).
-    ///
-    /// On any failure to reach the feed (offline, slow, malformed) we
-    /// silently fall through to onboarding so a first launch never
-    /// hangs on a network issue.
     private func checkForUpdateThenOnboard() {
         let info = Bundle.main.infoDictionary
         let currentVersion = (info?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
@@ -474,10 +340,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // If Sparkle isn't live in this build (Debug), the "Update" path
-        // can't do anything useful — skip the probe entirely and just
-        // run onboarding. The check itself would succeed, but the
-        // resulting alert would lead to a dead-end.
         guard updaterController != nil, let feedURL = URL(string: feedURLString) else {
             proceedToOnboarding()
             return
@@ -498,12 +360,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The modal shown before onboarding when a newer release exists.
-    /// Two paths: install the newer version via Sparkle, or continue
-    /// with the running version. We always proceed to the onboarding
-    /// window afterwards — if the user picked "Update", Sparkle's own
-    /// install dialog stacks on top, and the onboarding is there as a
-    /// safety net should they back out of the update.
     private func presentPreOnboardingUpdateAlert(
         current: String,
         latest: String,
@@ -519,26 +375,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             """
         alert.addButton(withTitle: "Update to \(latest)…")
         alert.addButton(withTitle: "Continue with \(current)")
-        // The icon defaults to the app icon, which we want — keeps the
-        // alert feeling like it belongs to Gastty rather than a system
-        // chime.
 
-        // We need a host window for `runModal` to attach to so the
-        // alert renders sensibly even though no app windows are open
-        // yet. `runModal()` (without a sheet) is fine here.
         NSApp.activate(ignoringOtherApps: true)
         let response = alert.runModal()
 
         switch response {
         case .alertFirstButtonReturn:
-            // Hand off to Sparkle. Its dialog will show release notes
-            // and offer Install / Skip / Later — we don't reimplement
-            // that. Meanwhile we still raise the onboarding window so
-            // it's already up if the user backs out of Sparkle's flow.
             updaterController?.checkForUpdates(nil)
             proceed()
         default:
-            // "Continue with X.Y.Z" — straight to onboarding.
             proceed()
         }
     }
@@ -548,7 +393,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onboardingWindow.window?.makeKeyAndOrderFront(nil)
             return
         }
-        // First launch owns the appcast probe and the restore continuation.
         guard SettingsStore.shared.settings.hasCompletedOnboarding else { return }
         showOnboarding {}
     }
@@ -657,9 +501,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controllers.forEach { $0.stopSSHServices() }
         SecureKeyboard.shared.shutdown()
         ConnectionStore.shared.flushPending()
-        // Snapshot tabs / splits / cwds so the next launch can rebuild
-        // them. Saved to `state.json` in our App Support folder.
-        // The last window may already have saved its layout in willClose.
         AppPersistence.saveOpenWindows(snapshotState())
     }
 
@@ -684,26 +525,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let restored = state.windows.map { TerminalWindowController(runtime: .shared, restoring: $0) }
         controllers.append(contentsOf: restored)
         restored.last?.present(nil, over: Array(restored.dropLast()))
-        // Once we have a window, attach any pending shortcut-conflict
-        // diagnostics — same hook openNewWindow uses.
         flushPendingConflictsIfPossible()
     }
-
-    // MARK: - Window/tab actions (responder-chain entry points)
 
     @objc func openNewWindow(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "newWindow")
         let controller = TerminalWindowController(runtime: .shared)
         controllers.append(controller)
         controller.present(sender)
-        // First window of the session is the cue to surface any
-        // shortcut conflicts the detector found at launch.
         flushPendingConflictsIfPossible()
     }
 
-    /// ⌘T — add a tab to the current window. Falls back to opening a new
-    /// window if no terminal window is keyed (e.g. the Connections window
-    /// is up).
     @objc func newTabInCurrentWindow(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "newTab")
         if let controller = currentTerminalController() {
@@ -713,8 +545,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ⌘W — close the active pane if the current tab has multiple panes,
-    /// otherwise close the tab. If it was the last tab, the window closes too.
     @objc func closeActiveSession(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "closeActive")
         if let window = onboardingWindow?.window, window.isKeyWindow || window.attachedSheet?.isKeyWindow == true {
@@ -732,7 +562,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ⌘1..⌘8 → that tab in the current window. ⌘9 → last tab.
     @objc func selectTab(_ sender: NSMenuItem) {
         guard let controller = currentTerminalController() else { return }
         if let index = TabOrder.shortcutIndex(number: sender.tag + 1, count: controller.sessionCount) {
@@ -760,10 +589,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let window = connectionsWindow?.window else { return }
         window.appearance = currentTerminalController()?.window?.appearance
-        // Bring the app back into focus first — when triggered from the
-        // Quick Connect panel's orderOut, the app may briefly deactivate,
-        // and `makeKeyAndOrderFront` alone won't pop the window above
-        // other apps' windows.
         NSApp.activate(ignoringOtherApps: true)
         window.center()
         window.makeKeyAndOrderFront(sender)
@@ -775,7 +600,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsStore.shared.update { $0.tabLayout = $0.tabLayout == .top ? .sidebar : .top }
     }
 
-    /// ⌘S — show or hide the saved-connections sidebar on the keyed window.
     @objc func toggleConnectionsSidebar(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "toggleSidebar")
         guard let controller = currentTerminalController() else { return }
@@ -803,18 +627,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quickConnectPanel?.present(over: quickConnectOwner?.window)
     }
 
-    /// Inject `reset\n` into the focused surface. Use case: a TUI that
-    /// enabled some terminal mode (mouse reporting, alt-screen, raw
-    /// input) died ungracefully without sending the matching disable
-    /// sequence. The terminal is now stuck — mouse moves leak as
-    /// `ESC[<35;2;32M`-style escape garbage, scroll does nothing, etc.
-    ///
-    /// Sending the bytes via `ghostty_surface_text` makes the shell
-    /// see them as typed input, so `reset` runs in the shell and
-    /// emits the full `ESC c` reset sequence that libghostty's
-    /// parser interprets to clear every mode flag back to defaults.
-    /// Cheaper than wrapping libghostty's internal reset API and
-    /// matches what an experienced user would do by hand.
     @objc func resetActiveTerminal(_ sender: Any?) {
         conflictDetector.noteActionFired(for: "resetTerminal")
         guard let controller = currentTerminalController(),
@@ -827,7 +639,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openConnection(_ connection: SavedConnection) {
-        // Open in the current window as a new tab, or a new window if none.
         let controller = currentTerminalController() ?? {
             let new = TerminalWindowController(runtime: .shared)
             controllers.append(new)
@@ -864,7 +675,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func terminateIfIdle() {
         guard controllers.isEmpty else { return }
-        // Recheck after willClose and outside any nested modal event loop.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 guard self?.activity.canTerminate == true else { return }
@@ -877,13 +687,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         focusedTerminalWindow?.windowController as? TerminalWindowController ?? controllers.last
     }
 
-    // MARK: - Menu construction
-
-    /// Add an NSMenuItem whose title + key equivalent come from the
-    /// `ShortcutRegistry`. Looks up by stable `id` so renaming the
-    /// menu label (or letting a user remap the shortcut) doesn't
-    /// require touching this code. Entries with `usesResponderChain`
-    /// leave the target nil. Other entries target this delegate.
     @discardableResult
     private func addRegistryItem(
         to menu: NSMenu,
@@ -891,9 +694,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         action: Selector
     ) -> NSMenuItem {
         guard let entry = ShortcutRegistry.shared.entry(for: id) else {
-            // Defensive — registering an unknown id is a programmer
-            // error; render the item with no shortcut so the bug is
-            // visible in-app.
             return menu.addItem(withTitle: id, action: action, keyEquivalent: "")
         }
         let binding = ShortcutRegistry.shared.binding(for: id)
@@ -909,18 +709,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeMainMenu() -> NSMenu {
         let main = NSMenu()
 
-        // ---- App
         let appItem = NSMenuItem(); main.addItem(appItem)
         let appMenu = NSMenu(); appItem.submenu = appMenu
         appMenu.addItem(withTitle: "About Gastty",
                         action: #selector(showCustomAboutPanel(_:)),
                         keyEquivalent: "").target = self
         appMenu.addItem(.separator())
-        // Sparkle's standard menu action — checks the appcast and
-        // presents the install dialog if a newer version is available,
-        // otherwise shows the "up to date" sheet. Only attached when
-        // Sparkle is live (Release builds); Debug skips it because
-        // Sparkle won't function without a Developer ID signature.
         if let updater = updaterController {
             let updateItem = appMenu.addItem(withTitle: "Check for Updates…",
                                               action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
@@ -947,7 +741,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "Quit Gastty",
                         action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
-        // ---- File
         let fileItem = NSMenuItem(); main.addItem(fileItem)
         let fileMenu = NSMenu(title: "File"); fileItem.submenu = fileMenu
 
@@ -967,7 +760,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: fileMenu, id: "closeActive",
                         action: #selector(closeActiveSession(_:)))
 
-        // ---- Edit (handled by SurfaceHostView via responder chain)
         let editItem = NSMenuItem(); main.addItem(editItem)
         let editMenu = NSMenu(title: "Edit"); editItem.submenu = editMenu
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)),
@@ -982,12 +774,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: editMenu, id: "snippets", action: #selector(SurfaceHostView.showSnippets(_:)))
         addRegistryItem(to: editMenu, id: "broadcast", action: #selector(SurfaceHostView.toggleBroadcast(_:)))
 
-        // ---- View
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
         addRegistryItem(to: viewMenu, id: "commandPalette", action: #selector(showCommandPalette(_:)))
         addRegistryItem(to: viewMenu, id: "chooseTheme", action: #selector(changeTheme(_:)))
-        // Carbon owns the global equivalent, even when Gastty isn't active.
         let quick = viewMenu.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminal(_:)),
                                      keyEquivalent: "")
         quick.identifier = NSUserInterfaceItemIdentifier("quickTerminal")
@@ -998,8 +788,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "toggleSidebar",
                         action: #selector(toggleConnectionsSidebar(_:)))
         viewMenu.addItem(.separator())
-        // ShortcutRegistry sets usesResponderChain for zoom actions so
-        // AppKit routes them to the focused SurfaceHostView.
         addRegistryItem(to: viewMenu, id: "zoomIn",
                         action: #selector(SurfaceHostView.zoomIn(_:)))
         addRegistryItem(to: viewMenu, id: "zoomOut",
@@ -1025,7 +813,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "resetTerminal",
                         action: #selector(resetActiveTerminal(_:)))
 
-        // ---- Window
         let windowItem = NSMenuItem(); main.addItem(windowItem)
         let windowMenu = NSMenu(title: "Window"); windowItem.submenu = windowMenu
         NSApp.windowsMenu = windowMenu
@@ -1037,7 +824,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowMenu.addItem(withTitle: "Bring All to Front",
                            action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
 
-        // ⌘1..⌘9 — tab switching in the current window.
         windowMenu.addItem(.separator())
         for i in 1...9 {
             let item = windowMenu.addItem(
@@ -1059,7 +845,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-// A background tab can request attention while Gastty itself is frontmost.
 extension AppDelegate: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification,

@@ -4,8 +4,6 @@ enum PaletteSource {
     case command, connection, tab, snippet, workspace
 }
 
-// Build once when the palette opens. Keep grapheme offsets aligned with
-// the displayed text, including composed characters and combining marks.
 private struct PaletteText {
     let keys: [Character]
     let boundaries: [Bool]
@@ -49,7 +47,6 @@ struct PaletteItem {
 struct PaletteResult {
     let item: PaletteItem
     let score: Int
-    // Character offsets, not UTF-16 offsets. They refer to the displayed strings.
     var titleHits: [Int] = []
     var detailHits: [Int] = []
 }
@@ -89,8 +86,6 @@ struct PaletteSearch {
         }.sorted { $0.score > $1.score }
     }
 
-    // Reuse two score rows and a flat back-pointer matrix for an entire
-    // query. Each cell takes constant time. Trace only the winning path.
     private struct Matcher {
         private var scores = [Int]()
         private var parents = [Int]()
@@ -103,7 +98,6 @@ struct PaletteSearch {
             if keys.starts(with: needle) {
                 return (60 + length * 24, Array(needle.indices))
             }
-            // Reject non-subsequences in one pass before allocating or scoring.
             var matched = 0
             for key in keys where key == needle[matched] {
                 matched += 1
@@ -115,7 +109,6 @@ struct PaletteSearch {
             if parents.count < length * width { parents = Array(repeating: 0, count: length * width) }
             var previous = 0
             var next = width
-            // Only compute positions with enough remaining space for the suffix.
             for pos in 0...(width - length) {
                 scores[pos] = keys[pos] == needle[0]
                     ? (pos == 0 ? 32 : -min(pos, 12)) + (text.boundaries[pos] ? 24 : 0)

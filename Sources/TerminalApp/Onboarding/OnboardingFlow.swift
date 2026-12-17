@@ -1,6 +1,5 @@
 import Foundation
 
-/// A tour owns a draft. Only the layout preview escapes before acceptance.
 @MainActor
 final class OnboardingFlow {
     enum Step: Int, CaseIterable {
@@ -42,8 +41,6 @@ final class OnboardingFlow {
 
     var firstRun: Bool { !saved.hasCompletedOnboarding }
 
-    /// AppKit's orderedWindows can omit panels. Consult the complete list
-    /// only when no regular terminal is visible.
     static func previewTarget<Window>(in orderedWindows: [Window], allWindows: @autoclosure () -> [Window],
                                       isVisibleTerminal: (Window) -> Bool,
                                       isQuickTerminal: (Window) -> Bool) -> Window? {
@@ -68,7 +65,6 @@ final class OnboardingFlow {
                 step = next
             } else {
                 finished = true
-                // Reapply even when update will be a no-op (no notification).
                 preview(layout, density)
                 store.update {
                     $0.tabLayout = layout

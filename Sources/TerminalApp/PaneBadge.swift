@@ -1,6 +1,5 @@
 import AppKit
 
-/// Passive, click-through label for transient information above the Metal layer.
 final class PaneBadge: NSVisualEffectView {
     private let label = NSTextField(labelWithString: "")
 
@@ -17,8 +16,6 @@ final class PaneBadge: NSVisualEffectView {
         label.maximumNumberOfLines = 1
         label.lineBreakMode = .byTruncatingTail
         if link, let scheme = text.range(of: "://"), !text[..<scheme.lowerBound].contains(":") {
-            // Use the opener's URL. If the authority alone is too wide,
-            // wrap it and omit the path and query.
             let end = text[scheme.upperBound...].firstIndex { "/?#".contains($0) } ?? text.endIndex
             let title = NSMutableAttributedString(string: String(text[..<end]), attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: .bold)
@@ -39,7 +36,6 @@ final class PaneBadge: NSVisualEffectView {
         } else {
             label.stringValue = TerminalContent.title(text)
         }
-        // A terminal-supplied string must never influence window sizing.
         let size = label.intrinsicContentSize
         label.frame = NSRect(x: 7, y: 3, width: min(available, ceil(size.width)), height: ceil(size.height))
         position(in: host)
@@ -47,7 +43,6 @@ final class PaneBadge: NSVisualEffectView {
         host.addSubview(self)
     }
 
-    // Remain above the Cancel button even when a transfer starts mid-hover.
     func position(in host: SurfaceHostView) {
         let bottom = host.badgeBottom
         let available = host.bounds.height - bottom - 14

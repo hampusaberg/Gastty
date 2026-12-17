@@ -1,4 +1,3 @@
-// Exercise the app's real command construction without launching the GUI.
 import Foundation
 
 struct ConnectionStore {

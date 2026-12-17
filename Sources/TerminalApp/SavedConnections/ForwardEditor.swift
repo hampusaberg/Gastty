@@ -1,6 +1,5 @@
 import AppKit
 
-/// Edits a draft owned by the connection sheet. Only its Save writes to disk.
 @MainActor
 final class ForwardEditor: NSObject {
     private(set) var entries: [PortForward]

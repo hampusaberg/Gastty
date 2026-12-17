@@ -17,8 +17,6 @@ struct Snippet: Codable, Equatable, Identifiable {
         guard command.utf8.count <= 8192 else { throw KeyFailure("Use at most 8192 bytes of text.") }
     }
 
-    /// Fill one named argument at a time, then return to the editor for review.
-    /// No interpolated value is persisted unless the user explicitly saves it.
     var placeholder: String? {
         guard let range = command.range(of: #"\{\{[A-Za-z][A-Za-z0-9_]{0,39}\}\}"#, options: .regularExpression) else { return nil }
         return String(command[range].dropFirst(2).dropLast(2))
@@ -31,8 +29,6 @@ struct Snippet: Codable, Equatable, Identifiable {
             throw KeyFailure("Use one nonempty argument without control characters or nested placeholders.")
         }
         let token = "{{" + placeholder + "}}"
-        // POSIX quoting works only for a complete unquoted word. Refuse
-        // substitutions inside quoted strings, escaped words or backticks.
         var quote: Unicode.Scalar?
         var ansiQuoted = false
         var dollar = false

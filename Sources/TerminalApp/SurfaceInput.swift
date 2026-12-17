@@ -1,13 +1,7 @@
 import AppKit
 import GhosttyKit
 
-/// Minimal input forwarding to libghostty. ASCII typing and basic mouse work;
-/// full IME support (CJK composition, dead keys) requires NSTextInputClient
-/// — a follow-up task before international users are happy.
 extension SurfaceHostView {
-
-    // MARK: - Keyboard
-
     override func keyDown(with event: NSEvent) {
         forwardKey(event: event, action: GHOSTTY_ACTION_PRESS)
     }
@@ -21,32 +15,9 @@ extension SurfaceHostView {
         forwardKey(event: event, action: pressed ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE)
     }
 
-    /// Forward a single key event to libghostty, following the same
-    /// pattern as upstream Ghostty's `SurfaceView_AppKit` — see
-    /// `NSEvent.ghosttyKeyEvent` and `NSEvent.ghosttyText` below for
-    /// the per-field convention. Highlights:
-    ///
-    ///   - `unshifted_codepoint` is derived from
-    ///     `characters(byApplyingModifiers: [])` so libghostty has a
-    ///     layout-stable identity for binding matching.
-    ///   - `consumed_mods` is everything except Ctrl/Cmd — Ghostty's
-    ///     long-standing heuristic for which modifiers AppKit
-    ///     consumed when producing `characters`.
-    ///   - `text` strips Ctrl before asking AppKit to translate, so
-    ///     for Ctrl+C we pass "c" + the Ctrl mod and let libghostty's
-    ///     `KeyEncoder` emit either the legacy 0x03 byte or the
-    ///     kitty-protocol `ESC[99;5u` sequence depending on what the
-    ///     TUI (Claude Code, vim, etc.) has negotiated.
-    ///
-    /// Without this convention, Ctrl+letter inside any TUI that opts
-    /// into the kitty keyboard protocol silently no-ops because
-    /// libghostty receives only the keycode and modifiers — no letter
-    /// to encode.
     private func forwardKey(event: NSEvent, action: ghostty_input_action_e) {
         guard !disconnected, !closing, let surface else { return }
         func send(_ key: ghostty_input_key_s) {
-            // Bindings such as Split and Find belong to the source pane.
-            // Test before dispatch, while Ghostty's sequence state is unchanged.
             let mirror = showsBroadcast && !ghostty_surface_key_is_binding(surface, key, nil)
             _ = ghostty_surface_key(surface, key)
             if mirror {
@@ -57,10 +28,6 @@ extension SurfaceHostView {
         }
         var key = event.ghosttyKeyEvent(action)
 
-        // Pick the text per Ghostty's `ghosttyText` convention. Then
-        // the same belt-and-suspenders check Ghostty does: even if a
-        // control byte leaks through, refuse to send it as text —
-        // libghostty encodes those itself.
         let text = event.ghosttyText
         if let text, !text.isEmpty,
            let first = text.utf8.first, first >= 0x20 {
@@ -72,13 +39,6 @@ extension SurfaceHostView {
             send(key)
         }
     }
-
-    // MARK: - Mouse
-    //
-    // libghostty's mouse_pos takes LOGICAL POINTS in view-space with Y
-    // measured from the TOP (so we flip AppKit's Y). It does NOT take
-    // backing pixels — the size API takes pixels, but mouse is points.
-    // This is the Ghostty SurfaceView_AppKit convention.
 
     override func cursorUpdate(with event: NSEvent) { pointer.cursor.set() }
 
@@ -143,31 +103,15 @@ extension SurfaceHostView {
 
     private func forwardMousePos(event: NSEvent) {
         guard let surface else { return }
-        let pos = convert(event.locationInWindow, from: nil)   // logical points
+        let pos = convert(event.locationInWindow, from: nil)
         ghostty_surface_mouse_pos(surface,
                                   pos.x,
-                                  frame.height - pos.y,        // flip Y to top-down
+                                  frame.height - pos.y,
                                   ghosttyModsFrom(event.modifierFlags))
     }
 }
 
-// MARK: - NSEvent → libghostty
-//
-// These two helpers mirror upstream Ghostty's
-// `NSEvent+Extension.swift` (`ghosttyKeyEvent` + `ghosttyCharacters`).
-// Keeping the same surface area means we stay in sync if libghostty's
-// expectations shift — and means a future port of the upstream IME /
-// kitty-protocol plumbing (NSTextInputClient, performKeyEquivalent,
-// command-mod replay) drops in cleanly on top.
-
 private extension NSEvent {
-
-    /// Build a populated `ghostty_input_key_s` for this NSEvent. Does
-    /// NOT set `text` or `composing` — the caller fills those in.
-    ///
-    /// `consumed_mods` follows Ghostty's heuristic: Ctrl and Cmd never
-    /// contribute to AppKit's text translation; everything else
-    /// (Shift, Option, Caps) does.
     func ghosttyKeyEvent(
         _ action: ghostty_input_action_e,
         translationMods: NSEvent.ModifierFlags? = nil
@@ -182,7 +126,6 @@ private extension NSEvent {
             (translationMods ?? modifierFlags).subtracting([.control, .command])
         )
 
-        // Layout-stable identity for binding matches.
         key.unshifted_codepoint = 0
         if type == .keyDown || type == .keyUp,
            let chars = characters(byApplyingModifiers: []),
@@ -193,8 +136,6 @@ private extension NSEvent {
     }
 }
 
-/// Module-level mods helper so both `SurfaceHostView.forwardKey` and
-/// the `NSEvent` extension above can call into it without re-declaring.
 private func ghosttyModsFrom(_ flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
     var raw: UInt32 = 0
     if flags.contains(.shift) {

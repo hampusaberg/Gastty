@@ -1,10 +1,7 @@
 import AppKit
 
-/// Window that lists all saved credentials and allows adding, editing,
-/// and removing them.
 final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
                                           NSTableViewDataSource, NSTableViewDelegate {
-
     private let table = NSTableView()
     private let scrollView = NSScrollView()
     private let toolbar = NSView()
@@ -38,8 +35,6 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit { NotificationCenter.default.removeObserver(self) }
-
-    // MARK: - Layout
 
     private func layoutContents() {
         guard let content = window?.contentView else { return }
@@ -105,8 +100,6 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         ])
     }
 
-    // MARK: - Actions
-
     @objc private func refresh() {
         let store = CredentialStore.shared
         credentials = store.credentials
@@ -157,8 +150,6 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
-    // MARK: - Table data source / delegate
-
     func numberOfRows(in tableView: NSTableView) -> Int { credentials.count }
 
     func tableView(_ tableView: NSTableView,
@@ -195,16 +186,8 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
     }
 }
 
-// MARK: - Add / Edit sheet
-
-/// Sheet for adding or editing a `SavedCredential`.
-///
-/// Completion delivers the updated credential plus an optional password
-/// delta: `nil` = don't touch the stored password; `""` = delete it;
-/// any other string = replace it.
 @MainActor
 final class CredentialEditor: NSObject {
-
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let nameField = NSTextField()
     private let userField = NSTextField()
@@ -223,7 +206,6 @@ final class CredentialEditor: NSObject {
         super.init()
     }
 
-    /// Show a sheet to add (when `editing == nil`) or edit a credential.
     static func present(over parent: NSWindow,
                         editing existing: SavedCredential?,
                         completion: @escaping (SavedCredential, String?) -> Void) {
@@ -262,8 +244,6 @@ final class CredentialEditor: NSObject {
         pwRow.addArrangedSubview(passwordField)
         stack.addArrangedSubview(pwRow)
 
-        // "Clear stored password" checkbox — only shown when editing a
-        // credential that already has a password in Keychain.
         if let existing, CredentialStore.shared.hasPassword(for: existing.id) {
             clearPasswordButton.state = .off
             let cbRow = NSStackView()
@@ -284,7 +264,6 @@ final class CredentialEditor: NSObject {
         stack.addArrangedSubview(errorLabel)
         alert.accessoryView = stack
 
-        // Keep the sheet and its fields alive across failed Save attempts.
         saveButton.target = self
         saveButton.action = #selector(save(_:))
         alert.beginSheetModal(for: parent) { [self] _ in withExtendedLifetime(self) {} }
@@ -307,9 +286,9 @@ final class CredentialEditor: NSObject {
         if !typed.isEmpty {
             completion(credential, typed)
         } else if clearPasswordButton.state == .on {
-            completion(credential, "")   // empty = delete from Keychain
+            completion(credential, "")
         } else {
-            completion(credential, nil)  // nil = leave Keychain unchanged
+            completion(credential, nil)
         }
     }
 

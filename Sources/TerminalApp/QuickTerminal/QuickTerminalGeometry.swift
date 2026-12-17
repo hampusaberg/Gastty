@@ -17,8 +17,6 @@ enum QuickTerminalGeometry {
     }
 }
 
-/// Only the latest transition may order the panel out. A second hotkey
-/// press can reverse the slide before AppKit delivers the first completion.
 struct QuickTerminalVisibility {
     private(set) var showing = false
     private(set) var generation = 0
@@ -44,8 +42,6 @@ struct QuickTerminalVisibility {
         focus = .idle
     }
 
-    // A user switching windows during the slide cancels pending activation
-    // and focus retries, even when auto-hide is turned off.
     mutating func cancelFocus() {
         finishFocus()
         if showing { generation += 1 }
@@ -55,7 +51,6 @@ struct QuickTerminalVisibility {
         focusPending && isCurrentReveal(token)
     }
 
-    // A deferred menu shortcut may still run after successful activation.
     func isCurrentReveal(_ token: Int) -> Bool {
         showing && token == generation
     }

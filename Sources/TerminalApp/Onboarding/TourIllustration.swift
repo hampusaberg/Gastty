@@ -1,7 +1,5 @@
 import AppKit
 
-/// Fixed-size miniature terminals. All text outside the drawings can wrap
-/// independently. VoiceOver gets one description per illustration.
 final class TourIllustration: NSView {
     enum Scene {
         case top, sidebar(SidebarRowDensity)
@@ -84,8 +82,6 @@ final class TourIllustration: NSView {
         path.stroke()
     }
 
-    // Only the moving pieces get animations. Their model layers always
-    // represent the finished drawing, including on interruption.
     private func drawPart(after delay: Double? = nil, x: Double = 0, y: Double = 0, _ paint: @escaping (Drawing) -> Void) {
         let part = Drawing(frame: .zero)
         part.paint = paint
@@ -233,7 +229,6 @@ final class TourIllustration: NSView {
     }
 
     private func drawProgressTrack() {
-        // The clip stays fixed while the colored fill slides underneath it.
         let track = Drawing(frame: NSRect(x: 15, y: 73, width: 230, height: 5))
         track.wantsLayer = true
         track.layer?.cornerRadius = track.bounds.height / 2

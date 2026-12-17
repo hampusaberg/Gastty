@@ -1,7 +1,5 @@
 import Foundation
 
-// Only software fixtures are used. Assert the real PKCS#11 args before
-// removing the provider so this harness can never contact a smart card.
 let args = CommandLine.arguments
 let target = try InstallTarget(user: "tester", host: "127.0.0.1", port: Int(args[1])!, bootstrapFile: args[2])
 let identities = try args.dropFirst(3).map {

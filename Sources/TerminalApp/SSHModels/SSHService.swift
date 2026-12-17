@@ -1,7 +1,5 @@
 import Foundation
 
-/// A foreground OpenSSH group owned by the app. Keep stdin/stdout free for
-/// SFTP. The launcher moves the lifetime pipe off stderr before exec'ing ssh.
 final class SSHService: @unchecked Sendable {
     private let process = Process()
     private let lifetime = Pipe()
@@ -24,7 +22,6 @@ final class SSHService: @unchecked Sendable {
             throw KeyFailure("Could not supervise the SSH process.")
         }
         process.terminationHandler = { [weak self] _ in
-            // Clean up any proxy children even when ssh exits on its own.
             self?.stop()
             if let onExit { DispatchQueue.main.async { onExit() } }
         }
@@ -32,8 +29,6 @@ final class SSHService: @unchecked Sendable {
         try? lifetime.fileHandleForReading.close()
     }
 
-    // EOF also occurs on SIGKILL. The watchdog survives the app to send
-    // both signals, even when quitting immediately after stop().
     func stop() {
         closeLock.withLock { try? lifetime.fileHandleForWriting.close() }
     }

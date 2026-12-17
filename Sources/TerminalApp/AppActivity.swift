@@ -1,5 +1,3 @@
-/// Automatic quit must wait for the user to finish with auxiliary windows
-/// and alerts, even when the last terminal and tunnel are already gone.
 struct AppActivity {
     var hasTerminals: Bool
     var hasTunnels: Bool

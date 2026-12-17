@@ -1,21 +1,7 @@
 import AppKit
 
-/// Sheet for creating or renaming a workspace. Name field + a 6×4 grid
-/// of SF Symbol icon tiles (the curated `WorkspaceIconCatalog.all`
-/// list). Used by `WorkspaceSwitcherView` when the user picks
-/// "New Workspace…" or "Rename Current Workspace…".
-///
-/// Kept as a class (rather than the enum-with-static-methods pattern
-/// the other sheets use) because the icon picker needs to update
-/// selection state across many tile views on click — easier with
-/// instance methods than juggling captures.
 @MainActor
 final class WorkspaceEditor: NSObject {
-
-    /// Static entry points so callers don't have to manage the editor
-    /// instance themselves. The instance is captured by the modal
-    /// completion handler and released when the sheet ends.
-
     static func presentNew(over parent: NSWindow,
                            completion: @escaping (_ name: String, _ icon: String) -> Void) {
         let editor = WorkspaceEditor(existingName: nil,
@@ -33,8 +19,6 @@ final class WorkspaceEditor: NSObject {
         editor.show(over: parent)
     }
 
-    // MARK: - State
-
     private let existingName: String?
     private var selectedIcon: String
     private let completion: (String, String) -> Void
@@ -50,8 +34,6 @@ final class WorkspaceEditor: NSObject {
         super.init()
     }
 
-    // MARK: - Layout
-
     private func show(over parent: NSWindow) {
         let alert = NSAlert()
         let isEdit = existingName != nil
@@ -65,7 +47,6 @@ final class WorkspaceEditor: NSObject {
         stack.spacing = 14
         stack.frame = NSRect(x: 0, y: 0, width: 380, height: 280)
 
-        // Name row
         let nameRow = NSStackView()
         nameRow.orientation = .horizontal
         nameRow.spacing = 10
@@ -82,18 +63,12 @@ final class WorkspaceEditor: NSObject {
         stack.addArrangedSubview(nameRow)
         stack.setCustomSpacing(18, after: nameRow)
 
-        // Icon picker label
         let iconHeader = NSTextField(labelWithString: "ICON")
         iconHeader.font = .systemFont(ofSize: 11, weight: .semibold)
         iconHeader.textColor = .tertiaryLabelColor
         stack.addArrangedSubview(iconHeader)
         stack.setCustomSpacing(6, after: iconHeader)
 
-        // Icon grid — nested NSStackViews. NSGridView's automatic
-        // column-width equalisation produced inconsistent gaps with
-        // these uniformly-sized tiles, so we lay it out by hand: a
-        // vertical stack of horizontal rows, each with `cols` tiles
-        // and a fixed inter-tile spacing. Predictable, no surprises.
         tiles = []
         let cols = 6
         let gridStack = NSStackView()
@@ -124,7 +99,7 @@ final class WorkspaceEditor: NSObject {
 
         alert.accessoryView = stack
         alert.beginSheetModal(for: parent) { [self] response in
-            _ = self  // hold self until the modal ends
+            _ = self
             guard response == .alertFirstButtonReturn else { return }
             let name = nameField.stringValue.trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty else { return }
@@ -132,8 +107,6 @@ final class WorkspaceEditor: NSObject {
         }
     }
 }
-
-// MARK: - Icon tile
 
 private final class IconTileView: NSView {
     private let symbol: String

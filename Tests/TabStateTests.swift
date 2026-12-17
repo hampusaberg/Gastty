@@ -137,7 +137,6 @@ extension TabStateTests {
         var inspections = 0
         func sample(_ pid: pid_t, _ start: UInt64) {
             guard cache.begin(.init(pid: pid, startSeconds: 100, startMicroseconds: start)) else { return }
-            // Same gate that precedes proc_name and KERN_PROCARGS2, even on a miss.
             inspections += 1
         }
         for _ in 0..<100 { sample(42, 0) }

@@ -113,7 +113,6 @@ final class ConnectionStoreTests: XCTestCase {
         let file = try workspaceFile(workspace)
         let original = Data(#"{"version":2,"folders":[],"connections":[\#(record)]}"#.utf8)
         try original.write(to: file)
-        // A directory cannot be atomically replaced with a regular file.
         try FileManager.default.createDirectory(at: global, withIntermediateDirectories: false)
         let store = load()
         store.addFolder(name: "New")
@@ -253,7 +252,6 @@ final class ConnectionStoreTests: XCTestCase {
         try original.write(to: file)
         try fm.setAttributes([.immutable: true], ofItemAtPath: file.path)
         defer {
-            // The backup may also inherit the immutable flag.
             for item in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
                 try? fm.setAttributes([.immutable: false], ofItemAtPath: item.path)
             }

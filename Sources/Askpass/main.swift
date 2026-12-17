@@ -2,7 +2,6 @@ import CryptoKit
 import Foundation
 
 func fallback(_ prompt: AskpassMessage) -> Never {
-    // Only fall back before a request is delivered. Never repeat a cancelled PIN.
     guard !prompt.authenticated, prompt.hint != "none" else { exit(0) }
     let kind = prompt.classify(accounts: [])
     guard kind != .changedHost, kind != .pin else { exit(1) }
@@ -20,8 +19,6 @@ func fallback(_ prompt: AskpassMessage) -> Never {
 }
 
 let env = ProcessInfo.processInfo.environment
-// OpenSSH supplies a single prompt. The two-argument completion signal
-// cannot be triggered by prompt text from a server.
 let completed = CommandLine.arguments.dropFirst().elementsEqual(["--gastty", "authenticated"])
 guard completed || CommandLine.arguments.count == 2 else { exit(1) }
 let request = AskpassMessage(id: UUID(), text: CommandLine.arguments[1], hint: env["SSH_ASKPASS_PROMPT"] ?? "",

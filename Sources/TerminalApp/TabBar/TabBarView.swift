@@ -11,8 +11,6 @@ protocol TabBarDelegate: AnyObject {
     func refreshTerminalHeader()
 }
 
-/// A single ordered collection, scroll document and set of interactive tabs.
-/// Only the surrounding controls and the axis change with orientation.
 final class TabBarView: NSView {
     weak var delegate: TabBarDelegate?
     private(set) var sessions: [Session] = []
@@ -114,8 +112,6 @@ final class TabBarView: NSView {
         scrollActiveTabIntoView()
     }
 
-    /// Keep buttons, tabs and the inline editor interactive even over the
-    /// transparent title bar. Empty space (including gaps) belongs to the window.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         if hit === shield || hit === stack || hit === scrollView.clip || hit === scrollView {
@@ -231,8 +227,6 @@ final class TabBarView: NSView {
     @objc private func toggleRail() { delegate?.toggleTabRail() }
     @objc func toggleConnections() { delegate?.toggleConnectionsSidebar() }
 
-    // MARK: - Scrolling
-
     private func setArrows(_ show: Bool) {
         guard show != (arrows != nil) else { return }
         if show {
@@ -295,8 +289,6 @@ final class TabBarView: NSView {
               let item = items[sessions[index + offset].id] else { return }
         item.focusForKeyboard()
     }
-
-    // MARK: - Sessions
 
     func add(session: Session, activate: Bool = true) {
         if let drag = dragSession { finishDrag(drag) }
@@ -395,8 +387,6 @@ final class TabBarView: NSView {
         items[session.id]?.refreshSubtitle()
     }
 
-    // MARK: - Lifted drag
-
     private final class DragSession {
         let item: TabItemView
         let source: Int
@@ -422,7 +412,6 @@ final class TabBarView: NSView {
     func beginDrag(_ item: TabItemView, mouseLocationInWindow: NSPoint) {
         if let previous = dragSession, previous.settling { finishDrag(previous) }
         guard dragSession == nil, let index = sessions.firstIndex(where: { $0 === item.session }) else { return }
-        // A keyboard-focused row must relinquish focus before it leaves the stack.
         restoreTerminalFocus(for: item.session)
         let frame = item.convert(item.bounds, to: self)
         dragSession = DragSession(item: item, source: index, start: convert(mouseLocationInWindow, from: nil), frame: frame)
@@ -458,16 +447,6 @@ final class TabBarView: NSView {
         setAutoScroll(direction: leading < 30 ? -1 : trailing < 30 ? 1 : 0)
     }
 
-    /// Set the auto-scroll direction (-1 = left, 0 = stopped, +1 = right)
-    /// and start / stop the driving timer accordingly. Idempotent — the
-    /// timer keeps running with the latest direction, and stops cleanly
-    /// when direction goes back to 0 or the drag ends.
-    ///
-    /// The timer is added to `.common` mode explicitly. The drag itself
-    /// runs inside `window.nextEvent(matching:)` which puts the runloop
-    /// in event-tracking mode; `Timer.scheduledTimer` only fires in
-    /// default mode, so without `.common` the auto-scroll would never
-    /// tick mid-drag.
     private func setAutoScroll(direction: CGFloat) {
         autoScrollDirection = direction
         if direction == 0 {
@@ -522,8 +501,6 @@ final class TabBarView: NSView {
         sessions.insert(session, at: drag.target)
         positionItems()
     }
-
-    // MARK: - Called by TabItemView
 
     func activate(session: Session) {
         session.setAttention(false)

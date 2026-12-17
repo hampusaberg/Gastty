@@ -1,7 +1,6 @@
 import AppKit
 
 extension CodingAgent {
-    /// Only read argv for launchers. Never log or store process arguments.
     static func foreground(pid: pid_t) -> CodingAgent? {
         var name = [CChar](repeating: 0, count: 256)
         guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return nil }
@@ -12,7 +11,6 @@ extension CodingAgent {
         var size = 16384
         var buffer = [UInt8](repeating: 0, count: size)
         guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 4 else { return nil }
-        // argc, executable path, padding, argv[0], argv[1]... then environment.
         let argc = buffer.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
         guard argc > 1, let end = buffer[4..<size].firstIndex(of: 0) else { return nil }
         var bytes = buffer[end..<size].drop(while: { $0 == 0 })
@@ -73,8 +71,6 @@ final class AgentDetection {
         source = nil
     }
 
-    // A shell's preexec title may precede tcsetpgrp. Its fork event
-    // gives us a second chance without waking up for unchanged OSC titles.
     func titleChanged(on host: SurfaceHostView) {
         guard host.agentIconsEnabled, pending == nil else { return }
         guard let pid = host.foregroundPID else { clear(on: host); return }
@@ -91,8 +87,6 @@ final class AgentDetection {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80), execute: sample)
     }
 
-    // The shell can reclaim the PTY and immediately launch the next command
-    // without another title change. Allow one sample after the handoff.
     func foregroundEnded(on host: SurfaceHostView) {
         clear(on: host)
         if host.agentIconsEnabled { scheduleSample(on: host) }
@@ -103,8 +97,6 @@ final class AgentDetection {
             clear(on: host)
             return
         }
-        // The live source tracks this process lifetime, including exec and
-        // exit. Skip even the start-time query for repeat focus/title events.
         guard cache.inspected?.pid != pid else { return }
         guard let process = AgentProcessCache.Identity.read(pid) else { clear(on: host); return }
         inspect(process.identity, shell: process.shell, on: host)

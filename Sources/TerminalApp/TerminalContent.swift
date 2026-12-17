@@ -1,6 +1,5 @@
 import Foundation
 
-/// Policy for text supplied by a terminal surface.
 enum TerminalContent {
     static func link(_ value: String) -> URL? {
         guard value.rangeOfCharacter(from: .controlCharacters) == nil,

@@ -7,7 +7,6 @@ import UserNotifications
 @main
 struct Smoke {
     @MainActor static func main() {
-        // This executable must never run in a user's regular home directory.
         let env = ProcessInfo.processInfo.environment
         precondition(env["CFFIXED_USER_HOME"] == env["HOME"] && env["HOME"] != nil)
         let app = NSApplication.shared
@@ -18,7 +17,6 @@ struct Smoke {
         app.finishLaunching()
         _ = SettingsStore.shared
         let tab = PersistedSessionState(title: "Restored", titleLocked: false, root: .leaf(workingDirectory: nil))
-        // Restore back to front with one fully covered window and one exposed edge.
         let screen = NSScreen.main!.visibleFrame
         let frame = NSRect(x: screen.midX - 400, y: screen.midY - 300, width: 900, height: 600)
         let covered = PersistedWindowState(frame: PersistedFrame(frame.insetBy(dx: 60, dy: 60)),
@@ -121,7 +119,6 @@ struct Smoke {
             print("Never-key window stopped rendering when minimized")
         }
         do {
-            // A window ordered entirely behind another can receive no callbacks.
             let background = TerminalWindowController(runtime: .shared, restoring: covered)
             background.window!.order(.below, relativeTo: window.windowNumber)
             checkInitial(background, visible: false, focused: false)
@@ -131,7 +128,6 @@ struct Smoke {
         for closeFront in [true, false] {
             let sibling = TerminalWindowController(runtime: .shared, restoring: exposed)
             let pending = TerminalWindowController(runtime: .shared, restoring: front)
-            // Block key status deterministically, as when another app owns focus.
             pending.window!.styleMask = .borderless
             precondition(!pending.window!.canBecomeKey)
             pending.present(nil, over: [sibling])
@@ -182,7 +178,6 @@ struct Smoke {
         window.contentView!.layoutSubtreeIfNeeded()
         print("Minimize and restore forwarded to surface and deferred tab layout")
 
-        // Type the test script's filename through the isolated surface.
         let surface = host.surface!
         func viewport(_ surface: ghostty_surface_t = surface) -> String {
             var selection = ghostty_selection_s()
@@ -223,9 +218,6 @@ struct Smoke {
         precondition(board.setString("smoke text", forType: .string))
         precondition(board.setData(Data([42]), forType: .png))
         precondition(app.mainMenu!.performKeyEquivalent(with: paste))
-        // The helper now requests both the targets and data without a grant.
-        // Change the pasteboard while the permission sheet is open. Approval
-        // must disclose only the original text and listing.
         waitForWindow { window.attachedSheet?.isKeyWindow == true }
         board.clearContents()
         let readButtons = descendants(window.attachedSheet!.contentView!).compactMap { $0 as? NSButton }
@@ -237,8 +229,6 @@ struct Smoke {
         precondition(app.mainMenu!.performKeyEquivalent(with: paste))
         waitForWindow { viewport().contains("PASTE-PASSED") }
         print("Mode 5522 Cmd+V, follow-up text read, confirmed combined read and non-text listing passed")
-        // The 1.4 clipboard ABI passes byte counts. The embedded NUL must
-        // survive and the trailing bytes beyond the count must be ignored.
         "text/plain".withCString { mime in
             let expected = "a\0é"
             (expected + "extra").withCString { data in
@@ -272,7 +262,6 @@ struct Smoke {
             if !app.isActive { app.activate(ignoringOtherApps: true) }
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(host)
-            // AppKit may restore key status on a later turn after sheet dismissal.
             waitForWindow { window.isKeyWindow && window.firstResponder === host }
             precondition(window.isKeyWindow && window.firstResponder === host, "No focused surface for \(operation)")
             var decision: Bool?
@@ -309,7 +298,6 @@ struct Smoke {
         }
 
         func restoreTerminalFocus() {
-            // Programmatic sheet dismissal can leave no key window, so restore it first.
             if !app.isActive { app.activate(ignoringOtherApps: true) }
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(host)
@@ -318,7 +306,6 @@ struct Smoke {
 
         do {
             restoreTerminalFocus()
-            // openInitialWindows bypasses first launch in this private home.
             SettingsStore.shared.update { $0.hasCompletedOnboarding = true }
             let saved = SettingsStore.shared.settings
             let welcome = menu.first { $0.title == "Show Welcome Tour…" }!
@@ -449,8 +436,6 @@ struct Smoke {
             waitForWindow { host.presentation?.isFocused == true }
             print("Palette focus, menu routing, Quick Terminal hide, resume and exit passed")
         }
-        // Navigate without selecting, then collapse while the field editor has
-        // text the title cell has not yet committed.
         do {
             let focus = menu.first { $0.title == "Focus Tabs" }!
             precondition(app.sendAction(focus.action!, to: focus.target, from: focus))
@@ -483,8 +468,6 @@ struct Smoke {
         }
         print("Tab keyboard focus and inline rename survived layout changes")
 
-        // Exercise the real PTY, read-only binding and shell integration in a
-        // separate window. Everything runs in the smoke script's private home.
         do {
             let demo = TerminalWindowController(runtime: .shared)
             let demoWindow = demo.window!
@@ -577,8 +560,6 @@ struct Smoke {
                 precondition(demoWindow.appearance?.name == mode)
                 let name = mode == .aqua ? "light" : "dark"
                 if output != nil {
-                    // Named high-contrast appearances can alias ordinary Aqua.
-                    // Exercise the same path as an accessibility preference change.
                     tabs.applyContrast(false)
                     screenshot(demoWindow, name: name)
                     tabs.applyContrast(true)
@@ -596,7 +577,6 @@ struct Smoke {
             enter("true", on: locked)
             waitForWindow(demo) { locked.commandStatus == .success }
             if output != nil {
-                // A detached fixture keeps this combination stable across captures.
                 let fixture = Session(runtime: .shared, title: "Build and test")
                 let active = fixture.split(activeFrom: fixture.activeSurface, direction: .horizontal,
                                            placeNewAfter: true, runtime: .shared)!
@@ -631,7 +611,6 @@ struct Smoke {
                 preferences.close()
             }
             if output != nil {
-                // Visual states for the GUI pass: tab overflow, broadcast, progress and disconnect.
                 func closeSession(_ session: Session) {
                     for leaf in session.rootNode.allLeaves() { demo.handleSurfaceClose(leaf) }
                 }
@@ -669,7 +648,6 @@ struct Smoke {
                 precondition(!states.broadcasting)
                 demoWindow.contentView!.layoutSubtreeIfNeeded()
                 captureBoth("disconnected")
-                // Sidebar layouts, with the disconnected header still showing.
                 func useLayout(_ layout: LayoutPreference, _ density: SidebarRowDensity) {
                     demo.applyLayout(layout, density: density)
                     SettingsStore.shared.update { $0.tabLayout = layout; $0.sidebarRowDensity = density }
@@ -692,14 +670,11 @@ struct Smoke {
                 tabs.setActive(session: previous)
                 precondition(tabs.activeSession === previous)
             }
-            // Only write to this smoke app's private XDG home.
             let configDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("config/ghostty")
             precondition(env["XDG_CONFIG_HOME"] == NSHomeDirectory() + "/config")
             try! FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
             let config = configDir.appendingPathComponent("config")
             try! "theme = TokyoNight Day\n".write(to: config, atomically: true, encoding: .utf8)
-            // Let AppKit translate Shift-comma for the active keyboard layout.
-            // This event stays inside our own menu and is never posted.
             let key = CGEvent(keyboardEventSource: nil, virtualKey: 43, keyDown: true)!
             key.flags = [.maskCommand, .maskShift]
             let reload = NSEvent(cgEvent: key)!
@@ -733,12 +708,8 @@ struct Smoke {
             if output != nil { return }
         }
 
-        // A simulated OpenSSH request through the real surface and helper.
-        // No network access, keys, or password input.
         let fingerprint = "SHA256:0123456789012345678901234567890123456789012"
         let prompt = "ED25519 key fingerprint is \(fingerprint).\nContinue connecting (yes/no/[fingerprint])? "
-        // A queued alert cannot rely on its completion handler to release the
-        // serial prompt queue. The next surface must still be able to ask.
         let blocker = NSWindow()
         window.beginSheet(blocker)
         let queued = AskpassSession(target: "queued", accounts: [:], window: window)!
@@ -849,7 +820,6 @@ struct Smoke {
         snippetFields.first { $0.placeholderString?.contains("Single-line") == true }!.stringValue = "echo SNIPPET-INSERTED"
         snippetViews.compactMap { $0 as? NSButton }.first { $0.title == "Insert" }!.performClick(nil)
         waitForWindow { window.attachedSheet == nil && viewport().contains("SNIPPET-INSERTED") }
-        // Finish the fixture line before testing broadcast and prompt navigation.
         host.hasShellMarkers = false
         submitLine(in: host)
         waitForWindow { host.hasShellMarkers }
@@ -923,7 +893,6 @@ struct Smoke {
         let clip = bar.subviews.compactMap { $0 as? NSScrollView }.first!.contentView
         clip.scroll(to: NSPoint(x: 90, y: 0))
         precondition(clip.bounds.minX > 0)
-        // visibleRect isn't clipped to a view's own bounds when clipsToBounds is false.
         func shown(_ tab: TabItemView) -> NSRect { clip.convert(tab.bounds, from: tab).intersection(clip.bounds) }
         let visibleTabs = tabs().filter { !shown($0).isEmpty }
         precondition(!visibleTabs.isEmpty && visibleTabs.allSatisfy { shown($0).width == $0.bounds.width })
@@ -978,7 +947,6 @@ struct Smoke {
                 precondition(pane.sizeCalls - sizeCalls <= 1, "Layout resized the PTY more than once")
             }
 
-            // Feed the tracking loop directly without putting events in the app queue.
             let stack = originalTab.superview!
             let center = originalTab.convert(NSPoint(x: originalTab.bounds.midX, y: originalTab.bounds.midY), to: nil)
             func tabMouse(_ type: NSEvent.EventType, _ offset: CGFloat = 0) -> NSEvent {
@@ -1036,7 +1004,6 @@ struct Smoke {
         waitForWindow { !host.isReadOnly && session.canBroadcast }
         second.toggleBroadcast(nil)
         precondition(session.broadcasting)
-        // Exercise libghostty's actual PTY password detection and action callback.
         try! second.insert(Snippet(name: "No echo", command: "stty icanon -echo; sleep 1; stty echo; echo ECHO-$((7*7))", run: true))
         waitForWindow { second.requestsSecureInput }
         precondition(!session.broadcasting && !host.showsBroadcast && !second.showsBroadcast)
@@ -1045,7 +1012,6 @@ struct Smoke {
         waitForWindow { !second.requestsSecureInput && viewport(second.surface!).contains("ECHO-49") }
         precondition(!session.broadcasting)
         print("PTY secure input stopped broadcast and blocked re-enabling until echo returned")
-        // Change the peer's TTY after blur, when Ghostty can suspend password polling.
         let delayed = "sleep 0.5; stty icanon -echo; sleep 1; stty echo; echo PEER-$((7*8))"
         try! second.insert(Snippet(name: "Delayed password", command: delayed, run: true))
         window.makeFirstResponder(host)
@@ -1118,7 +1084,7 @@ struct Smoke {
             return NSEvent.mouseEvent(with: type, location: pt, modifierFlags: flags, timestamp: 0,
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
-        host.hasShellMarkers = false // Wait for this command’s completion marker.
+        host.hasShellMarkers = false
         sendCommand("seq 1 80", to: host)
         waitForWindow { host.hasShellMarkers && viewport().contains("79\n80") && !viewport().contains("seq 1 80") }
         func jumpPrompt(_ key: String, code: UInt16) {
@@ -1268,8 +1234,6 @@ struct Smoke {
         print("OSC 9;4 progress, background bell and attention clearing passed")
 
         notifications.removeAll()
-        // Ghostty itself drops desktop requests less than one second apart.
-        // Keep both callbacks inside Gastty's five-second cooldown.
         for message in ["9;Done", "777;notify;Build;Complete"] {
             if message.hasPrefix("777") { RunLoop.main.run(until: Date().addingTimeInterval(1.1)) }
             wc.activateTab(at: 1)
@@ -1289,7 +1253,6 @@ struct Smoke {
         waitForWindow { stopped.superview == nil && stopped.progress == nil }
         print("OSC 9/777 alerts, tab reselection and status-only progress passed")
 
-        // Close one of three panes behind zoom without disturbing Find.
         GhosttyRuntime.shared.performSplit(from: second, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
         let hidden = session.activeSurface
         window.makeFirstResponder(second)
@@ -1390,7 +1353,6 @@ struct Smoke {
         precondition(secondPane.presentationCalls == (1, 0), "New window sent \(secondPane.presentationCalls)")
         GhosttyRuntime.shared.requestAttention(firstPane, notification: nil)
         precondition(incoming.attention, "Non-key window should mark its active tab")
-        // Explicit ordering avoids depending on how much the windows overlap.
         window.orderOut(nil)
         waitForWindow { firstPane.presentation?.isVisible == false && secondPane.presentation?.isVisible == true }
         window.makeKeyAndOrderFront(nil)
@@ -1407,7 +1369,6 @@ struct Smoke {
         precondition(!SecureKeyboard.shared.enabled)
         precondition(AppPersistence.load()?.windows.count == 2)
         delegate.openNewWindow(nil)
-        // Quick Connect adds a command tab immediately, before AppKit reports visibility.
         let fresh = app.orderedWindows.first { $0 !== window && $0.windowController is TerminalWindowController }!
         let controller = fresh.windowController as! TerminalWindowController
         let initial = controller.tabBar.activeSession!.activeSurface

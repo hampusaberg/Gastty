@@ -3,18 +3,11 @@ import Foundation
 import GhosttyKit
 import UserNotifications
 
-/// Owns the singleton `ghostty_app_t` and the loaded config.
-///
-/// libghostty operates on a process-global `app` handle. Surfaces (terminals)
-/// are created against it via `ghostty_surface_new`. Callbacks defined in
-/// `ghostty_runtime_config_s` let libghostty notify us (need-to-tick, action,
-/// clipboard, close).
 final class GhosttyRuntime: ObservableObject {
     static let shared = GhosttyRuntime()
 
     @MainActor private var notificationLimiter = AttentionLimiter()
 
-    // The smoke harness intercepts external actions at these boundaries.
     @MainActor var deliverNotification: (UNNotificationRequest) -> Void = { request in
         UNUserNotificationCenter.current().add(request) { _ in }
     }
@@ -27,32 +20,22 @@ final class GhosttyRuntime: ObservableObject {
     private var scheme: ghostty_color_scheme_e?
     private(set) var background: ghostty_config_color_s?
 
-    /// All live surface hosts. Held weakly so we can broadcast config
-    /// changes without retaining views past their window's lifetime.
     private var liveSurfaces: NSHashTable<SurfaceHostView> = NSHashTable.weakObjects()
 
     func register(surface host: SurfaceHostView) { liveSurfaces.add(host) }
     func unregister(surface host: SurfaceHostView) { liveSurfaces.remove(host) }
 
     private init() {
-        // Release libghostty prefers an inherited resources directory over
-        // bundle discovery. Always use our own shell hooks and terminfo,
-        // even when launched from another Ghostty terminal.
         if let resources = Bundle.main.url(forResource: "ghostty", withExtension: nil) {
             setenv("GHOSTTY_RESOURCES_DIR", resources.path, 1)
         }
 
-        // Initialize the global ghostty state. Must run once per process.
         let argc: UInt = 1
         var argv: [UnsafeMutablePointer<CChar>?] = [strdup("Gastty")]
         _ = argv.withUnsafeMutableBufferPointer { buf -> Int32 in
             ghostty_init(uintptr_t(argc), buf.baseAddress)
         }
 
-        // Build a config. Order matters — later loads override earlier ones:
-        //   1. bundled defaults and Settings theme
-        //   2. user's Ghostty config, including any theme
-        //   3. remaining Settings overrides
         guard let cfg = Self.buildConfig() else {
             self.config = nil
             self.app = nil
@@ -60,7 +43,6 @@ final class GhosttyRuntime: ObservableObject {
         }
         self.config = cfg
 
-        // Build the runtime config. C struct → field-by-field assignment.
         var runtime = ghostty_runtime_config_s()
         runtime.userdata = nil
         runtime.supports_selection_clipboard = false
@@ -74,8 +56,6 @@ final class GhosttyRuntime: ObservableObject {
         runtime.action_cb = { _, target, action in
             if target.tag == GHOSTTY_TARGET_APP, action.tag == GHOSTTY_ACTION_CONFIG_CHANGE,
                let applied = action.action.config_change.config {
-                // App.updateConfig calls synchronously on main. Copy the resolved
-                // color before the temporary conditional config goes away.
                 var color = ghostty_config_color_s()
                 if ghostty_config_get(applied, &color, "background", 10) {
                     GhosttyRuntime.shared.background = color
@@ -83,7 +63,6 @@ final class GhosttyRuntime: ObservableObject {
                 return true
             }
             if action.tag == GHOSTTY_ACTION_RELOAD_CONFIG {
-                // Soft requests from set_color_scheme are batched by applyAppearance.
                 if !action.action.reload_config.soft {
                     DispatchQueue.main.async {
                         NotificationCenter.default.post(name: SettingsStore.changedNotification, object: nil)
@@ -91,9 +70,6 @@ final class GhosttyRuntime: ObservableObject {
                 }
                 return true
             }
-            // Most actions still no-op. We handle splits and goto-split so
-            // the user's ⌘D / ⌘⇧D / ⌘[ / ⌘] (Ghostty's defaults) actually
-            // create panes in our UI.
             guard target.tag == GHOSTTY_TARGET_SURFACE, let surfacePtr = target.target.surface else { return true }
             guard let userdata = ghostty_surface_userdata(surfacePtr) else { return true }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
@@ -211,7 +187,6 @@ final class GhosttyRuntime: ObservableObject {
 
             case GHOSTTY_ACTION_OPEN_URL:
                 let link = action.action.open_url
-                // Consume unsupported actions too, so no fallback opener runs.
                 guard Thread.isMainThread, MainActor.assumeIsolated({ host.handlingLinkClick }),
                       let value = GhosttyRuntime.linkText(link.url, length: link.len),
                       let url = TerminalContent.link(value) else { return true }
@@ -219,19 +194,12 @@ final class GhosttyRuntime: ObservableObject {
                 return true
 
             case GHOSTTY_ACTION_PWD:
-                // OSC 7 (or shell integration) reports a directory change.
-                // We capture per-surface so session restore can start the
-                // new shell in the same directory after relaunch.
                 guard let pwdPtr = action.action.pwd.pwd else { return true }
                 let pwd = String(cString: pwdPtr)
                 DispatchQueue.main.async { host.workingDirectory = pwd }
                 return true
 
             case GHOSTTY_ACTION_COMMAND_FINISHED:
-                // Shells with our shell-integration enabled report the
-                // duration of each foreground command via OSC. When the
-                // user isn't looking at this surface and the command ran
-                // long enough to matter, surface a system notification.
                 let exitCode = action.action.command_finished.exit_code
                 let nanos = action.action.command_finished.duration
                 DispatchQueue.main.async {
@@ -243,9 +211,6 @@ final class GhosttyRuntime: ObservableObject {
                 return true
 
             case GHOSTTY_ACTION_SET_TITLE, GHOSTTY_ACTION_SET_TAB_TITLE:
-                // Shells fire this via OSC 0/2 ("vim" sets the title to the
-                // filename, ssh to "user@host: ~", zsh themes to the cwd…)
-                // Both action variants have the same payload struct.
                 let titlePtr = (action.tag == GHOSTTY_ACTION_SET_TAB_TITLE)
                     ? action.action.set_tab_title.title
                     : action.action.set_title.title
@@ -267,8 +232,6 @@ final class GhosttyRuntime: ObservableObject {
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
             guard let surface = host.surface else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
             let board = GhosttyRuntime.shared.pasteboard
-            // Mode 5522 paste events request only a listing. Never load the
-            // clipboard bytes unless the program actually requests plain text.
             let wantsText = (0..<count).contains { mimes?[$0].map { String(cString: $0) } == "text/plain" }
             let value = wantsText ? board.string(forType: .string) : nil
             guard value != nil || list else { return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE }
@@ -280,14 +243,12 @@ final class GhosttyRuntime: ObservableObject {
             guard let userdata else { return }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
             guard let surface = host.surface else { return }
-            // Copy the borrowed bytes and listing now. Never re-read after approval.
             guard let payload = confirm?.pointee,
                   let (operation, value) = GhosttyRuntime.clipboardConfirmation(payload, request: request) else {
                 ghostty_surface_deny_clipboard_request(surface, state)
                 return
             }
             let listsText = payload.available_len == 1
-            // Keep the host and its surface alive for the lifetime of the sheet.
             DispatchQueue.main.async {
                 GhosttyRuntime.confirmClipboard(on: host, operation: operation, pasteText: value ?? "") { allowed in
                     guard let surface = host.surface else { return }
@@ -316,13 +277,9 @@ final class GhosttyRuntime: ObservableObject {
             }
         }
         runtime.close_surface_cb = { userdata, _ in
-            // Process exited inside this pane. Hop to main, remove the
-            // leaf from its session's tree; tab/window may also close.
             guard let userdata else { return }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
             DispatchQueue.main.async {
-                // A config reload can reset wait-after-command. The exit
-                // action owns SSH shutdown, even if a close follows it.
                 if host.connectionID == nil || !host.disconnected {
                     GhosttyRuntime.shared.handleSurfaceClose(host)
                 }
@@ -371,12 +328,10 @@ final class GhosttyRuntime: ObservableObject {
             (payload.available_len == 1 && payload.available?.pointee.map { String(cString: $0) } == "text/plain") else { return nil }
 
         if request == GHOSTTY_CLIPBOARD_REQUEST_KITTY_WRITE {
-            // Ghostty reapplies the original entries through write_clipboard_cb.
             if payload.contents_len == 0 { return (.clear, nil) }
             guard let text = firstClipboardText(payload.contents, count: payload.contents_len) else { return nil }
             return (.write, text)
         }
-        // A combined Kitty read can return a listing without any matching data.
         if request == GHOSTTY_CLIPBOARD_REQUEST_KITTY_READ && payload.contents_len == 0 { return (.read, nil) }
         guard payload.contents_len == 1, let entry = payload.contents?.pointee, let text = clipboardText(entry) else { return nil }
         switch request {
@@ -388,8 +343,6 @@ final class GhosttyRuntime: ObservableObject {
 
     private static func completeClipboard(_ surface: ghostty_surface_t, state: UnsafeMutableRawPointer?,
                                           text: String?, listsText: Bool, confirmed: Bool) {
-        // Only one representation can be advertised, independently of whether
-        // its data was requested. Keep both borrowed pointers alive through C.
         "text/plain".withCString { mime in
             var available: UnsafePointer<CChar>? = mime
             let value = text ?? ""
@@ -408,8 +361,6 @@ final class GhosttyRuntime: ObservableObject {
         }
     }
 
-    /// Build a fresh `ghostty_config_t` from disk. Caller owns the returned
-    /// pointer (we hand it off to libghostty which will free it).
     private static func buildConfig() -> ghostty_config_t? {
         guard let cfg = ghostty_config_new() else { return nil }
         if let defaults = Bundle.main.path(forResource: "default", ofType: "conf") {
@@ -429,7 +380,6 @@ final class GhosttyRuntime: ObservableObject {
     }
 }
 
-// Runtime callbacks dispatch UI work to the main queue before entering here.
 @MainActor
 extension GhosttyRuntime {
     enum ClipboardOperation { case paste, read, write, clear }
@@ -464,10 +414,6 @@ extension GhosttyRuntime {
         }
     }
 
-    // MARK: - Split & close routing
-
-    /// Interactive actions require a visible surface. Close and title
-    /// notifications use session ownership so detached tabs still receive them.
     private func controllerHosting(_ host: SurfaceHostView) -> TerminalWindowController? {
         return host.window?.windowController as? TerminalWindowController
     }
@@ -541,26 +487,11 @@ extension GhosttyRuntime {
               let controller = session.owner else { return }
         let trimmed = TerminalContent.title(title)
         guard !trimmed.isEmpty else { return }
-        // Debounce: shells (zsh themes, oh-my-zsh) often fire multiple OSC 0/2
-        // sequences in quick succession on every prompt — one for `user@host`,
-        // one for cwd. Without debouncing the user sees the tab title
-        // flicker through the intermediate values. We coalesce updates that
-        // arrive within 80ms and only apply the latest.
         session.scheduleTitleUpdate(to: trimmed, controller: controller)
     }
 
-    // MARK: - Command-finished notifications
-
-    /// Minimum command runtime before we surface a notification. Anything
-    /// faster is almost certainly something the user typed and watched
-    /// complete — they don't need an alert for `ls`.
     private static let commandFinishedThreshold: TimeInterval = 5
 
-    /// Fired from the `GHOSTTY_ACTION_COMMAND_FINISHED` handler. Surfaces a
-    /// macOS notification when the command was long-running AND the user
-    /// is currently looking elsewhere. The user-not-looking gate is
-    /// important — if they're staring at the surface, the notification is
-    /// just noise.
     func notifyCommandFinished(host: SurfaceHostView, durationNanos: UInt64) {
         let seconds = TimeInterval(durationNanos) / 1_000_000_000
         guard seconds >= Self.commandFinishedThreshold else { return }
@@ -572,8 +503,6 @@ extension GhosttyRuntime {
     }
 
     func requestAttention(_ host: SurfaceHostView, notification: (title: String, body: String)?) {
-        // Attention belongs to a tab. Find, sibling panes and hidden zoom
-        // siblings in the front tab never signal unread activity.
         guard let session = host.session, let owner = session.owner,
               owner.tabBar.activeSession !== session || owner.window?.isKeyWindow != true
                 || !SecureKeyboard.shared.hasKeyboardFocus else { return }
@@ -592,8 +521,6 @@ extension GhosttyRuntime {
         deliverNotification(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
 
-    /// Returns true when the surface is the focused pane of the active
-    /// tab of the key window, including a nonactivating Quick Terminal.
     private func isUserLookingAt(host: SurfaceHostView) -> Bool {
         guard SecureKeyboard.shared.hasKeyboardFocus,
               let window = host.window,
@@ -619,8 +546,6 @@ extension GhosttyRuntime {
         return "\(minutes)m \(secs)s"
     }
 
-    /// Both setters issue soft reload requests. Apply the cached config once
-    /// after all surfaces have their new schemes. New surfaces inherit the app's.
     @discardableResult
     func applyAppearance(_ appearance: NSAppearance) -> Bool {
         let next = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -644,12 +569,9 @@ extension GhosttyRuntime {
         }
     }
 
-    /// Re-read all config sources and push the result to every live surface.
-    /// Called by Settings UI whenever the user changes a setting.
     func reloadConfig() {
         guard let app else { return }
         guard let newConfig = Self.buildConfig() else { return }
-        // Ghostty 1.4 updates every live surface inside App.updateConfig.
         ghostty_app_update_config(app, newConfig)
         applyInputSettings(newConfig)
         let icons = SettingsStore.shared.settings.agentIcons

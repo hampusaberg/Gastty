@@ -31,8 +31,6 @@ extension TabColor {
     }
 }
 
-/// One overlay clipped by the tab pill. Only the icon, zoom, lock and dot
-/// reserve space beside the title. The bottom accent uses the full width.
 final class TabIndicators: NSView {
     private struct State: Equatable {
         var pinned: Bool

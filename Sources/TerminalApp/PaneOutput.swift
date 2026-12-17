@@ -14,7 +14,6 @@ struct PaneProgress: Equatable {
         }
     }
 
-    /// OSC 9;4 can change the status without resending the percentage.
     func following(_ previous: Self?) -> Self {
         guard percent == nil, state == .error || state == .pause else { return self }
         return Self(state, percent: previous?.percent ?? 100)

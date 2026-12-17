@@ -1,14 +1,9 @@
 import Foundation
 
-/// A write-only SFTP v3 client over the system OpenSSH subsystem. SSH owns
-/// authentication, multiplexing and encryption. Length-prefixed paths avoid
-/// both remote shell evaluation and the line/glob syntax of sftp batch files.
 final class SFTPUpload: @unchecked Sendable {
     private let service: SSHService
     private let input = Pipe()
     private let output = Pipe()
-    // Only the transfer queue touches sequence or either pipe after start.
-    // Progress and SSHService handle cross-thread cancellation.
     private var sequence: UInt32 = 0
     private let cancellation = Progress(totalUnitCount: 1)
 
@@ -19,7 +14,6 @@ final class SFTPUpload: @unchecked Sendable {
                              environment: environment, input: input, output: output)
     }
 
-    /// Start on the owner thread before exposing the Cancel button.
     func start() throws {
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
             throw KeyFailure("Could not start the SFTP transfer.")
@@ -30,15 +24,12 @@ final class SFTPUpload: @unchecked Sendable {
     func cancel(immediately: Bool = false) {
         cancellation.cancel()
         if immediately { service.stop() } else {
-            // Let an active writer remove its staging file. Bound the wait
-            // when the network is down or authentication has stalled.
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [service] in service.stop() }
         }
     }
 
     enum OverwriteDecision { case replace, cancel, blocked }
 
-    /// All protocol I/O is confined to one background queue.
     func send(_ files: [URL], directory: String, confirm: (String) -> OverwriteDecision, progress: (Int) -> Void) throws {
         defer {
             try? input.fileHandleForWriting.close()
@@ -46,7 +37,7 @@ final class SFTPUpload: @unchecked Sendable {
             service.stop()
             service.waitUntilExit()
         }
-        try write(Data([1]) + number(UInt32(3))) // INIT
+        try write(Data([1]) + number(UInt32(3)))
         let version = try readPacket()
         guard version.starts(with: [2, 0, 0, 0, 3]) else { throw KeyFailure("This server does not support SFTP v3.") }
         let folder = try Self.folder(directory)
@@ -66,9 +57,9 @@ final class SFTPUpload: @unchecked Sendable {
     }
 
     private func checkExisting(_ path: String) throws -> Bool {
-        let reply = try request(7, field(path)) // LSTAT, including dangling symlinks
-        if reply.first == 105 { return true } // ATTRS
-        if reply.first == 101 && uint32(reply, at: 5) == 2 { return false } // SSH_FX_NO_SUCH_FILE
+        let reply = try request(7, field(path))
+        if reply.first == 105 { return true }
+        if reply.first == 101 && uint32(reply, at: 5) == 2 { return false }
         throw KeyFailure("Cannot check the remote destination. Check the directory and permissions.")
     }
 
@@ -99,8 +90,6 @@ final class SFTPUpload: @unchecked Sendable {
         if cancellation.isCancelled { throw CancellationError() }
 
         let staging = folder + "/.gastty-" + UUID().uuidString
-        // OPEN with WRITE | CREAT | EXCL, permissions 0600. Never truncate a
-        // path supplied by a user, an OSC sequence, or a concurrent writer.
         var body = field(staging)
         body += number(UInt32(0x2a)) + number(UInt32(4)) + number(UInt32(0o600))
         let reply = try request(3, body)
@@ -112,7 +101,7 @@ final class SFTPUpload: @unchecked Sendable {
         var complete = false
         var handleOpen = true
         defer {
-            if handleOpen { _ = try? request(4, handle) } // CLOSE before REMOVE
+            if handleOpen { _ = try? request(4, handle) }
             if !complete { _ = try? request(13, field(staging)) }
         }
         try stream(source, handle: handle)
@@ -122,17 +111,13 @@ final class SFTPUpload: @unchecked Sendable {
         if cancellation.isCancelled { throw CancellationError() }
         let names = field(staging) + field(path)
         if replace {
-            // Atomic replacement of the directory entry, never follow a link.
             try requireOK(request(200, field("posix-rename@openssh.com") + names))
         } else {
-            // Standard SFTP v3 RENAME must fail if the new path already exists.
             try requireOK(request(18, names))
         }
         complete = true
     }
 
-    // A small bounded window avoids a network round trip per 32 KiB.
-    // Replies may arrive out of order. Drain each batch before cleanup.
     private func stream(_ source: FileHandle, handle: Data) throws {
         var offset: UInt64 = 0
         var pending = Set<UInt32>()
@@ -143,7 +128,7 @@ final class SFTPUpload: @unchecked Sendable {
                 do {
                     guard let chunk = try source.read(upToCount: 32768), !chunk.isEmpty else { break }
                     sequence &+= 1
-                    var packet = Data([6]) // WRITE
+                    var packet = Data([6])
                     packet += number(sequence)
                     packet += handle
                     packet += number(offset)

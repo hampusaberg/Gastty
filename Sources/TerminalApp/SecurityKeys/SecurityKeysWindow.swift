@@ -308,7 +308,6 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             results += labels.map { $0 + " — Waiting" }
             pendingRows = Set(start..<results.count)
             let selectedCard = cardSerial(for: primary.key)
-            // One at a time also serializes jump prompts and hardware signatures.
             work("Installing. Touch your YubiKey when it flashes.", timeout: UInt64(servers.count) * 240, run: { @MainActor in
                 for (offset, server) in servers.enumerated() {
                     try Task.checkCancellation()

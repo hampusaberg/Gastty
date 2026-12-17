@@ -1,10 +1,7 @@
 import AppKit
 
-/// Floating, blurred panel that opens with ⌘K — type to fuzzy-filter saved
-/// connections, ↑/↓ to navigate, Enter to connect, Esc to dismiss.
 @MainActor
 final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
-
     private let panel: NSPanel
     private let searchField = NSTextField()
     private let tableView = NSTableView()
@@ -15,8 +12,6 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
 
     private var filtered: [SavedConnection] = []
 
-    /// Window we centered the panel over on the last `present()`. Used so we
-    /// don't end up tracking a closed/unrelated window.
     private weak var anchorWindow: NSWindow?
 
     init(onPick: @escaping (SavedConnection) -> Void,
@@ -41,7 +36,6 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
 
         super.init()
 
-        // Dismiss on key loss, including clicks on another Gastty window.
         panel.delegate = self
         layoutPanel()
         searchField.delegate = self
@@ -123,17 +117,12 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
         ])
     }
 
-    // MARK: - Public
-
     func refreshAppearance() {
         panel.appearance = anchorWindow?.appearance
     }
 
     func present(over owner: NSWindow? = nil) {
         refresh()
-        // Anchor the panel over the currently keyed terminal window so it
-        // feels like part of the app, not a system-wide overlay. Fall back
-        // to the screen if no terminal window is up.
         anchorWindow = owner ?? NSApp.windows.first(where: { $0.isVisible && $0.windowController is TerminalWindowController })
                        ?? NSApp.keyWindow
         refreshAppearance()
@@ -156,10 +145,6 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
     }
 
     @objc private func openConnectionsSettings(_ sender: Any?) {
-        // Use an explicit callback (no NSApp.delegate cast — that can
-        // mis-resolve under SwiftUI's NSApplicationDelegateAdaptor). Defer
-        // past this click event so the panel-close doesn't race window
-        // activation.
         let action = onManageConnections
         panel.orderOut(nil)
         DispatchQueue.main.async {
@@ -175,23 +160,12 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
         }
     }
 
-    // MARK: - NSWindowDelegate
-
-    /// Click outside the panel → dismiss. The panel loses key status the
-    /// moment another window in our app accepts focus (terminal click,
-    /// menu bar interaction, settings window opening, etc.). We defer
-    /// the actual `orderOut` to the next runloop tick so that the click
-    /// that triggered the resign has finished routing — otherwise the
-    /// outgoing click can race the close and end up landing on the
-    /// panel's table view instead of the intended terminal pane.
     func windowDidResignKey(_ notification: Notification) {
         guard panel.isVisible else { return }
         DispatchQueue.main.async { [weak self] in
             self?.panel.orderOut(nil)
         }
     }
-
-    // MARK: - Search field
 
     func controlTextDidChange(_ obj: Notification) {
         refresh()
@@ -227,8 +201,6 @@ final class QuickConnectPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSou
         panel.orderOut(nil)
         onPick(conn)
     }
-
-    // MARK: - Table
 
     func numberOfRows(in tableView: NSTableView) -> Int { filtered.count }
 

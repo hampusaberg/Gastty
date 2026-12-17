@@ -1,22 +1,6 @@
 import AppKit
 
-/// One tab in the custom tab bar.
-///
-/// Layout: [agent | title NSTextField | zoom | lock | status | × NSButton]
-/// - Click anywhere to activate.
-/// - Double-click the title to rename (NSTextField becomes editable).
-/// - Click × to close.
-/// - Right-click opens a context menu (Rename / Close / Duplicate).
-/// - Click-and-drag to reorder.
-///
-/// IMPORTANT: with `.fullSizeContentView` on the host window the tab bar
-/// sits in the titlebar zone, where AppKit normally claims mouseDown for
-/// window-drag. To win the race we consume the entire mouseDown→mouseUp
-/// sequence inside an `NSWindow.nextEvent(matching:)` tracking loop instead
-/// of relying on gesture recognizers + `mouseDownCanMoveWindow`. The override
-/// stays as belt-and-braces.
 final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
-
     weak var tabBar: TabBarView?
     let session: Session
 
@@ -96,12 +80,8 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    // Always-false: prevents AppKit's title-bar drag from interpreting a
-    // tap on the tab as a window-move grab.
     override var mouseDownCanMoveWindow: Bool { false }
 
-    /// The field only exists in a rich vertical row. Its trailing edge follows
-    /// the indicator reservation when a pane gains or loses a badge.
     func setRichRow(_ rich: Bool) {
         guard rich != (subtitleField != nil) else { return }
         titleCenter.constant = rich ? -8 : 0
@@ -145,7 +125,6 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         }
     }
 
-    /// Reflect the latest session title (called after a rename elsewhere).
     func refreshTitle() {
         if !titleField.isEditable {
             titleField.stringValue = session.title
@@ -195,14 +174,10 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         return true
     }
 
-    // MARK: - Keyboard navigation
-
     private var requestingKeyboardFocus = false
 
     override var acceptsFirstResponder: Bool { acceptsFocus(for: window?.currentEvent?.type) }
 
-    // AppKit asks before dispatching mouseDown. Declining here prevents even a
-    // transient resign/become pair on the terminal when clicking its own tab.
     func acceptsFocus(for event: NSEvent.EventType?) -> Bool {
         guard !renaming else { return false }
         if requestingKeyboardFocus { return true }
@@ -216,7 +191,6 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     func focusForKeyboard() {
-        // Focus Tabs can itself be chosen with the mouse from the View menu.
         requestingKeyboardFocus = true
         defer { requestingKeyboardFocus = false }
         window?.makeFirstResponder(self)
@@ -228,7 +202,6 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         return true
     }
 
-    // Inset the system ring so the clip view never cuts off the focused edge.
     override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 3, dy: 3) }
 
     override func drawFocusRingMask() {
@@ -247,7 +220,7 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         case "\t": window?.selectNextKeyView(self)
         case "\r", "\u{3}", " ": tabBar.activate(session: session)
         case "\u{1b}": window?.makeFirstResponder(tabBar.activeSession?.activeSurface)
-        case "\u{f735}": showTabMenu(nil) // Menu key
+        case "\u{f735}": showTabMenu(nil)
         case "\u{f700}" where tabBar.isVertical, "\u{f702}" where !tabBar.isVertical:
             tabBar.focusNeighbor(of: session, offset: -1)
         case "\u{f701}" where tabBar.isVertical, "\u{f703}" where !tabBar.isVertical:
@@ -256,12 +229,8 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         }
     }
 
-    // MARK: - Mouse handling (single mouseDown consumes the whole sequence)
-
     private static let dragThreshold: CGFloat = 6
 
-    /// Middle-click (mouse-wheel button) closes the tab — standard browser
-    /// behavior. NSEvent gives left=0, right=1, middle=2 for `buttonNumber`.
     override func otherMouseDown(with event: NSEvent) {
         if event.buttonNumber == 2 {
             tabBar?.close(session: session)
@@ -273,7 +242,6 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     func trackMouseDown(_ event: NSEvent, nextEvent: () -> NSEvent?) {
-        // Double-click → inline rename.
         if event.clickCount == 2 {
             beginEdit(nil)
             return
@@ -310,8 +278,6 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         }
     }
 
-    // MARK: - Editing
-
     @objc private func close(_ sender: Any?) {
         tabBar?.close(session: session)
     }
@@ -344,7 +310,6 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     private func endEdit(commit: Bool) {
         guard renaming else { return }
         renaming = false
-        // The shared field editor may still hold edits the cell hasn't seen.
         let text = titleField.currentEditor()?.string ?? titleField.stringValue
         if titleField.currentEditor() != nil { titleField.abortEditing() }
         if commit {
@@ -376,8 +341,6 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         return false
     }
 
-    // MARK: - Right-click context menu
-
     @objc private func togglePin(_ sender: Any?) { tabBar?.togglePin(session) }
 
     @objc private func chooseColor(_ sender: NSMenuItem) {
@@ -404,7 +367,6 @@ final class TabItemView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     override func accessibilityPerformShowMenu() -> Bool {
-        // VoiceOver can navigate independently of the keyboard first responder.
         guard !renaming, window != nil else { return false }
         presentTabMenu()
         return true

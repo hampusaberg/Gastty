@@ -1,8 +1,6 @@
 import GhosttyKit
 import os
 
-/// Borrowed strings are copied by the callback. Keep at most one main-queue
-/// delivery outstanding per pane, including when a PTY floods progress reports.
 final class PendingOutput: Sendable {
     struct Batch {
         var shape: ghostty_action_mouse_shape_e?
@@ -12,8 +10,6 @@ final class PendingOutput: Sendable {
         var notification: (title: String, body: String)?
 
         mutating func report(_ value: PaneProgress) {
-            // Preserve a missing percentage across a burst of status-only
-            // changes so the bar can inherit the last displayed value.
             if let progress, progress.percent != nil || progress.state == .remove || progress.state == .indeterminate {
                 self.progress = value.following(progress)
             } else {

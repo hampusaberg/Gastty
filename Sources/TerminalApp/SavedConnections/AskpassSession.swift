@@ -1,8 +1,6 @@
 import AppKit
 import CryptoKit
 
-// Each ssh participating in ProxyJump invokes askpass as its own child.
-// A route-wide counter alone would allow a rejected PIN to be retried on hop one.
 struct PINSubmissions {
     let hopCount: Int
     private var submitted = Set<Int32>()
@@ -16,8 +14,6 @@ struct PINSubmissions {
     mutating func record(_ pid: Int32) { submitted.insert(pid) }
 }
 
-// With ControlPath none, setup and login authenticate in separate ssh processes.
-// Each account may be offered once per process, for at most those two processes.
 struct SavedPasswordSubmissions {
     private let accounts: [String: UUID]
     private var submitted = [String: Set<Int32>]()
@@ -40,8 +36,6 @@ struct SavedPasswordSubmissions {
     }
 }
 
-/// A fast SSH child can launch askpass before Process.run() returns.
-/// Only the prompt queue waits here. Never infer a hop from an unknown PID.
 final class SSHTargetProcess: @unchecked Sendable {
     private let condition = NSCondition()
     private var pid: Int32?
@@ -63,11 +57,9 @@ final class SSHTargetProcess: @unchecked Sendable {
     }
 }
 
-/// One short-lived capability per SSH invocation. A shared serial queue lets
-/// only one prompt reach AppKit at a time, including across saved sessions.
 final class AskpassSession: NSObject, NSTextFieldDelegate {
     private static let queue = DispatchQueue(label: "Gastty SSH prompts")
-    private static var sessions = [String: AskpassSession]() // main thread only
+    private static var sessions = [String: AskpassSession]()
     private let name = "com.hampusaberg.askpass." + UUID().uuidString
     private let key = SymmetricKey(size: .bits256)
     private var port: CFMessagePort?
@@ -135,7 +127,6 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     @MainActor func close() {
         timeout?.invalidate()
         timeout = nil
-        // AppKit may still have the alert queued behind another sheet.
         pendingReply?.finish(nil)
         pendingReply = nil
         Self.sessions.removeValue(forKey: name)
@@ -160,7 +151,6 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             guard let match = targetProcess.isDestination(request.parentPID) else { return nil }
             destination = match
         } else {
-            // Terminal launches provide no process handle or card attempt counts.
             destination = true
         }
         let answer = Reply()
@@ -208,7 +198,6 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         let parent = Self.parentWindow(owner: window, key: NSApp.keyWindow, main: NSApp.mainWindow, ordered: NSApp.orderedWindows)
         let alert = NSAlert()
         alert.messageText = "SSH · " + target
-        // OpenSSH passphrase prompts can include a local key filename.
         let prompt = request.text.components(separatedBy: "\n")
             .map { TerminalContent.pastePreview($0, limit: .max) }.joined(separator: "\n")
         alert.informativeText = prompt

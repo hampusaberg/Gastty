@@ -69,8 +69,6 @@ enum PaletteSources {
         }
     }
 
-    // Snapshot while the pane is still key, then validate again after returning
-    // focus. Passing the actual menu item preserves tags, targets and senders.
     private static func commands() -> [PaletteItem] {
         let registry = ShortcutRegistry.shared
         var items = [PaletteItem]()

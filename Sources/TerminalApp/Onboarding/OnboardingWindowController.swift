@@ -22,8 +22,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     init(onFinish: @escaping () -> Void) {
         self.onFinish = onFinish
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        // A terminal can open or close while the tour is up. Keep only the
-        // current preview alive on screen, never retain a closed controller.
         weak var previewed: TerminalWindowController?
         flow = OnboardingFlow(store: .shared, registry: .shared, dark: dark) { layout, density in
             let target = OnboardingFlow.previewTarget(
@@ -184,8 +182,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         scroll.documentView = document
         page.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(page)
-        // Keep navigation stationary. Let longer translations and larger
-        // labels grow the document vertically instead of compressing rows.
         let fit = document.heightAnchor.constraint(equalTo: clip.heightAnchor)
         fit.priority = .defaultLow
         NSLayoutConstraint.activate([
@@ -231,7 +227,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let previous = flow.step
         flow.navigate(action)
         if flow.finished {
-            // First launch must open the terminal before closing the last window.
             onFinish()
             window?.close()
         } else if previous != flow.step {
@@ -466,13 +461,12 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         list.spacing = 42
         return column([title, subtitle, list], spacing: 24)
     }
-    // MARK: - Appearance
 
     fileprivate struct ThemeOption {
-        let name: String          // ghostty theme identifier
-        let displayName: String   // shown in tile
-        let background: NSColor   // approximate; for preview tile only
-        let accent: NSColor       // small swatch on tile
+        let name: String
+        let displayName: String
+        let background: NSColor
+        let accent: NSColor
         let recommended: Bool
     }
 
@@ -504,7 +498,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     ]
 
     private var themeTiles: [ThemeTileView] = []
-    /// Shows the browser selection beside “Browse all themes…” when no tile matches.
     private weak var customThemeLabel: NSTextField?
 
     private func makeAppearanceStep() -> NSView {
@@ -524,7 +517,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         stack.addArrangedSubview(subtitle)
         stack.setCustomSpacing(14, after: subtitle)
 
-        // Theme grid — 2 rows × 3 columns
         let grid = NSGridView()
         grid.rowSpacing = 10
         grid.columnSpacing = 18
@@ -548,14 +540,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         stack.addArrangedSubview(grid)
         stack.setCustomSpacing(10, after: grid)
 
-        // "Browse all themes…" row — opens the full searchable picker as
-        // a sheet over this window. Keeps the recommended tiles above as
-        // the primary path; the link is for users who want to explore.
         let browseRow = makeBrowseRow()
         stack.addArrangedSubview(browseRow)
         stack.setCustomSpacing(14, after: browseRow)
 
-        // Controls row: opacity + blur side by side
         let controls = NSStackView()
         controls.orientation = .horizontal
         controls.alignment = .top
@@ -714,8 +702,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
 }
 
-// MARK: - Theme tile
-
 private final class ThemeTileView: NSButton {
     private let option: OnboardingWindowController.ThemeOption
     private let onPick: () -> Void
@@ -745,9 +731,6 @@ private final class ThemeTileView: NSButton {
         card.layer?.borderWidth = 2
         addSubview(card)
 
-        // Theme preview "screen" — the background swatch with a few stripes
-        // hinting at fg + accent so each tile is visually distinct without
-        // having to read the label.
         let bg = NSView()
         bg.translatesAutoresizingMaskIntoConstraints = false
         bg.wantsLayer = true

@@ -6,8 +6,6 @@ protocol SecureInputHost: AnyObject {
     var requestsSecureInput: Bool { get }
 }
 
-/// Own one Carbon enable while either request is active. The manual
-/// choice survives deactivation, password requests follow keyboard focus.
 @MainActor
 final class SecureKeyboard {
     static let shared = SecureKeyboard()
@@ -15,8 +13,6 @@ final class SecureKeyboard {
     private(set) var manual = false
     private(set) var enabled = false
     private weak var focused: SecureInputHost?
-    // A nonactivating panel can own keyboard input while another application
-    // remains frontmost. Its key notifications also drive libghostty focus.
     var panelFocused = false
     var hasKeyboardFocus: Bool { isActive() || panelFocused }
 
@@ -54,7 +50,6 @@ final class SecureKeyboard {
             manual = false
             return false
         }
-        // Switching between automatic and manual changes the shield tooltip.
         if wasEnabled && enabled { notifyChange() }
         return true
     }

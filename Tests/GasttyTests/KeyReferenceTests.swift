@@ -4,7 +4,6 @@ import XCTest
 final class KeyReferenceTests: XCTestCase {
     func testPrivateReferencesAndScopedMigration() throws {
         let manager = FileManager.default
-        // Foundation can abbreviate /private/var to the /var symlink.
         let path = try XCTUnwrap(realpath(manager.temporaryDirectory.path, nil))
         defer { free(path) }
         let root = URL(fileURLWithPath: String(cString: path)).appendingPathComponent(UUID().uuidString)

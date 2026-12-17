@@ -1,45 +1,15 @@
 import Foundation
 import OSLog
 
-/// Process-wide store of saved connections + per-workspace folders.
-///
-/// Storage layout (v3):
-///   - `~/Library/Application Support/<bundle>/connections.json` — the
-///     single global list of `SavedConnection` records. Connection
-///     fields (name, host, jumphost, etc.) live here exactly once,
-///     even when a connection is reused across multiple workspaces.
-///   - `~/Library/Application Support/<bundle>/workspaces/<id>/connections.json`
-///     — per workspace: `{ folders, refs }`. Folders are workspace-local
-///     (a "Servers" folder in Work is distinct from one in Personal).
-///     `refs` is the ordered list of which connections appear in this
-///     workspace and, for each, which folder it sits in (or nil for
-///     root). A single connection can have refs in many workspaces.
-///
-/// Migration: existing v2 layout stored `{ folders, connections }` per
-/// workspace with no global file. Loading merges legacy records into the
-/// global file and rewrites each workspace's `connections.json` as
-/// `{ folders, refs }` derived from the old `folderID` on each
-/// connection. Pre-workspace users go through the workspace migration
-/// first (`WorkspaceStore` bootstrap), then this one.
-///
-/// Notifications: `.connectionsDidChange` fires on any mutation so the
-/// sidebar, Quick Connect, and Connections settings refresh.
 final class ConnectionStore {
     static let shared = ConnectionStore()
 
     static let changedNotification = Notification.Name("TerminalConnectionsDidChange")
 
-    // MARK: - Global state
-
-    /// Every saved connection that exists anywhere, identified by
-    /// `SavedConnection.id`. Reused across workspaces (one record, many
-    /// references).
     private(set) var allConnections: [SavedConnection] = [] {
         didSet { indicesByID = nil }
     }
 
-    // Build once per edit, including bulk migration. As with first(where:),
-    // the first occurrence wins if an old file contains duplicate IDs.
     private var indicesByID: [UUID: Int]?
 
     private func resolve(_ ref: WorkspaceConnectionRef) -> SavedConnection? {
@@ -51,37 +21,22 @@ final class ConnectionStore {
         return allConnections[index]
     }
 
-    // MARK: - Per-workspace state
-
-    /// Folders in each workspace, keyed by workspace ID. Each
-    /// workspace's value is the ordered folder list for that
-    /// workspace.
     private var foldersByWorkspace: [UUID: [ConnectionFolder]] = [:]
 
-    /// Connection refs in each workspace, keyed by workspace ID. The
-    /// order of refs within a workspace defines display order in that
-    /// workspace.
     private var refsByWorkspace: [UUID: [WorkspaceConnectionRef]] = [:]
 
-    // MARK: - Convenience accessors for the active workspace
-
-    /// All folders in the active workspace, in display order (flat).
     var folders: [ConnectionFolder] {
         foldersByWorkspace[activeWorkspaceID()] ?? []
     }
 
-    /// Top-level folders in the active workspace (parentID == nil).
     var topLevelFolders: [ConnectionFolder] {
         folders.filter { $0.parentID == nil }
     }
 
-    /// Direct sub-folders of `parentID` in the active workspace.
     func subFolders(of parentID: UUID) -> [ConnectionFolder] {
         folders.filter { $0.parentID == parentID }
     }
 
-    /// True if `folderID` is an ancestor of `targetID` in `folders`.
-    /// Used to prevent cycles when nesting folders.
     func wouldCreateCycle(moving folderID: UUID, into targetID: UUID?) -> Bool {
         guard let targetID else { return false }
         var current: UUID? = targetID
@@ -93,15 +48,11 @@ final class ConnectionStore {
         return false
     }
 
-    /// Connections in the active workspace, in display order. Used by
-    /// the sidebar and Quick Connect. (Settings can now also surface
-    /// `allConnections` for cross-workspace management.)
     var connections: [SavedConnection] {
         let refs = refsByWorkspace[activeWorkspaceID()] ?? []
         return refs.compactMap(resolve)
     }
 
-    /// Active-workspace connections that aren't placed in any folder.
     var rootConnections: [SavedConnection] {
         let refs = refsByWorkspace[activeWorkspaceID()] ?? []
         return refs
@@ -109,7 +60,6 @@ final class ConnectionStore {
             .compactMap(resolve)
     }
 
-    /// Active-workspace connections placed in the given folder.
     func connections(in folderID: UUID) -> [SavedConnection] {
         let refs = refsByWorkspace[activeWorkspaceID()] ?? []
         return refs
@@ -125,8 +75,6 @@ final class ConnectionStore {
         folders.first(where: { $0.id == id })
     }
 
-    /// Substring filter across name / host / user, scoped to the active
-    /// workspace. Used by Quick Connect.
     func filtered(by query: String) -> [SavedConnection] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let base = connections
@@ -138,11 +86,6 @@ final class ConnectionStore {
         }
     }
 
-    // MARK: - Cross-workspace queries (for Settings UI)
-
-    /// The set of workspace IDs this connection appears in. Computed by
-    /// scanning the per-workspace refs — there's no denormalised list on
-    /// the connection itself so this can never drift out of sync.
     func workspaces(for connectionID: UUID) -> Set<UUID> {
         var out: Set<UUID> = []
         for (wsID, refs) in refsByWorkspace where refs.contains(where: { $0.connectionID == connectionID }) {
@@ -151,15 +94,10 @@ final class ConnectionStore {
         return out
     }
 
-    // MARK: - Mutations
-
-    /// Add a brand-new connection. By default it goes into the active
-    /// workspace at the root; pass `toWorkspaces` to opt the new
-    /// connection into additional workspaces at the same time.
     func add(_ connection: SavedConnection,
              toWorkspaces: Set<UUID>? = nil, activeFolderID: UUID? = nil) {
         var record = connection
-        record.folderID = nil  // legacy field — placement lives in refs
+        record.folderID = nil
         allConnections.append(record)
 
         let active = activeWorkspaceID()
@@ -174,7 +112,6 @@ final class ConnectionStore {
         notify()
     }
 
-    /// A global-only edit preserves all existing placements.
     func update(_ connection: SavedConnection) {
         update(connection, workspaces: workspaces(for: connection.id), activeFolderID: folderID(for: connection.id))
     }
@@ -196,10 +133,6 @@ final class ConnectionStore {
         notify()
     }
 
-    /// Remove a connection from the active workspace. If after the
-    /// removal it isn't a member of any workspace, also delete the
-    /// global record. (Use `removeFromAllWorkspaces` to skip the
-    /// per-workspace nuance and delete everywhere unconditionally.)
     func remove(_ connection: SavedConnection) {
         let activeID = activeWorkspaceID()
         var refs = refsByWorkspace[activeID] ?? []
@@ -214,9 +147,6 @@ final class ConnectionStore {
         notify()
     }
 
-    /// Remove the connection from every workspace it belongs to AND
-    /// from the global list. Used by the Connections settings when the
-    /// user explicitly deletes a connection.
     func removeFromAllWorkspaces(_ connection: SavedConnection) {
         let targets = workspaces(for: connection.id)
         for wsID in targets {
@@ -227,8 +157,6 @@ final class ConnectionStore {
         notify()
     }
 
-    /// Move a connection within the active workspace to `folder` (or
-    /// to the root when nil), placed at `index` within that group.
     func moveConnection(_ connectionID: UUID,
                         toFolder folder: UUID?,
                         at index: Int) {
@@ -238,9 +166,6 @@ final class ConnectionStore {
         var moved = refs.remove(at: currentIdx)
         moved.folderID = folder
 
-        // Translate the per-group index into an absolute index in the
-        // flat refs array. Walk through siblings in the target group
-        // and stop after `index` of them.
         var seen = 0
         var insertion = refs.count
         for (i, r) in refs.enumerated() where r.folderID == folder {
@@ -253,10 +178,6 @@ final class ConnectionStore {
         notify()
     }
 
-    /// Add or remove workspace memberships for a connection so its set
-    /// of workspaces exactly matches `targetIDs`. Adds go in at the
-    /// root of each new workspace; removes drop the ref from each
-    /// removed workspace.
     func setWorkspaces(_ targetIDs: Set<UUID>, for connectionID: UUID) {
         persist(applyMembership(targetIDs, for: connectionID))
         notify()
@@ -279,8 +200,6 @@ final class ConnectionStore {
         }
         return toAdd.union(toRemove)
     }
-
-    // MARK: - Folder mutations (active workspace)
 
     @discardableResult
     func addFolder(name: String, parentID: UUID? = nil) -> ConnectionFolder {
@@ -308,7 +227,6 @@ final class ConnectionStore {
         let wsID = activeWorkspaceID()
         let newParent = foldersByWorkspace[wsID]?.first(where: { $0.id == folderID })?.parentID
         if var folders = foldersByWorkspace[wsID] {
-            // Re-parent direct sub-folders to the deleted folder's parent.
             for i in folders.indices where folders[i].parentID == folderID {
                 folders[i].parentID = newParent
             }
@@ -316,7 +234,6 @@ final class ConnectionStore {
             foldersByWorkspace[wsID] = folders
         }
         if var refs = refsByWorkspace[wsID] {
-            // Move connections in this folder up to the parent (or root).
             for i in refs.indices where refs[i].folderID == folderID {
                 refs[i].folderID = newParent
             }
@@ -330,11 +247,9 @@ final class ConnectionStore {
         let wsID = activeWorkspaceID()
         guard var folders = foldersByWorkspace[wsID],
               let currentIdx = folders.firstIndex(where: { $0.id == folderID }) else { return }
-        // Refuse to create a cycle (e.g. dragging a folder into its own sub-folder).
         if wouldCreateCycle(moving: folderID, into: parentID) { return }
         var folder = folders.remove(at: currentIdx)
         folder.parentID = parentID
-        // Find insertion point among siblings with the new parentID.
         var seen = 0
         var insertion = folders.count
         for (i, f) in folders.enumerated() where f.parentID == parentID {
@@ -347,21 +262,16 @@ final class ConnectionStore {
         notify()
     }
 
-    // MARK: - Init
-
     private let directory: URL?
     private let activeWorkspaceID: () -> UUID
     private var protectedFiles: Set<URL> = []
 
-    // Includes unmigrated legacy workspaces and any edits awaiting a retry.
     private var pendingWorkspaces: Set<UUID> = []
     private enum GlobalSave { case migration, edit }
     private var pendingGlobalSave: GlobalSave?
     private var backups: [URL: URL] = [:]
     private var currentFailure: (path: String, backup: URL?)?
 
-    // Migration can fail before the first terminal window opens. Deliver
-    // the first unresolved failure when the app is ready to present it.
     var onSaveFailure: ((String, URL?) -> Void)? {
         didSet {
             if oldValue == nil, let currentFailure {
@@ -398,10 +308,6 @@ final class ConnectionStore {
     }
 
     @objc private func activeWorkspaceDidSwitch(_ note: Notification) {
-        // The active workspace's data is already in memory — switching
-        // just changes which slice the `connections` / `folders`
-        // getters return. Fire the change notification so views
-        // refresh.
         notify()
     }
 
@@ -410,10 +316,6 @@ final class ConnectionStore {
     }
 
     func syncWorkspaces(_ known: Set<UUID>) {
-        // A workspace was added or removed. If added, prepare empty
-        // refs/folders so saves don't no-op. If removed, drop its
-        // data (the workspace's folder on disk was already cleaned up
-        // by `WorkspaceStore`).
         for wsID in known where refsByWorkspace[wsID] == nil {
             refsByWorkspace[wsID] = []
             foldersByWorkspace[wsID] = []
@@ -427,10 +329,6 @@ final class ConnectionStore {
         notify()
     }
 
-    // MARK: - Load / save
-
-    // A missing file is normal. Keep unreadable and unknown formats intact
-    // at startup and preserve a copy before an explicit edit replaces one.
     private func read(_ url: URL) -> Data? {
         do {
             return try PrivateStorage.read(url)
@@ -498,8 +396,6 @@ final class ConnectionStore {
         flushPending()
     }
 
-    /// Keep records and refs pending together, including the intent of an
-    /// explicit edit if the first attempt to replace a protected file failed.
     func flushPending() {
         if let pendingGlobalSave {
             guard saveGlobal(pendingGlobalSave) else { return }
@@ -521,8 +417,6 @@ final class ConnectionStore {
         guard let url = globalURL() else { return deferSave(nil, "No Application Support directory") }
         var records = allConnections
         if reason == .migration, protectedFiles.contains(url) {
-            // A migration cannot replace an unknown format. If the user
-            // repaired the file, merge it with the same precedence as loadAll.
             do {
                 let data = try Data(contentsOf: url)
                 let file = try JSONDecoder().decode(GlobalConnectionsFile.self, from: data)
@@ -530,7 +424,6 @@ final class ConnectionStore {
                 let known = Set(file.connections.map(\.id))
                 records = file.connections + records.filter { !known.contains($0.id) }
             } catch CocoaError.fileReadNoSuchFile {
-                // The user removed the protected file. Migration can proceed.
             } catch {
                 return deferSave(url, error.localizedDescription)
             }
@@ -555,8 +448,6 @@ final class ConnectionStore {
         NotificationCenter.default.post(name: Self.changedNotification, object: self)
     }
 
-    // MARK: - File shapes
-
     private struct GlobalConnectionsFile: Codable {
         var version: Int
         var connections: [SavedConnection]
@@ -568,14 +459,11 @@ final class ConnectionStore {
         var refs: [WorkspaceConnectionRef]
     }
 
-    /// v2 shape — pre-cross-workspace. Read once during migration.
     private struct WorkspaceConnectionsFileV2: Codable {
         var version: Int
         var folders: [ConnectionFolder]
         var connections: [SavedConnection]
     }
-
-    // MARK: - Paths
 
     private func globalURL() -> URL? {
         directory?.appendingPathComponent("connections.json")
@@ -587,8 +475,6 @@ final class ConnectionStore {
         return dir.appendingPathComponent("connections.json")
     }
 
-    // Atomic writes replace the last path component. Follow even dangling
-    // links, which resolvingSymlinksInPath() can leave unresolved.
     private func writeTarget(_ url: URL) throws -> (url: URL, exists: Bool) {
         let fm = FileManager.default
         var target = url.resolvingSymlinksInPath()
@@ -604,7 +490,6 @@ final class ConnectionStore {
                 return (target, true)
             case .typeSymbolicLink:
                 let path = try fm.destinationOfSymbolicLink(atPath: target.path)
-                // Resolve the directory before ".." can discard a symlinked component.
                 let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
                 target = URL(fileURLWithPath: path, relativeTo: parent).absoluteURL
             default:
@@ -614,8 +499,6 @@ final class ConnectionStore {
         throw POSIXError(.ELOOP)
     }
 
-    // Atomic replacement can fail after a successful copy. Reuse it on
-    // retries unless the original or the backup has changed.
     private func backupIfNeeded(_ target: URL) throws -> URL {
         let fm = FileManager.default
         if let backup = backups[target], fm.contentsEqual(atPath: target.path, andPath: backup.path) {

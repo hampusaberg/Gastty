@@ -11,7 +11,6 @@ func tabButton(_ symbol: String, _ label: String, target: AnyObject?, action: Se
     return button
 }
 
-/// Only the expanded rail owns section controls and observes shortcut edits.
 @MainActor
 final class TabSidebar: NSObject {
     private let title = NSTextField(labelWithString: "Tabs")
@@ -46,8 +45,6 @@ final class TabSidebar: NSObject {
         refresh()
     }
 
-    // Resolve the current menu item at click time. A rebind replaces the
-    // main menu, and SwiftUI may proxy the application delegate.
     @objc private func invoke(_ sender: NSButton) {
         guard let id = sender.identifier, let main = NSApp.mainMenu else { return }
         for case let menu? in main.items.map(\.submenu) {

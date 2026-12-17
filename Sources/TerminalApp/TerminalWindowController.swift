@@ -1,13 +1,7 @@
 import AppKit
 import GhosttyKit
 
-/// One NSWindow + multiple sessions (tabs).
-///
-/// We dropped native `NSWindow` tab groups in favor of a custom tab bar
-/// (see `TabBarView`) so we can offer double-click-to-rename, per-tab close
-/// buttons, and a custom right-click menu.
 final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabBarDelegate {
-
     private let runtime: GhosttyRuntime
     let tabBar = TabBarView()
     private let root = NSView()
@@ -30,9 +24,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private var activeSurfaceConstraints: [NSLayoutConstraint] = []
     private let restoreState: PersistedWindowState?
 
-    /// Initialize and (by default) open one fresh session. Pass `restoring:`
-    /// to rebuild a saved window from `PersistedWindowState` instead — the
-    /// auto-opened first session is skipped.
     init(runtime: GhosttyRuntime, restoring state: PersistedWindowState? = nil, panel: QuickTerminalPanel? = nil) {
         self.runtime = runtime
         runtime.applyAppearance(NSApp.effectiveAppearance)
@@ -50,19 +41,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             window.titlebarSeparatorStyle = .none
             window.center()
         }
-        window.tabbingMode = .disallowed       // we own tabs now
-        window.titleVisibility = .hidden       // hide title text; chrome stays
-        // Make the title bar background blend with the content beneath it —
-        // the visual effect view + the tab bar — so the top of the window
-        // reads as one continuous strip instead of three distinct bands.
+        window.tabbingMode = .disallowed
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
 
         root.frame = window.contentView?.bounds ?? window.frame
         root.autoresizingMask = [.width, .height]
         if panel != nil {
-            // Reserve a strip outside the shared layout so the resize grip
-            // never covers the terminal, Connections or the sidebar footer.
             let content = NSView(frame: root.frame)
             let grip = QuickTerminalGrip(frame: NSRect(x: 0, y: 0, width: content.bounds.width, height: 9))
             grip.autoresizingMask = [.width, .maxYMargin]
@@ -83,7 +69,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         backgroundEffect.state = .inactive
         backgroundEffect.isHidden = true
         if let content = window.contentView, content !== root {
-            // Quick Terminal: blur behind the resize grip too.
             backgroundEffect.frame = content.bounds
             content.addSubview(backgroundEffect, positioned: .below, relativeTo: nil)
         } else {
@@ -91,7 +76,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             root.addSubview(backgroundEffect)
         }
 
-        // The split tree stays attached here across all chrome changes.
         surfaceContainer.wantsLayer = true
         surfaceContainer.frame = root.bounds
         root.addSubview(surfaceContainer)
@@ -108,7 +92,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         root.addSubview(chromeSeparator)
         applySettings(SettingsStore.shared.settings)
 
-        // A fully covered window may never receive an occlusion or key notification.
         let fallback = DispatchWorkItem { [weak self] in self?.syncSurfacePresentation() }
         initialPresentationFallback = fallback
 
@@ -126,7 +109,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             if let restored = selected ?? tabBar.sessions.first {
                 tabBar.setActive(session: restored)
             } else {
-                addNewSession()  // safety: never end up with an empty window
+                addNewSession()
             }
         } else {
             addNewSession()
@@ -136,15 +119,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// Restore in saved order without making each background window key.
     func present(_ sender: Any?, over backgroundWindows: [TerminalWindowController] = []) {
         for controller in backgroundWindows { controller.window?.orderFront(nil) }
         window?.makeKeyAndOrderFront(sender)
         for controller in backgroundWindows { controller.syncAfterOrdering() }
         syncAfterOrdering()
     }
-
-    // MARK: - Sessions
 
     func openConnection(_ connection: SavedConnection, replacing host: SurfaceHostView? = nil, inSplit: Bool = false) {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
@@ -185,8 +165,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         session.owner = self
         session.tabColor = tabColor
         tabBar.add(session: session, activate: true)
-        // setActive (inside tabBar.add) routes through TabBarDelegate, which
-        // installs the surface view for us — no manual install needed here.
         return session
     }
 
@@ -205,9 +183,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         }
     }
 
-    /// ⌘W behavior: if the active session has more than one pane, close
-    /// only the focused pane and re-render. Otherwise close the whole tab
-    /// (and the window if it was the last tab).
     func closeActivePaneOrTab() {
         guard let active = tabBar.activeSession else { return }
         if active.rootNode.allLeaves().count > 1 {
@@ -224,15 +199,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         }
     }
 
-    /// Show the "running process" sheet over the active window if any
-    /// surface in `scope` reports a live child PID, and only call
-    /// `proceed` on confirm. When nothing's running we skip straight
-    /// to `proceed`, so close-when-idle still feels instant.
-    ///
-    /// libghostty's `ghostty_surface_needs_confirm_quit` returns true
-    /// when the surface has a child process that isn't the user's
-    /// login shell — i.e. SSH, vim, claude, anything they'd hate to
-    /// lose to a stray ⌘W.
     private func confirmCloseIfRunning(
         scope: [SurfaceHostView],
         messageText: String,
@@ -276,10 +242,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func activateLastTab() { tabBar.activate(index: tabBar.count - 1) }
     var sessionCount: Int { tabBar.count }
 
-    // MARK: - Live layout
-
-    /// Preview on one window. Persist both choices through SettingsStore to
-    /// apply them to all windows. Hidden windows catch up on becoming visible.
     func applyLayout(_ layout: LayoutPreference, density: SidebarRowDensity) {
         if preference != layout { railCollapsed = false }
         preference = layout
@@ -321,8 +283,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         return panel
     }
 
-    /// The root owns manually positioned siblings. Only the single final
-    /// container frame reaches the split tree, preserving focus and scrollback.
     private func updateWindowLayout() {
         guard let window, !window.isMiniaturized, window.occlusionState.contains(.visible) else { return }
         let layout = TerminalLayout(size: root.bounds.size, preference: preference, collapsed: railCollapsed,
@@ -422,8 +382,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         updateWindowLayout()
     }
 
-    // MARK: - TabBarDelegate
-
     func tabBar(_ bar: TabBarView, didActivate session: Session) {
         if window?.isKeyWindow == true && SecureKeyboard.shared.hasKeyboardFocus { session.setAttention(false) }
         for other in bar.sessions where other !== session && other.broadcasting { other.broadcasting = false }
@@ -454,11 +412,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         addNewSession()
     }
 
-    // MARK: - Surface plumbing
-
     private func installSurfaceView(for session: Session) {
-        // AppKit resigns the responder during reparenting. Forward only the final
-        // state so a transient focus loss cannot cancel libghostty's cursor timer.
         let incoming = session.rootNode.allLeaves()
         let detached = installedSurfaces.subtracting(incoming)
         let affected = Array(detached) + incoming
@@ -469,7 +423,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         defer {
             installedSurfaces = Set(incoming)
             for host in affected {
-                // A tab can be replaced before the window appears (Quick Connect).
                 host.defersPresentation = initialPresentationFallback != nil && installedSurfaces.contains(host)
                 host.syncPresentation()
             }
@@ -491,14 +444,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         window?.makeFirstResponder(session.activeSurface)
     }
 
-    /// Refresh the rendered tree (e.g. after a split mutation) without
-    /// touching tab state or focus selection.
     func refreshActiveSessionTree() {
         guard let active = tabBar.activeSession else { return }
         installSurfaceView(for: active)
     }
-
-    // MARK: - Search
 
     func showSearchBar(for host: SurfaceHostView) {
         guard host.window === window, host.session === tabBar.activeSession else { return }
@@ -507,8 +456,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func hideSearchBar(matchingSurface host: SurfaceHostView? = nil) {
-        // If a surface is supplied, only dismiss if the bar is targeting
-        // that surface (avoids dismissing while user is searching another tab).
         if let host, searchBar.surface !== host { return }
         searchBar.dismiss()
     }
@@ -521,8 +468,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         if let selected { searchBar.selected = selected }
     }
 
-    /// Called after `session.title` changes so the tab UI + window title
-    /// stay in sync with whatever the shell set.
     func refreshSessionTitle(_ session: Session) {
         tabBar.refreshTitle(for: session)
         if tabBar.activeSession?.id == session.id {
@@ -530,13 +475,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         }
     }
 
-    /// Called by the runtime when a surface signals close (process exited or
-    /// user-triggered close). Remove the leaf; if the session is now empty,
-    /// close the tab.
     func handleSurfaceClose(_ host: SurfaceHostView) {
         guard let session = host.session,
               tabBar.sessions.contains(where: { $0 === session }) else { return }
-        // Panes behind zoom stay in their detached split views, so check the window.
         let wasHidden = host.window == nil
         host.prepareForClose()
         let empty = session.remove(surface: host)
@@ -544,7 +485,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             tabBar.remove(session: session)
             if tabBar.isEmpty { window?.performClose(nil) }
         } else if tabBar.activeSession === session {
-            // Removing a hidden sibling leaves the zoomed view and Find editor intact.
             if wasHidden {
                 installedSurfaces.remove(host)
             } else {
@@ -553,25 +493,16 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         }
     }
 
-    // MARK: - Settings application
-
-    /// Apply settings to the window chrome (transparency, blur, theme color).
-    /// The libghostty surface itself receives its own config update via
-    /// `reloadConfig` on the runtime.
     func applySettings(_ settings: AppSettings) {
         guard let window else { return }
         applyLayout(settings.tabLayout, density: settings.sidebarRowDensity)
         let themeBg = currentThemeBackground()
         let chromeColor = themeBg.withAlphaComponent(CGFloat(settings.backgroundOpacity))
 
-        // WindowServer can only occlude windows behind opaque content.
         window.isOpaque = settings.backgroundOpacity >= 1 && settings.blurLevel == .off
         window.backgroundColor = chromeColor
         window.hasShadow = true
 
-        // Light themes get the `aqua` appearance so the traffic lights and
-        // window text use dark glyphs; dark themes get `darkAqua` for the
-        // standard light glyphs.
         window.appearance = NSAppearance(named: isLight(themeBg) ? .aqua : .darkAqua)
 
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -582,18 +513,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             searchBar.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.85).cgColor
         }
 
-        // Blur: 4 discrete materials. NSVisualEffectView doesn't expose a
-        // numeric blur radius, so a slider was fake — these are the actual
-        // levels the API gives us. Ranked lightest → heaviest based on
-        // perceptual obstruction.
         switch settings.blurLevel {
         case .off:
             backgroundEffect.isHidden = true
             backgroundEffect.state = .inactive
         case .light:
-            // `.headerView` is one of the most translucent materials Apple
-            // exposes — minimal tint, only a subtle blur halo. Used to feel
-            // closer to "Off" than to "Medium".
             backgroundEffect.isHidden = false
             backgroundEffect.state = .active
             backgroundEffect.material = .headerView
@@ -608,8 +532,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         }
     }
 
-    /// Read the active theme's background color from libghostty's config.
-    /// Falls back to a neutral system color if libghostty can't tell us.
     private func currentThemeBackground() -> NSColor {
         guard let bg = runtime.background else { return NSColor.controlBackgroundColor }
         return NSColor(
@@ -622,12 +544,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     private func isLight(_ color: NSColor) -> Bool {
         guard let rgb = color.usingColorSpace(.sRGB) else { return false }
-        // Standard relative-luminance formula (Rec. 601 weights).
         let l = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent
         return l > 0.55
     }
-
-    // MARK: - NSWindowDelegate
 
     func windowDidResize(_ notification: Notification) { updateWindowLayout() }
     func windowDidEnterFullScreen(_ notification: Notification) { tabBar.needsLayout = true }
@@ -637,7 +556,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         installedSurfaces.forEach { $0.syncDisplay() }
     }
 
-    // AppKit also changes occlusion when minimizing, hiding or ordering out.
     func windowDidChangeOcclusionState(_ notification: Notification) {
         syncSurfacePresentation()
     }
@@ -655,8 +573,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        // Closing the last tab has already confirmed its panes. Workspace
-        // changes and a confirmed window close use close() directly.
         guard !tabBar.isEmpty else { return true }
         guard sender.attachedSheet == nil else { return false }
         guard hasRunningProcesses else { return true }
@@ -676,7 +592,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func windowWillClose(_ notification: Notification) {
         tabBar.commitRename()
         stopSSHServices()
-        // AppKit can still report a key window and a live first responder here.
         for session in tabBar.sessions {
             session.rootNode.allLeaves().forEach { $0.prepareForClose() }
         }
@@ -688,9 +603,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     private func syncAfterOrdering() {
-        // AppKit can still report empty occlusion at didBecomeKey and even
-        // after makeKeyAndOrderFront returns. Wait for the first occlusion
-        // update in that case, or the fallback if the window stays covered.
         if initialPresentationFallback == nil || window?.occlusionState.contains(.visible) == true {
             syncSurfacePresentation()
         }
@@ -706,8 +618,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         installedSurfaces.forEach { $0.syncPresentation() }
     }
 
-    /// Restore the responder after wake without taking focus from Find or
-    /// inline tab renaming. A non-key window can still have a first responder.
     func refreshSurfaceFocus() {
         if let window, window.isKeyWindow, let active = tabBar.activeSession,
            (window.firstResponder as? NSTextView)?.isFieldEditor != true,

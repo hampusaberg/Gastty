@@ -78,7 +78,6 @@ extension KeyDevice {
             guard type == .aes192 || type == .tripleDES else { throw YubiKeyProvider.changed }
             let random = Data((0..<24).map { _ in UInt8.random(in: 0...255) })
             let protected = Data([0x88, 26, 0x89, 24]) + random
-            // Store and read back recovery data before rotating the factory key.
             try Task.checkCancellation()
             try await session.putObject(protected, objectId: PIV.ObjectId.pivmanProtected)
             guard try await session.object(PIV.ObjectId.pivmanProtected) == protected else { throw YubiKeyProvider.changed }
@@ -133,8 +132,6 @@ extension KeyDevice {
         guard key.enrollment == request.type else { throw YubiKeyProvider.changed }
         try Task.checkCancellation()
         let certificate = try await request.type.certificate(key: key) { data in
-            // PIN Always requires VERIFY immediately before signing. Use only the
-            // PIN already accepted during setup and never retry a rejected PIN.
             if request.policy.requiresPerSignaturePIN { try await card.checkPIN(pin) }
             return try await card.signature(data, slot, request.type)
         }

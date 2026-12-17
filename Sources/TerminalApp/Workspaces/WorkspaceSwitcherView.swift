@@ -1,13 +1,6 @@
 import AppKit
 
-/// Compact pill button shown at the trailing edge of the tab bar.
-/// Displays the active workspace's SF Symbol + name (truncated) + a
-/// down-chevron. Click pops up an `NSMenu` listing all workspaces
-/// (current one checked) plus a "+ New Workspace…" item that opens
-/// the editor sheet.
 final class WorkspaceSwitcherView: NSButton {
-
-    /// Owning window, used to anchor the New Workspace sheet.
     weak var ownerWindow: NSWindow?
     var onSizeChange: (() -> Void)?
 
@@ -21,11 +14,6 @@ final class WorkspaceSwitcherView: NSButton {
         font = .systemFont(ofSize: 11, weight: .medium)
         target = self
         action = #selector(showMenu(_:))
-        // Stop autolayout from stretching the pill to fill the empty
-        // space between the rightmost tab and the trailing edge of the
-        // tab bar. Default NSButton hugging is `.defaultLow`, which lets
-        // the bezel grow to absorb extra horizontal slack. Pinning it
-        // to `.required` keeps the pill at its intrinsic content size.
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -51,9 +39,6 @@ final class WorkspaceSwitcherView: NSButton {
 
     @objc private func refresh() {
         let active = WorkspaceStore.shared.active
-        // Truncate names visually — keeping the button compact in the
-        // tab bar matters more than showing the full name. The menu
-        // shows the full name on click anyway.
         let display = Self.truncate(active.name, max: 12)
         title = "  \(display)  ⌄"
         let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
@@ -91,12 +76,6 @@ final class WorkspaceSwitcherView: NSButton {
                                 accessibilityDescription: "New workspace")
         menu.addItem(newItem)
 
-        // Rename / change icon is available for ANY workspace including
-        // the protected Default — the user might have started with
-        // "Default" and now wants to call it "Personal" with a
-        // different icon. Delete is still gated to non-Default since
-        // we need at least one workspace to always exist and the
-        // first-created one is conceptually the "home" workspace.
         let renameItem = NSMenuItem(title: "Rename Current Workspace…",
                                     action: #selector(renameActive(_:)),
                                     keyEquivalent: "")
@@ -111,7 +90,6 @@ final class WorkspaceSwitcherView: NSButton {
             menu.addItem(deleteItem)
         }
 
-        // Show the menu anchored to the button so it appears beneath it.
         menu.popUp(positioning: nil,
                    at: NSPoint(x: 0, y: bounds.height),
                    in: self)
@@ -152,8 +130,6 @@ final class WorkspaceSwitcherView: NSButton {
             WorkspaceStore.shared.remove(current.id)
         }
     }
-
-    // MARK: - Helpers
 
     private static func truncate(_ s: String, max: Int) -> String {
         s.count <= max ? s : String(s.prefix(max - 1)) + "…"

@@ -31,7 +31,6 @@ struct CardSlot: Identifiable {
     var key: SSHPublicKey? { publicKey.flatMap(SSHPublicKey.init) }
     var selector: String? {
         guard case .rsa(let rsa) = publicKey else { return nil }
-        // CTK uses the SHA-1 public key application label for selection only.
         return Insecure.SHA1.hash(data: rsa.pkcs1).map { String(format: "%02X", $0) }.joined()
     }
     var algorithm: String {
@@ -121,7 +120,6 @@ struct SSHAvailability {
 struct YubiKeyProvider: SecurityKeyProvider {
     static let changed = KeyFailure("The device or its security settings changed. Refresh before continuing.")
 
-    // Always check the serial on the same live transport used for the operation.
     private func scan(serial: String? = nil, fido: Bool,
                       visit: (inout KeyDevice, PIVSession?, CTAP2.Session?) async throws -> Void) async throws -> [KeyDevice] {
         var devices = [KeyDevice]()

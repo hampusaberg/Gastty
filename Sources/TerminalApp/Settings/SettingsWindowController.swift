@@ -1,17 +1,11 @@
 import AppKit
 
-/// The Appearance pane writes through SettingsStore and the Keyboard
-/// pane uses ShortcutRegistry. Both take effect immediately.
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-
     private let fontFamilyField = NSTextField()
     private let fontSizeStepper = NSStepper()
     private let fontSizeField = NSTextField()
     private let cursorPopup = NSPopUpButton()
     private let tabView = NSTabView()
-    /// Button showing the current theme name; clicking opens the
-    /// searchable `ThemeBrowserController` sheet for picking any of the
-    /// 512 bundled themes.
     private let themeButton = NSButton()
     private let lightButton = NSButton()
     private let darkButton = NSButton()
@@ -47,8 +41,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    // MARK: - Layout
 
     private func buildTabbedLayout() {
         guard let content = window?.contentView else { return }
@@ -101,13 +93,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             grid.addRow(with: [NSTextField(labelWithString: label + ":"), control])
         }
 
-        // Font family
         fontFamilyField.placeholderString = "default"
         fontFamilyField.target = self
         fontFamilyField.action = #selector(fontFamilyChanged(_:))
         grid.addRow(with: [NSTextField(labelWithString: "Font family:"), fontFamilyField])
 
-        // Font size
         fontSizeStepper.minValue = 8
         fontSizeStepper.maxValue = 32
         fontSizeStepper.increment = 1
@@ -121,7 +111,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         sizeRow.spacing = 4
         grid.addRow(with: [NSTextField(labelWithString: "Font size:"), sizeRow])
 
-        // Cursor
         cursorPopup.target = self
         cursorPopup.action = #selector(cursorChanged(_:))
         for style in AppSettings.CursorStyle.allCases {
@@ -151,8 +140,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hint.textColor = .secondaryLabelColor
         grid.addRow(with: [NSGridCell.emptyContentView, hint])
 
-        // Opacity — extended down to 20% so the user can really see through
-        // when they want to. Lower than that and the text is hard to read.
         opacitySlider.minValue = 0.2
         opacitySlider.maxValue = 1.0
         opacitySlider.numberOfTickMarks = 9
@@ -167,8 +154,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         opacitySlider.widthAnchor.constraint(equalToConstant: 280).isActive = true
         grid.addRow(with: [NSTextField(labelWithString: "Opacity:"), opacityRow])
 
-        // Blur — discrete segmented buttons. NSVisualEffectView only exposes
-        // a handful of materials, so a continuous slider was a fake range.
         blurSegments.target = self
         blurSegments.action = #selector(blurChanged(_:))
         blurSegments.segmentDistribution = .fillEqually
@@ -238,13 +223,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         default: return .off
         }
     }
-
-    // The curated short-list of themes that used to live here is gone —
-    // the searchable `ThemeBrowserController` now backs the theme picker
-    // and surfaces all 512 bundled themes. `ThemeRepository` handles
-    // enumeration + per-theme colour parsing.
-
-    // MARK: - Actions
 
     @objc private func fontFamilyChanged(_ sender: Any?) {
         SettingsStore.shared.update { $0.fontFamily = fontFamilyField.stringValue }

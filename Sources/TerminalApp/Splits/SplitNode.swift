@@ -1,17 +1,9 @@
 import AppKit
 
-/// Binary tree of terminal surfaces inside a single session (tab).
-///
-/// A leaf wraps one `SurfaceHostView`. A split wraps two children plus a
-/// direction. Rendering produces an NSView tree where leaves are the real
-/// surface views and inner nodes are `HalfSplitView`s (a custom split
-/// view).
 @MainActor
 final class SplitNode {
     enum Kind {
         case leaf(SurfaceHostView)
-        /// `direction == .horizontal` means children sit side-by-side
-        /// (vertical divider). `.vertical` means stacked top/bottom.
         case split(direction: NSUserInterfaceLayoutOrientation,
                    first: SplitNode,
                    second: SplitNode)
@@ -20,11 +12,6 @@ final class SplitNode {
     var kind: Kind
     weak var parent: SplitNode?
 
-    /// Position of the divider as a fraction of the split's primary axis,
-    /// in the range (0.0, 1.0). Only meaningful when `kind` is `.split`.
-    /// Captured from the live `HalfSplitView` whenever the user drags, so
-    /// switching tabs (which triggers a fresh `render()`) restores the
-    /// user's chosen ratio instead of resetting to 50/50.
     var dividerRatio: Double = 0.5
 
     init(_ kind: Kind) {
@@ -49,8 +36,6 @@ final class SplitNode {
         return nil
     }
 
-    /// All surfaces in the tree, in in-order traversal — used by ⌘[ / ⌘]
-    /// previous/next navigation.
     func allLeaves() -> [SurfaceHostView] {
         switch kind {
         case .leaf(let s): return [s]
@@ -58,7 +43,6 @@ final class SplitNode {
         }
     }
 
-    /// Find the node whose .leaf is `surface`.
     func nodeContaining(_ surface: SurfaceHostView) -> SplitNode? {
         switch kind {
         case .leaf(let s):
@@ -68,8 +52,6 @@ final class SplitNode {
         }
     }
 
-    /// Adjacent panes along the same axis get equal space. A perpendicular
-    /// subtree occupies one slot on the parent axis.
     @discardableResult
     func equalize(along parentAxis: NSUserInterfaceLayoutOrientation? = nil) -> Int {
         guard case let .split(axis, first, second) = kind else { return 1 }
@@ -79,7 +61,6 @@ final class SplitNode {
         return axis == parentAxis ? a + b : 1
     }
 
-    /// Zoom only changes the rendered root. Persistence always traverses self.
     func displayedRoot(zooming pane: SurfaceHostView?) -> SplitNode {
         guard let pane, let leaf = nodeContaining(pane) else { return self }
         return leaf
@@ -94,8 +75,6 @@ final class SplitNode {
             let split = HalfSplitView()
             split.isVertical = (direction == .horizontal)
             split.targetRatio = dividerRatio
-            // Capture user drags back into the model so tab-switch /
-            // session-restore preserve the position.
             split.onRatioChanged = { [weak self] ratio in
                 self?.dividerRatio = ratio
             }
@@ -104,12 +83,6 @@ final class SplitNode {
         }
     }
 
-    // MARK: - Mutations
-
-    /// Replace this leaf with a binary split. The current surface becomes one
-    /// child; `newSurface` becomes the other. `placeNewAfter` controls
-    /// whether the new surface sits to the right/below (true) or
-    /// left/above (false) of the existing one.
     func splitLeaf(direction: NSUserInterfaceLayoutOrientation,
                    newSurface: SurfaceHostView,
                    placeNewAfter: Bool) {
@@ -124,16 +97,11 @@ final class SplitNode {
         kind = newKind
     }
 
-    /// Collapse a leaf out of the tree. Returns the new root of the tree
-    /// (the caller swaps it in if it's different from `self`).
     static func remove(_ leaf: SurfaceHostView, from root: SplitNode) -> SplitNode? {
         guard let node = root.nodeContaining(leaf) else { return root }
-        // node is a leaf.
         guard let parent = node.parent else {
-            // root was a single leaf — closing it means the session is empty.
             return nil
         }
-        // The sibling replaces the parent in the grandparent (or becomes root).
         guard case let .split(_, a, b) = parent.kind else { return root }
         let sibling = (a === node) ? b : a
         if let grand = parent.parent {
@@ -144,7 +112,6 @@ final class SplitNode {
             grand.kind = .split(direction: dir, first: newFirst, second: newSecond)
             return root
         } else {
-            // Parent IS the root. Sibling becomes the new root.
             sibling.parent = nil
             return sibling
         }

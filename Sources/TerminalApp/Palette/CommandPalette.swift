@@ -129,8 +129,6 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
         let host = pane
         pane = nil
         let owner = parent
-        // Restore the responder chain while the palette is still attached.
-        // Ordering it out first can make an unrelated regular window key.
         if restore, let owner, owner.isVisible, let host, host.window === owner, !host.closing {
             owner.makeKeyAndOrderFront(nil)
             owner.makeFirstResponder(host)
@@ -183,8 +181,6 @@ final class CommandPalette: NSPanel, NSSearchFieldDelegate, NSTableViewDelegate,
         }
     }
 
-    // A held Return must not execute a newly inserted snippet. Eat repeats
-    // and the matching release even after the pane becomes key again.
     private func consumeThroughRelease(_ code: UInt16) {
         if let releaseMonitor { NSEvent.removeMonitor(releaseMonitor) }
         releaseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyUp, .keyDown]) { [weak self] event in

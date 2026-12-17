@@ -1,15 +1,8 @@
 import AppKit
 
-/// Manage saved SSH connections: list, add, edit, delete, organize into
-/// folders, and reorder.
-///
-/// The view is an outline showing folders at the top level (with their
-/// connections as children) followed by root-level connections. Rows can
-/// be dragged to reorder or to move a connection into / out of a folder.
 final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
                                           NSOutlineViewDataSource, NSOutlineViewDelegate,
                                           NSMenuDelegate {
-
     private let outline = NSOutlineView()
     private let scrollView = NSScrollView()
     private let toolbar = NSView()
@@ -19,8 +12,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     private let removeButton = NSButton()
     private let credentialsButton = NSButton()
     private var credentialsWindowController: CredentialsWindowController?
-    /// Switches between "show only this workspace" (folder hierarchy)
-    /// and "show every connection across every workspace" (flat list).
     private let modeSegments = NSSegmentedControl(
         labels: ["This Workspace", "All Connections"],
         trackingMode: .selectOne,
@@ -32,13 +23,8 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     }
     private var displayMode: DisplayMode = .thisWorkspace
 
-    /// In `.allConnections` mode, the flat list shown by the outline.
-    /// Empty in `.thisWorkspace` mode (the outline reads `folders` +
-    /// `rootConnections` instead).
     private var allConnections: [SavedConnection] = []
 
-    /// Pasteboard type used while dragging rows around inside the outline.
-    /// Carries `connection:<uuid>` or `folder:<uuid>` as a UTF-8 string.
     private static let dragPasteboardType = NSPasteboard.PasteboardType("com.hampusaberg.Gastty.connection-row")
 
     private enum Row {
@@ -78,8 +64,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
-    // MARK: - Layout
-
     private func layoutContents() {
         guard let content = window?.contentView else { return }
 
@@ -107,16 +91,10 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         let portCol = NSTableColumn(identifier: .init("port"))
         portCol.title = "Port"; portCol.width = 50
         outline.addTableColumn(portCol)
-        // Workspaces column shows small SF Symbol badges for every
-        // workspace this connection belongs to — useful in both modes,
-        // but especially in "All Connections" where it's the primary
-        // way to see "where does this live?".
         let workspacesCol = NSTableColumn(identifier: .init("workspaces"))
         workspacesCol.title = "Workspaces"; workspacesCol.width = 110
         outline.addTableColumn(workspacesCol)
 
-        // Mode segmented control sits above the outline. Defaults to
-        // "This Workspace" so existing users land on the familiar view.
         modeSegments.translatesAutoresizingMaskIntoConstraints = false
         modeSegments.selectedSegment = displayMode.rawValue
         modeSegments.target = self
@@ -182,7 +160,7 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     @objc private func refresh() {
         let store = ConnectionStore.shared
         if displayMode == .thisWorkspace {
-            folders = store.folders          // ALL folders — used for cache pruning
+            folders = store.folders
             rootConnections = store.rootConnections
             allConnections = []
         } else {
@@ -192,10 +170,8 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
                 $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
             }
         }
-        // Clear cache so stale/renamed/empty-name stubs don't persist between reloads.
         folderItems = [:]
         outline.reloadData()
-        // Expand top-level folders; expandChildren: true handles sub-folders recursively.
         for folder in store.topLevelFolders {
             outline.expandItem(folderItem(for: folder.id), expandChildren: true)
         }
@@ -204,9 +180,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     @objc private func modeChanged(_ sender: NSSegmentedControl) {
         guard let newMode = DisplayMode(rawValue: sender.selectedSegment) else { return }
         displayMode = newMode
-        // Folder operations don't apply when viewing the global list,
-        // since folders are per-workspace. Disable the New Folder
-        // button so it's clear that's intentional.
         addFolderButton.isEnabled = (newMode == .thisWorkspace)
         refresh()
     }
@@ -218,8 +191,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         folderItems[folderID] = item
         return item
     }
-
-    // MARK: - Actions
 
     @objc private func add(_ sender: Any?) {
         guard let window else { return }
@@ -294,9 +265,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         switch item.row {
         case .connection(let conn):
             if displayMode == .allConnections {
-                // Global view → delete the connection from every
-                // workspace it's in and from the global list. This is
-                // the destructive "wipe this connection" path.
                 alert.messageText = "Delete \(conn.displayName) everywhere?"
                 let inWorkspaces = ConnectionStore.shared.workspaces(for: conn.id).count
                 alert.informativeText = inWorkspaces > 1
@@ -306,9 +274,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
                     ConnectionStore.shared.removeFromAllWorkspaces(conn)
                 }
             } else {
-                // Workspace view → remove just from THIS workspace.
-                // If it isn't in any other workspaces, the global
-                // record also goes (handled inside the store).
                 alert.messageText = "Remove \(conn.displayName) from this workspace?"
                 let inOthers = ConnectionStore.shared.workspaces(for: conn.id)
                     .subtracting([WorkspaceStore.shared.activeID])
@@ -331,8 +296,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
             }
         }
     }
-
-    // MARK: - Outline data source
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         if displayMode == .allConnections {
@@ -375,8 +338,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         guard let column = tableColumn,
               let item = item as? RowItem else { return nil }
 
-        // Workspaces column gets a dedicated cell that draws a row of
-        // SF Symbol badges, one per workspace the connection is in.
         if column.identifier.rawValue == "workspaces" {
             let id = NSUserInterfaceItemIdentifier("ws-cell")
             let cell: WorkspaceBadgesCellView =
@@ -393,7 +354,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
             return cell
         }
 
-        // Standard text-with-leading-icon cell for name / userHost / port.
         let id = NSUserInterfaceItemIdentifier("conn-cell")
         let cell: NSTableCellView = (outlineView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView) ?? {
             let v = NSTableCellView()
@@ -418,8 +378,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
             return v
         }()
 
-        // Only the outline column (the name column) needs an icon — other
-        // columns are plain text, so hide the image view there.
         let showIcon = (column.identifier.rawValue == "name")
         cell.imageView?.isHidden = !showIcon
 
@@ -450,13 +408,8 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         return cell
     }
 
-    // MARK: - Drag and drop
-
     func outlineView(_ outlineView: NSOutlineView,
                      pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
-        // Folder placement / row reordering only makes sense in the
-        // workspace-scoped view. The global view is a flat list with
-        // no folders, so dragging would have no target.
         guard displayMode == .thisWorkspace else { return nil }
         guard let item = item as? RowItem else { return nil }
         let payload: String
@@ -480,18 +433,14 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         guard parts.count == 2, UUID(uuidString: parts[1]) != nil else { return [] }
         let kind = parts[0]
 
-        // Folders can be reordered at root OR nested inside another folder.
-        // Dropping onto itself or a descendant is refused in the store.
         if kind == "folder" {
             if item == nil { return .move }
             if let target = item as? RowItem, case .folder = target.row { return .move }
             return []
         }
-        // Connections may land at the root (item == nil) or inside any folder.
         if kind == "connection" {
             if item == nil { return .move }
             if let target = item as? RowItem, case .folder = target.row {
-                // index == -1 means "on" the folder (default to top); allow it.
                 return .move
             }
             return []
@@ -513,13 +462,11 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
 
         if kind == "folder" {
             if item == nil {
-                // Reorder among top-level folders — index is within [topFolders..., rootConns...]
                 let topCount = store.topLevelFolders.count
                 let target = max(0, min(topCount, index == -1 ? topCount : index))
                 store.moveFolder(uuid, toParent: nil, at: target)
             } else if let targetItem = item as? RowItem,
                       case .folder(let targetFolder) = targetItem.row {
-                // Nest inside another folder — index is within [subFolders..., conns...]
                 let subsCount = store.subFolders(of: targetFolder.id).count
                 let target = max(0, min(subsCount, index == -1 ? 0 : index))
                 store.moveFolder(uuid, toParent: targetFolder.id, at: target)
@@ -529,7 +476,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
 
         if kind == "connection" {
             if item == nil {
-                // Dropped at root. Root children are [topFolders..., rootConnections...]
                 let topCount = store.topLevelFolders.count
                 let raw = index == -1 ? rootConnections.count : (index - topCount)
                 let target = max(0, raw)
@@ -537,7 +483,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
                 return true
             }
             if let targetItem = item as? RowItem, case .folder(let folder) = targetItem.row {
-                // index is within [subFolders..., conns...] — shift past sub-folder slots
                 let subCount = store.subFolders(of: folder.id).count
                 let raw = index == -1 ? 0 : max(0, index - subCount)
                 store.moveConnection(uuid, toFolder: folder.id, at: raw)
@@ -564,12 +509,6 @@ extension SavedConnection {
     }
 }
 
-// MARK: - Add/Edit sheet
-
-/// Sheet for adding or editing a `SavedConnection`. Lives as a class so the
-/// "Use jumphost" checkbox can target an `@objc` method to show/hide the
-/// jump-host fields — `NSAlert.accessoryView` doesn't get any other natural
-/// owner for that callback.
 @MainActor
 final class ConnectionEditor: NSObject {
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
@@ -586,8 +525,6 @@ final class ConnectionEditor: NSObject {
     private let jumpHostField = NSTextField()
     private let jumpPortField = NSTextField()
     private var jumpRows: [NSStackView] = []
-    /// Tracks `(workspaceID, checkbox)` pairs in display order so save
-    /// can collect the user's selection back into a `Set<UUID>`.
     private var workspaceCheckboxes: [(UUID, NSButton)] = []
     private let isJumphostCheckbox = NSButton(checkboxWithTitle: "Jumphost",
                                               target: nil, action: nil)
@@ -599,7 +536,6 @@ final class ConnectionEditor: NSObject {
     private let credentialPicker = NSPopUpButton(frame: .zero, pullsDown: false)
 
     private let existing: SavedConnection?
-    /// Returns the record, workspace memberships and active workspace folder.
     private let completion: (SavedConnection, Set<UUID>, UUID?) -> Void
 
     private init(existing: SavedConnection?,
@@ -609,7 +545,6 @@ final class ConnectionEditor: NSObject {
         super.init()
     }
 
-    /// Show a sheet to add (when `editing == nil`) or edit a connection.
     static func present(over parent: NSWindow,
                         editing existing: SavedConnection?,
                         completion: @escaping (SavedConnection, Set<UUID>, UUID?) -> Void) {
@@ -674,8 +609,6 @@ final class ConnectionEditor: NSObject {
         configureFolderPopup(currentID: existing.flatMap { ConnectionStore.shared.folderID(for: $0.id) })
         Self.popupRow(stack, label: "Folder", popup: folderPopup)
 
-        // "Jumphost" checkbox — marks THIS connection as available to be
-        // selected as a jumphost by other connections.
         isJumphostCheckbox.state = (existing?.isJumphost == true) ? .on : .off
         let isJHRow = NSStackView()
         isJHRow.orientation = .horizontal
@@ -688,8 +621,6 @@ final class ConnectionEditor: NSObject {
         isJHRow.addArrangedSubview(isJumphostCheckbox)
         stack.addArrangedSubview(isJHRow)
 
-        // "Use jumphost" checkbox — sits flush with the field column so it
-        // visually anchors to the bastion-related rows below it.
         jumphostCheckbox.target = self
         jumphostCheckbox.action = #selector(jumphostToggled(_:))
         let usesJump = (existing?.jumpHost?.isEmpty == false) || existing?.jumphostConnectionID != nil
@@ -705,8 +636,6 @@ final class ConnectionEditor: NSObject {
         cbRow.addArrangedSubview(jumphostCheckbox)
         stack.addArrangedSubview(cbRow)
 
-        // Picker to select a saved jumphost connection, or "Custom…" to
-        // fall back to the manual jump user/host/port fields below.
         jumphostPicker.target = self
         jumphostPicker.action = #selector(jumphostPickerChanged(_:))
         configureJumphostPicker(currentID: existing?.jumphostConnectionID,
@@ -721,11 +650,6 @@ final class ConnectionEditor: NSObject {
                              value: String(existing?.jumpPort ?? 22))
         jumpRows = [juRow, jhRow, jpRow]
 
-        // Workspaces — checkbox per workspace, defaults to the active
-        // workspace when adding, or the connection's current
-        // memberships when editing. Setting these gives users the
-        // "reuse the same connection in two workspaces" path the
-        // sidebar / Quick Connect can't expose on their own.
         let initialWorkspaces: Set<UUID>
         if let existing {
             initialWorkspaces = ConnectionStore.shared.workspaces(for: existing.id)
@@ -735,7 +659,6 @@ final class ConnectionEditor: NSObject {
         let wsRow = makeWorkspacesRow(initiallyChecked: initialWorkspaces)
         stack.addArrangedSubview(wsRow)
 
-        // Measure with all jump fields visible and reserve two lines for validation.
         errorLabel.textColor = .systemRed
         errorLabel.widthAnchor.constraint(equalToConstant: 360).isActive = true
         errorLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
@@ -744,7 +667,6 @@ final class ConnectionEditor: NSObject {
         applyJumphostVisibility()
         alert.accessoryView = stack
 
-        // Keep the sheet and its fields alive across failed Save attempts.
         saveButton.target = self
         saveButton.action = #selector(save(_:))
         alert.beginSheetModal(for: parent) { [self] _ in withExtendedLifetime(self) {} }
@@ -784,7 +706,6 @@ final class ConnectionEditor: NSObject {
                 connection.jumphostConnectionID = nil
             } else if let pickedID = jumphostPicker.selectedItem?.representedObject as? UUID,
                       let jc = ConnectionStore.shared.allConnections.first(where: { $0.id == pickedID }) {
-                // Keep the legacy snapshot for older clients. Launch resolves the live record.
                 connection.jumphostConnectionID = pickedID
                 connection.jumpHost = jc.host
                 connection.jumpUser = jc.user
@@ -810,10 +731,6 @@ final class ConnectionEditor: NSObject {
         let pickedWorkspaces = Set(workspaceCheckboxes.compactMap { (id, cb) in
             cb.state == .on ? id : nil
         })
-        // Guard against orphaning the connection: if the user
-        // unchecks every workspace, default back to the active one
-        // so the connection still appears somewhere. The Settings
-        // page is the only entry that could reach this state.
         let final = pickedWorkspaces.isEmpty
             ? [WorkspaceStore.shared.activeID]
             : pickedWorkspaces
@@ -821,10 +738,6 @@ final class ConnectionEditor: NSObject {
         completion(connection, final, folderID)
     }
 
-    /// Build the "Workspaces" picker row — left-aligned label plus a
-    /// vertical stack of checkboxes (one per workspace), each labelled
-    /// with the workspace's SF Symbol + name. Populates
-    /// `workspaceCheckboxes` so save can collect the user's selection.
     private func makeWorkspacesRow(initiallyChecked: Set<UUID>) -> NSStackView {
         let row = NSStackView()
         row.orientation = .horizontal
@@ -945,7 +858,6 @@ final class ConnectionEditor: NSObject {
     private func configureFolderPopup(currentID: UUID?) {
         folderPopup.removeAllItems()
         folderPopup.addItem(withTitle: "(no folder)")
-        // Add folders recursively so sub-folders appear indented under their parent.
         let allFolders = ConnectionStore.shared.folders
         func addFolders(parentID: UUID?, prefix: String) {
             let children = allFolders.filter { $0.parentID == parentID }
@@ -1003,8 +915,6 @@ final class ConnectionEditor: NSObject {
     }
 }
 
-// MARK: - Folder name sheet
-
 @MainActor
 enum FolderNameEditor {
     static func present(over parent: NSWindow,
@@ -1029,11 +939,6 @@ enum FolderNameEditor {
     }
 }
 
-// MARK: - Workspace badges cell
-
-/// Custom outline-view cell that renders a horizontal row of small SF
-/// Symbol icons — one per workspace the connection belongs to. Used in
-/// the `workspaces` column of the Connections settings outline.
 final class WorkspaceBadgesCellView: NSTableCellView {
     private let stack = NSStackView()
     private static let badgeSize: CGFloat = 14
@@ -1056,7 +961,6 @@ final class WorkspaceBadgesCellView: NSTableCellView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func configure(workspaces: [Workspace]) {
-        // Reuse path: wipe previous badges before building the new set.
         stack.arrangedSubviews.forEach { v in
             stack.removeArrangedSubview(v)
             v.removeFromSuperview()

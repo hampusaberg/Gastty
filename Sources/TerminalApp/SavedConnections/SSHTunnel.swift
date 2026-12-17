@@ -1,6 +1,5 @@
 import AppKit
 
-/// One foreground ssh -N process, independent of the window that started it.
 @MainActor
 final class SSHTunnel {
     let connection: SavedConnection
@@ -49,7 +48,6 @@ final class TunnelRegistry: NSObject {
         weak var window: NSWindow?
     }
 
-    // Keep the current alert in the queue until its sheet or modal returns.
     private var alerts: [StoppedTunnel] = []
     var pendingAlertCount: Int { alerts.count }
 
@@ -94,7 +92,6 @@ final class TunnelRegistry: NSObject {
     }
 
     private func scheduleAlert() {
-        // Wait for unrelated app-modal dialogs to return before presenting.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated { self?.presentAlert() }
         }

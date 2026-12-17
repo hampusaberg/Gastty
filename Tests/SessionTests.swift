@@ -1,8 +1,6 @@
 import AppKit
 import XCTest
 
-// Keep the real session, tab layout and process watcher in the unhosted
-// test bundle. No window, PTY or application delegate is needed.
 struct GhosttyRuntime {}
 struct SSHLaunch { let connection: SavedConnection }
 
@@ -166,8 +164,8 @@ final class SessionTests: XCTestCase {
         item.layoutSubtreeIfNeeded()
         let title = try XCTUnwrap(item.subviews.compactMap { $0 as? NSTextField }.first)
         let text = title.alignmentRect(forFrame: title.frame)
-        XCTAssertGreaterThanOrEqual(text.minX, 22) // agent ends at 8 + 14
-        XCTAssertLessThanOrEqual(text.maxX, 54) // zoom begins at 120 - 26 - 12 - 16 - 12
+        XCTAssertGreaterThanOrEqual(text.minX, 22)
+        XCTAssertLessThanOrEqual(text.maxX, 54)
         XCTAssertGreaterThanOrEqual(text.width, 22)
         XCTAssertEqual(item.toolTip, "Aider, Read-only pane, Zoomed pane, Needs attention")
         XCTAssertEqual(item.indicators.accessibilityLabel(), item.toolTip)
@@ -180,8 +178,6 @@ final class SessionTests: XCTestCase {
     }
 
     @MainActor func testForegroundExitInspectsReplacementWithoutTitleChange() async throws {
-        // Keep the child alive until the watcher has attached, then close
-        // stdin and simulate the PTY handing control to another process.
         let input = Pipe()
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/bin/cat")
@@ -197,8 +193,6 @@ final class SessionTests: XCTestCase {
         host.foregroundPID = child.processIdentifier
         detection.request(on: host)
         XCTAssertEqual(detection.cache.inspected?.pid, child.processIdentifier)
-        // Let the first asynchronous inspection finish so only the exit
-        // event can trigger the next sample.
         let inspected = expectation(description: "Initial inspection finished")
         host.onAgentUpdate = { inspected.fulfill() }
         await fulfillment(of: [inspected], timeout: 3)

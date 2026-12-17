@@ -20,7 +20,6 @@ enum TabOrder {
         return index < count ? index : nil
     }
 
-    /// The last pinned slot on pin, the first regular slot on unpin.
     static func toggleDestination(pinnedCount: Int, wasPinned: Bool) -> Int {
         wasPinned ? pinnedCount - 1 : pinnedCount
     }
@@ -61,7 +60,7 @@ struct CodingAgent: Equatable {
         var args = arguments[...]
         while let option = args.first, option.hasPrefix("-") {
             args.removeFirst()
-            if option == "-" { return nil } // Read code from stdin, not a script path.
+            if option == "-" { return nil }
             if option == "--" { break }
             if option == "-m" { return python ? args.first.flatMap(command) : nil }
             if ["-r", "--require", "-W"].contains(option) {
@@ -89,7 +88,6 @@ struct CodingAgent: Equatable {
     }
 }
 
-/// Cache both matches and misses. A reused PID is a new process.
 struct AgentProcessCache {
     struct Identity: Equatable {
         let pid: pid_t
@@ -108,8 +106,6 @@ struct AgentProcessCache {
     mutating func invalidate() { inspected = nil }
 }
 
-/// One dot per tab. Disconnection outranks attention, then command status.
-/// The tooltip and accessibility label retain both alerts.
 enum TabStatusDot: Equatable {
     case disconnected, attention, failure(Int16), success
 
@@ -124,8 +120,6 @@ enum TabStatusDot: Equatable {
     }
 }
 
-/// Width is measured after reserving the window controls and trailing buttons.
-/// Decide overflow before subtracting arrows so they disappear as soon as tabs fit.
 struct TabStripMetrics {
     static let spacing: CGFloat = 2
     static let minimum: CGFloat = 120
@@ -142,7 +136,6 @@ struct TabStripMetrics {
         let usable = max(0, available - (overflows ? Self.arrows : 0))
         visibleCount = overflows ? Int((usable + Self.spacing) / (Self.minimum + Self.spacing)) : count
         itemWidth = overflows ? Self.minimum : min(200, max(Self.minimum, share))
-        // Clip at a tab boundary, including the final scroll position.
         viewport = max(0, CGFloat(visibleCount) * (itemWidth + Self.spacing) - Self.spacing)
     }
 }
@@ -166,8 +159,6 @@ struct TerminalHeaderState: Equatable {
     }
 }
 
-/// Resolve the final insets before changing the terminal frame. An overlay
-/// keeps exactly the same terminal size as its collapsed strip.
 struct TerminalLayout: Equatable {
     static let minimumSidebarHeight: CGFloat = 280
     static let railWidth: CGFloat = 240
@@ -181,8 +172,6 @@ struct TerminalLayout: Equatable {
 
     init(size: CGSize, preference: LayoutPreference, collapsed: Bool, density: SidebarRowDensity, connections: Bool, header: Bool) {
         self.size = size
-        // Quick Terminal can shrink below the regular window minimum.
-        // Keep tabs reachable without changing the saved sidebar preference.
         self.preference = size.height < Self.minimumSidebarHeight ? .top : preference
         self.collapsed = self.preference == .sidebar && collapsed
         self.density = density

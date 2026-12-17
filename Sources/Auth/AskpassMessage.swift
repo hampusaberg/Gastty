@@ -1,8 +1,6 @@
 import CryptoKit
 import Foundation
 
-// The port name is public. A fresh key in the child's environment authenticates
-// each exchange. Bind replies to the request ID and never put answers in argv.
 struct AskpassMessage: Codable {
     let id: UUID
     let text: String

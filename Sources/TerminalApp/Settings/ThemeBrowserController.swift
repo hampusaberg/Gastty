@@ -1,24 +1,10 @@
 import AppKit
 
-/// Searchable modal sheet for picking from any of the 512 bundled
-/// themes. Reusable from both the Settings window and the onboarding
-/// flow — `present(over:current:completion:)` opens it as a sheet on
-/// the given parent window and calls back with the picked theme name
-/// (or `nil` if cancelled).
-///
-/// The row UI shows each theme's name plus a small preview swatch
-/// (background, plus a foreground line and an accent line) so the user
-/// can browse visually instead of just by name. Search is plain
-/// substring match on the name.
 final class ThemeBrowserController: NSWindowController,
                                      NSTableViewDataSource,
                                      NSTableViewDelegate,
                                      NSSearchFieldDelegate,
                                      NSWindowDelegate {
-
-    /// Sentinel row used to represent "no theme — use Ghostty's default."
-    /// We map this to the empty string when returning from the picker so
-    /// it round-trips with `AppSettings.theme`.
     private static let defaultThemeRow = "Default (no theme)"
 
     private let onPick: (String?) -> Void
@@ -34,15 +20,8 @@ final class ThemeBrowserController: NSWindowController,
 
     private var allRows: [String] = []
     private var filteredRows: [String] = []
-    /// Set to true the moment `onPick` fires so the windowWillClose
-    /// fallback doesn't double-invoke it.
     private var didCommit = false
 
-    // MARK: - Presentation
-
-    /// Open the browser as a sheet on `parent`. The completion fires with
-    /// the picked theme (empty string = "no theme") or `nil` when the
-    /// user cancels.
     static func present(over parent: NSWindow,
                         current: String, allowDefault: Bool = true,
                         completion: @escaping (String?) -> Void) {
@@ -50,14 +29,10 @@ final class ThemeBrowserController: NSWindowController,
                                                 completion: completion)
         if let window = controller.window {
             parent.beginSheet(window) { _ in
-                // Keep the controller alive until the sheet ends — the
-                // closure capture handles that.
                 _ = controller
             }
         }
     }
-
-    // MARK: - Init
 
     private init(current: String, allowDefault: Bool, completion: @escaping (String?) -> Void) {
         self.initialTheme = current
@@ -77,8 +52,6 @@ final class ThemeBrowserController: NSWindowController,
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    // MARK: - Layout
 
     private func layoutContents() {
         guard let content = window?.contentView else { return }
@@ -109,14 +82,14 @@ final class ThemeBrowserController: NSWindowController,
         cancelButton.bezelStyle = .rounded
         cancelButton.target = self
         cancelButton.action = #selector(handleCancel(_:))
-        cancelButton.keyEquivalent = "\u{1b}" // Esc
+        cancelButton.keyEquivalent = "\u{1b}"
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(cancelButton)
 
         useButton.bezelStyle = .rounded
         useButton.target = self
         useButton.action = #selector(handleUse(_:))
-        useButton.keyEquivalent = "\r" // Enter
+        useButton.keyEquivalent = "\r"
         useButton.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(useButton)
 
@@ -162,8 +135,6 @@ final class ThemeBrowserController: NSWindowController,
         }
     }
 
-    // MARK: - NSTableViewDataSource / Delegate
-
     func numberOfRows(in tableView: NSTableView) -> Int { filteredRows.count }
 
     func tableView(_ tableView: NSTableView,
@@ -183,8 +154,6 @@ final class ThemeBrowserController: NSWindowController,
         }
         return cell
     }
-
-    // MARK: - Search
 
     func controlTextDidChange(_ obj: Notification) {
         let q = searchField.stringValue
@@ -227,8 +196,6 @@ final class ThemeBrowserController: NSWindowController,
         tableView.scrollRowToVisible(next)
     }
 
-    // MARK: - Commit / cancel
-
     @objc private func handleUse(_ sender: Any?) {
         guard tableView.selectedRow >= 0,
               tableView.selectedRow < filteredRows.count else {
@@ -260,19 +227,13 @@ final class ThemeBrowserController: NSWindowController,
         }
     }
 
-    // MARK: - NSWindowDelegate
-
     func windowWillClose(_ notification: Notification) {
-        // Catches close paths that bypass our buttons (red X, ⌘W via the
-        // sheet) and reports a cancel.
         if !didCommit {
             didCommit = true
             onPick(nil)
         }
     }
 }
-
-// MARK: - Row view
 
 private final class ThemeRowView: NSTableCellView {
     private let swatchContainer = NSView()

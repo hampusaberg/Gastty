@@ -56,9 +56,6 @@ final class PanePointer {
     }
 }
 
-/// Ghostty 1.4 exposes semantic output selection through its Command-triple-click
-/// gesture only. Arm one click in the pane. Never forward a gesture to a TUI
-/// requesting mouse reports or authorize a link open during selection.
 @MainActor
 final class OutputPicker {
     private let hint: PaneBadge
@@ -90,8 +87,6 @@ final class OutputPicker {
         selecting = true
         guard let surface = host.surface, !ghostty_surface_mouse_captured(surface) else { return }
         ghostty_surface_mouse_pos(surface, point.x, host.bounds.height - point.y, GHOSTTY_MODS_SUPER)
-        // Ghostty 1.4 SelectionGesture.pressRepeat saturates at three and
-        // selects at the current pin, even after a recent physical click.
         for _ in 0..<3 {
             _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_SUPER)
             _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_SUPER)

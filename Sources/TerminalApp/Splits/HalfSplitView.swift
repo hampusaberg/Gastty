@@ -1,48 +1,6 @@
 import AppKit
 
-// MARK: - HalfSplitView (custom)
-
-/// Hand-rolled two-pane split view. Replaces the previous NSSplitView
-/// subclass to get rid of NSSplitView's quirks: thin un-grabbable
-/// dividers, weird default subview distribution, the deferred initial
-/// balance gymnastics we needed for nested splits, and the indirect
-/// drag-detection via notification + `NSApp.currentEvent` polling.
-///
-/// What this gives you:
-///
-///   - **Thicker hit area** (8pt) wrapped around a 1pt visible line.
-///     Easy to grab without needing pixel-perfect aim. Visible
-///     thickness stays minimal so the chrome isn't loud.
-///   - **Hover feedback**: the line brightens and thickens slightly
-///     when the mouse is over the divider.
-///   - **Double-click to equalise**: snaps back to 50/50 with a short
-///     animation.
-///   - **Proportional resize**: when the parent (window/parent split)
-///     resizes, the divider keeps its ratio rather than its absolute
-///     position. Layout recomputes from `targetRatio` × axis every
-///     pass, so this is automatic.
-///   - **Min pane size** (80pt) enforced by clamping the ratio in
-///     both layout and drag. Below 2×80 the clamp relaxes so
-///     extremely narrow windows still render.
-///
-/// API is matched to what `SplitNode.render()` needs:
-///   - `isVertical: Bool` — `true` means the divider is a vertical
-///     line and children sit side-by-side (= horizontal split). Matches
-///     NSSplitView's naming.
-///   - `targetRatio: Double` — first pane's size as a fraction of the
-///     primary axis (in (0, 1)). 0.5 by default; restored from
-///     `SplitNode.dividerRatio` on render.
-///   - `onRatioChanged: ((Double) -> Void)?` — fires on every drag
-///     update so the model captures the live position; SplitNode
-///     writes back to `dividerRatio`.
-///   - `setChildren(first:second:)` — install the two children.
 final class HalfSplitView: NSView {
-
-    // MARK: - Public configuration
-
-    /// `true` = divider is a vertical line, children laid out horizontally
-    /// (side-by-side). `false` = horizontal divider, children stacked
-    /// (first on top, second on bottom).
     var isVertical: Bool = true {
         didSet {
             if oldValue != isVertical {
@@ -52,8 +10,6 @@ final class HalfSplitView: NSView {
         }
     }
 
-    /// First pane's size as a fraction of the primary axis. Clamped at
-    /// layout time so neither pane drops below 80 points when space permits.
     var targetRatio: Double = 0.5 {
         didSet {
             if oldValue != targetRatio {
@@ -62,17 +18,9 @@ final class HalfSplitView: NSView {
         }
     }
 
-    /// Fires every time a user drag changes the ratio. The owning
-    /// `SplitNode` uses this to persist the position back to the model.
     var onRatioChanged: ((Double) -> Void)?
 
-    // MARK: - Tunables
-
-    /// How wide the divider's mouse-event hit area is. Generous so it's
-    /// easy to grab.
     private let dividerHitThickness: CGFloat = 8
-
-    // MARK: - State
 
     private var firstChild: NSView?
     private var secondChild: NSView?
@@ -80,8 +28,6 @@ final class HalfSplitView: NSView {
 
     private var dragStartRatio: Double = 0.5
     private var dragStartMouseInSplit: NSPoint = .zero
-
-    // MARK: - Init
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -92,11 +38,6 @@ final class HalfSplitView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    // MARK: - Children
-
-    /// Install or replace the two child views. The divider stays on
-    /// top in the subview order so its hit area can extend a few
-    /// points into each child's territory without losing clicks.
     func setChildren(first: NSView, second: NSView) {
         firstChild?.removeFromSuperview()
         secondChild?.removeFromSuperview()
@@ -109,8 +50,6 @@ final class HalfSplitView: NSView {
         needsLayout = true
     }
 
-    // MARK: - Layout
-
     override func layout() {
         super.layout()
         layoutChildren()
@@ -122,19 +61,10 @@ final class HalfSplitView: NSView {
         guard total > 0 else { return }
 
         let clamped = SplitGeometry.clampedRatio(targetRatio, total: total)
-        // Round the divider position to whole points so every child gets
-        // an integer-aligned origin. Without this, a ratio like 0.5 on
-        // a 775pt bar lands the second pane at x=387.5 — a sub-pixel
-        // origin — which makes the Metal-rendered terminal text inside
-        // that pane blurry on Retina. The first pane stays sharp because
-        // its origin is (0, 0), but every subsequent pane drifts off the
-        // pixel grid.
         let dividerPos = (total * CGFloat(clamped)).rounded()
         let halfHit = dividerHitThickness / 2
 
         if isVertical {
-            // Side-by-side: first on the left, second on the right, divider
-            // is a vertical strip centred on dividerPos.
             first.frame = NSRect(x: 0, y: 0,
                                   width: dividerPos,
                                   height: bounds.height)
@@ -145,8 +75,6 @@ final class HalfSplitView: NSView {
                                     width: dividerHitThickness,
                                     height: bounds.height)
         } else {
-            // Stacked: first on top (high y in non-flipped coords), second
-            // on bottom (y=0), divider strip centred on the boundary.
             let firstHeight = dividerPos
             first.frame = NSRect(x: 0,
                                   y: bounds.height - firstHeight,
@@ -162,10 +90,7 @@ final class HalfSplitView: NSView {
         }
     }
 
-    // MARK: - Drag (called by DividerView)
-
     func beginDividerDrag(at locationInWindow: NSPoint) {
-        // Start from the rendered position after a resize has clamped it.
         let total = isVertical ? bounds.width : bounds.height
         dragStartRatio = SplitGeometry.clampedRatio(targetRatio, total: total)
         dragStartMouseInSplit = convert(locationInWindow, from: nil)
@@ -176,10 +101,6 @@ final class HalfSplitView: NSView {
         guard total > 0 else { return }
         let mouseInSplit = convert(locationInWindow, from: nil)
 
-        // Compute delta along the divider's movement axis. For the
-        // stacked layout we invert the y delta because AppKit's
-        // non-flipped y grows upward but the first pane is on TOP — so
-        // mouse-up means the divider goes up and the first pane shrinks.
         let delta: CGFloat
         if isVertical {
             delta = mouseInSplit.x - dragStartMouseInSplit.x
@@ -195,10 +116,8 @@ final class HalfSplitView: NSView {
     }
 
     fileprivate func endDividerDrag() {
-        // No-op: we ship updates on every `updateDividerDrag` call.
     }
 
-    /// Double-click handler — equalise the split with a short animation.
     fileprivate func equalizeRatio() {
         let target: Double = 0.5
         guard let first = firstChild, let second = secondChild else {
@@ -213,16 +132,9 @@ final class HalfSplitView: NSView {
             return
         }
         let clamped = SplitGeometry.clampedRatio(target, total: total)
-        // Same rounding rule as `layoutChildren` — keep origins
-        // integer-aligned so the Metal-rendered text in each pane stays
-        // crisp instead of sub-pixel-drawn.
         let dividerPos = (total * CGFloat(clamped)).rounded()
         let halfHit = dividerHitThickness / 2
 
-        // Build the destination frames using the same math as
-        // `layoutChildren`, then animate frames into them. We update
-        // `targetRatio` synchronously so any layout pass triggered
-        // during the animation reads the new value.
         targetRatio = clamped
 
         let firstTarget: NSRect
@@ -262,15 +174,7 @@ final class HalfSplitView: NSView {
     }
 }
 
-// MARK: - DividerView
-
-/// The strip that lives between the two panes. The view itself is
-/// `dividerHitThickness` wide along the divider's axis (8pt by default)
-/// so it's easy to grab; the visible line is drawn 1pt thick in the
-/// centre. The owning `HalfSplitView` handles all positioning and the
-/// actual ratio math — this view only tracks mouse interaction.
 private final class DividerView: NSView {
-
     weak var splitView: HalfSplitView?
 
     private var trackingArea: NSTrackingArea?
@@ -322,8 +226,6 @@ private final class DividerView: NSView {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) {
-        // Don't drop the hover state while a drag is still in flight —
-        // the cursor will travel outside the original bounds.
         if !isDragging { isHovered = false }
     }
 
@@ -344,13 +246,9 @@ private final class DividerView: NSView {
     override func mouseUp(with event: NSEvent) {
         isDragging = false
         splitView?.endDividerDrag()
-        // Re-evaluate hover state — the cursor may have wandered out of
-        // our bounds during the drag.
         let mouseInSelf = convert(event.locationInWindow, from: nil)
         isHovered = bounds.contains(mouseInSelf)
     }
-
-    // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
         guard let sv = splitView else { return }

@@ -12,8 +12,6 @@ extension SurfaceHostView {
         SnippetPicker(host: self, store: store).present(in: window, selected: selected)
     }
 
-    /// The edit sheet captures one pane. Never redirect a pending command to
-    /// another tab, replacement connection, or broadcast recipient.
     func insert(_ snippet: Snippet) throws {
         try snippet.validate()
         guard let session, let window, session.owner?.tabBar.activeSession === session,
@@ -23,7 +21,6 @@ extension SurfaceHostView {
         }
         ghostty_surface_text(surface, snippet.command, UInt(snippet.command.utf8.count))
         if snippet.run {
-            // A newline in ghostty_surface_text would be part of a bracketed paste.
             var enter = ghostty_input_key_s()
             enter.keycode = 36
             enter.action = GHOSTTY_ACTION_PRESS

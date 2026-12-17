@@ -33,8 +33,6 @@ struct PIVOptionsView: View {
                 Text("Occupied  ·  \(target.ownership). Choose another slot.")
             }
         }
-        // A pending 9C certificate can be completed even when the generation
-        // picker excludes that slot because libykcs11 is unavailable.
         if apple, let signature = device.slots.first(where: { $0.slot == .signature }),
            !signature.unknown, device.isPending(signature) {
             finish(signature)

@@ -273,7 +273,6 @@ extension ModelTests {
     }
 
     func testAppcastRejectsNestedEntities() {
-        // A small, bounded version of the billion laughs pattern.
         let declaration = #"<!DOCTYPE rss [<!ENTITY a "1"><!ENTITY b "&a;&a;"><!ENTITY c "&b;&b;">]>"#
         XCTAssertNil(OnboardingUpdateCheck.parseLatestVersion(from: appcast("&c;.0", declaration: declaration)))
     }

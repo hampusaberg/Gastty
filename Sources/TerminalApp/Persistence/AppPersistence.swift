@@ -1,10 +1,5 @@
 import AppKit
 
-/// State we serialize so a quit-and-relaunch lands you back in the same
-/// windows, tabs, and split layout. We can't preserve the running shells
-/// themselves — they're new processes after relaunch — but we restore each
-/// surface's working directory so the new shell starts where the old one
-/// left off.
 struct PersistedAppState: Codable {
     var windows: [PersistedWindowState]
 }
@@ -57,12 +52,6 @@ indirect enum PersistedSplitNode: Codable {
                second: PersistedSplitNode,
                ratio: Double)
 
-    // Hand-rolled Codable that matches Swift's auto-synthesized
-    // enum-with-associated-values shape — outer container keyed by case
-    // name, inner container keyed by associated-value label — so existing
-    // state.json files (written before `ratio` existed) still decode.
-    // The `ratio` key is decoded with `decodeIfPresent` so legacy splits
-    // default to 0.5.
     private enum OuterKey: String, CodingKey { case leaf, split }
     private enum LeafKey: String, CodingKey { case workingDirectory, connectionID }
     private enum SplitKey: String, CodingKey {
@@ -70,7 +59,6 @@ indirect enum PersistedSplitNode: Codable {
     }
 
     init(from decoder: Decoder) throws {
-        // Each split contributes two coding keys per level.
         guard decoder.codingPath.count <= 128 else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Split layout is too deep"))
         }
@@ -123,8 +111,6 @@ enum PersistedOrientation: String, Codable {
     case horizontal, vertical
 }
 
-/// File-backed store for the persisted state. JSON at
-/// `~/Library/Application Support/<bundle>/state.json`.
 enum AppPersistence {
     static func load() -> PersistedAppState? {
         guard let url = storeURL(),
@@ -132,8 +118,6 @@ enum AppPersistence {
         return try? JSONDecoder().decode(PersistedAppState.self, from: data)
     }
 
-    // The last regular window already saved its layout at close. A later
-    // switch or quit with only Quick Terminal must leave that file alone.
     static func saveOpenWindows(_ state: PersistedAppState, write: (PersistedAppState) -> Void = save) {
         guard !state.windows.isEmpty else { return }
         write(state)
@@ -148,10 +132,6 @@ enum AppPersistence {
         }
     }
 
-    /// Window/tab state lives under the active workspace's directory so
-    /// each workspace remembers its own open tabs across launches AND
-    /// workspace switches. `WorkspaceStore.activeWorkspaceDirectory`
-    /// ensures the folder exists.
     private static func storeURL() -> URL? {
         WorkspaceStore.activeWorkspaceDirectory()?
             .appendingPathComponent("state.json")

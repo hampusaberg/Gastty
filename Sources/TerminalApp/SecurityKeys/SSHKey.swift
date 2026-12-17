@@ -59,7 +59,6 @@ struct SSHPublicKey: Hashable {
     var ec2Compatible: Bool {
         if type == "ssh-ed25519" { return true }
         guard type == "ssh-rsa", let bytes = Data(base64Encoded: blob) else { return false }
-        // OpenSSH encodes RSA as string(type), mpint(e), mpint(n).
         var cursor = 4 + type.utf8.count
         func field() -> Data? {
             guard cursor + 4 <= bytes.count else { return nil }
@@ -74,7 +73,6 @@ struct SSHPublicKey: Hashable {
     }
 }
 
-/// Public PIV material and OpenSSH FIDO references only. The signing key stays on the device.
 struct KeyIdentity: Identifiable, Hashable {
     let url: URL
     let key: SSHPublicKey

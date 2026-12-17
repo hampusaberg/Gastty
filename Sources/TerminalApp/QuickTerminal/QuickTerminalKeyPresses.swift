@@ -1,7 +1,5 @@
 import Foundation
 
-/// A normal release permits immediate reentry. Repeat events extend a bounded
-/// quiet period so a lost release (e.g. at lock) needs no timer or reset event.
 struct QuickTerminalKeyPresses {
     private var lastDown: TimeInterval?
 

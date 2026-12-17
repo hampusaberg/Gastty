@@ -1,7 +1,5 @@
 import AppKit
 
-/// The viewport and its origin both end on whole tabs. This includes scrolling
-/// initiated by AppKit itself (for example when revealing a field editor).
 final class TabClipView: NSClipView {
     var stride: CGFloat = 0
 
@@ -47,8 +45,6 @@ final class TabScrollView: NSScrollView {
     }
 }
 
-/// One document in both orientations. A lifted tab leaves a hole at its
-/// proposed index. Session order changes only once the drag finishes.
 final class TabStack: NSView {
     override var isFlipped: Bool { true }
     var vertical = false

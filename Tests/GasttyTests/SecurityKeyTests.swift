@@ -186,7 +186,6 @@ final class SecurityKeyTests: XCTestCase {
         let key = try XCTUnwrap(SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)))
         let target = try InstallTarget(user: "tester", host: "target", port: 22, jump: "jump")
         let other = "oNfs3m22iJqWp8hyfYii9OB94TQe2/K6IJD/AZfzrDA"
-        // OpenSSH 10.5p1 uses "(via proxy)" for the destination.
         func trace(_ jump: String, _ destination: String) -> String {
             """
             debug1: Authenticating to 127.0.0.1:61735 as 'tester'

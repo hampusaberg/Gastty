@@ -7,8 +7,6 @@ extension SavedConnection {
         case jumpHost, jumpUser, jumpPort, isJumphost, jumphostConnectionID, credentialID
     }
 
-    // Older v1, v2 and global records predate isJumphost. Synthesis treats a
-    // missing non-optional property as an error even if it has a default.
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Fields.self)
         id = try fields.decode(UUID.self, forKey: .id)

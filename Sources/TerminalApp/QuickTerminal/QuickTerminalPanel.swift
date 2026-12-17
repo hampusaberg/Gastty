@@ -1,10 +1,5 @@
 import AppKit
 
-/// Activation order adapted from Ghostty's QuickTerminalController and
-/// QuickTerminalWindow (MIT, Mitchell Hashimoto and Ghostty contributors),
-/// vendor/ghostty/macos/Sources/Features/QuickTerminal/. Keep the initial
-/// ordering nonactivating so macOS can position this panel before Gastty
-/// takes over the menu bar and responder chain.
 final class QuickTerminalPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -72,8 +67,6 @@ final class QuickTerminalPanel: NSPanel {
 
     private func hidePanel(returnFocus: Bool = false) {
         guard visibility.showing, attachedSheet == nil else { return }
-        // Return focus before ordering out so AppKit doesn't select another
-        // terminal. Never override an explicit switch to a different window.
         if returnFocus, isKeyWindow, NSApp.isActive, let previousApp, !previousApp.isTerminated {
             previousApp.activate(options: [])
         }
@@ -81,8 +74,6 @@ final class QuickTerminalPanel: NSPanel {
         animate(to: frame.offsetBy(dx: 0, dy: 60), showing: false)
     }
 
-    // Before the panel first becomes key, switching away won't send it
-    // resignKey. Observe the handoff only until it succeeds or is cancelled.
     private func observeFocusHandoff(_ token: Int) {
         func observe(_ name: Notification.Name, in center: NotificationCenter = .default) {
             let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
@@ -145,8 +136,6 @@ final class QuickTerminalPanel: NSPanel {
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         guard visibility.shouldFocus(after: token) else { return }
         if ownsMenuFocus { return endFocusHandoff() }
-        // AppKit sometimes needs extra turns on a display with no other
-        // Gastty windows. Stop on success, dismissal or a user focus change.
         DispatchQueue.main.async { [weak self] in self?.retryFocus(token, attempts: 10) }
     }
 
@@ -166,8 +155,6 @@ final class QuickTerminalPanel: NSPanel {
     override func becomeKey() {
         let handoff = visibility.focusPending
         super.becomeKey()
-        // Clicking a panel left open with auto-hide disabled also needs the
-        // application's menus. Only finishReveal may activate during a handoff.
         if visibility.showing && !handoff && !NSApp.isActive {
             rememberPreviousApp()
             NSApp.activate(ignoringOtherApps: true)
@@ -175,9 +162,6 @@ final class QuickTerminalPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        // During the handoff the panel can be key before the app is active.
-        // Never allow an unhandled Command shortcut (especially Paste) to
-        // reach libghostty while the main menu is unavailable.
         guard event.type == .keyDown, event.modifierFlags.contains(.command), !ownsMenuFocus else {
             super.sendEvent(event)
             return
@@ -212,7 +196,6 @@ final class QuickTerminalPanel: NSPanel {
             guard self.visibility.shouldOrderOut(after: token) else { return }
             self.level = .floating
             self.orderOut(nil)
-            // AppKit can delay its occlusion notification past orderOut.
             (self.windowController as? TerminalWindowController)?.syncSurfacePresentation()
         }
         if !animated {
@@ -248,7 +231,6 @@ final class QuickTerminalPanel: NSPanel {
     }
 
     func checkAutoHide() {
-        // Let AppKit finish attaching a sheet or making the palette key.
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.isKeyWindow, !self.hasKeyChild, self.attachedSheet == nil else { return }
             self.previousApp = nil
@@ -257,8 +239,6 @@ final class QuickTerminalPanel: NSPanel {
     }
 
     override func performClose(_ sender: Any?) {
-        // AppKit's performClose expects a title-bar button. The controller has
-        // already confirmed or observed the exit of every pane in this case.
         if (windowController as? TerminalWindowController)?.sessionCount == 0 {
             close()
         } else {

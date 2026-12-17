@@ -6,8 +6,6 @@ struct KeyToolResult {
     let error: String
 }
 
-/// Short-lived key tools only. Bound the buffers and poll nonblocking descriptors so
-/// even an inherited pipe in a grandchild cannot strand the window on cancellation.
 struct KeyCommandRunner {
     func run(_ executable: String, _ args: [String], input: String = "", timeout: TimeInterval = 10,
              environment: [String: String] = [:], onStart: (@Sendable (Int32) -> Void)? = nil) async throws -> KeyToolResult {
@@ -40,8 +38,6 @@ struct KeyCommandRunner {
         defer {
             try? writer.close()
             if task.isRunning {
-                // Foundation creates a separate process group for child tools on
-                // macOS. Include a still-running ProxyCommand when possible.
                 let pid = task.processIdentifier
                 if getpgid(pid) == pid { kill(-pid, SIGTERM) } else { task.terminate() }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1) {

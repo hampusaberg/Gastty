@@ -1,12 +1,11 @@
 import AppKit
 import Carbon
 
-/// Register one exact combination. No event tap, keyboard monitor or polling.
 @MainActor
 final class QuickTerminalHotKey {
     static let shared = QuickTerminalHotKey()
     static let changed = Notification.Name("QuickTerminalHotKey.changed")
-    private static let signature: OSType = 0x47535459 // GSTY
+    private static let signature: OSType = 0x47535459
     private var handler: EventHandlerRef?
     private var hotKey: EventHotKeyRef?
     private var current: ShortcutBinding?

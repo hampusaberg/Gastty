@@ -1,11 +1,9 @@
 import AppKit
 
-/// A tab in a window. Owns a tree of surfaces (one leaf per pane).
 @MainActor
 final class Session {
     let id = UUID()
 
-    // A background tab has no view in the window hierarchy.
     weak var owner: TerminalWindowController?
 
     private(set) var attention = false
@@ -16,7 +14,6 @@ final class Session {
         owner?.tabBar.refreshIndicators(for: self)
     }
 
-    /// Root of the split tree. Single-pane sessions have a leaf root.
     var rootNode: SplitNode
     var canBroadcast: Bool {
         guard !isZoomed, activeSurface.acceptsInput else { return false }
@@ -31,26 +28,17 @@ final class Session {
         }
     }
 
-    /// The pane currently focused inside this session.
     var activeSurface: SurfaceHostView
 
-    /// Display title shown in the tab.
     var title: String
     var tabColor: TabColor?
     var pinned = false
 
-    /// Set to true after the user double-clicks-renames a tab. Future
-    /// OSC-title escapes from the shell will be ignored when this is true.
     var titleLocked: Bool = false
 
-    /// Pending OSC title update scheduled for application after the debounce
-    /// window. Cancelled if a newer title arrives before it fires.
     private var pendingTitleUpdate: DispatchWorkItem?
     private var pendingTitle: String?
 
-    /// Schedule an OSC-driven title update. Multiple updates arriving in
-    /// rapid succession (typical from zsh themes that set both `user@host`
-    /// and cwd on every prompt) collapse into the final one.
     func scheduleTitleUpdate(to newTitle: String, controller: TerminalWindowController) {
         guard !titleLocked, pendingTitle != newTitle else { return }
         pendingTitleUpdate?.cancel()
@@ -80,9 +68,6 @@ final class Session {
         surface.session = self
     }
 
-    /// Restore a session from persisted state. Rebuilds the split tree with
-    /// new SurfaceHostViews — each new shell will land in the saved
-    /// working directory if there was one.
     init(runtime: GhosttyRuntime, restoring state: PersistedSessionState) {
         let (root, firstLeaf) = Session.buildTree(state.root, runtime: runtime)
         self.rootNode = root
@@ -119,7 +104,6 @@ final class Session {
         }
     }
 
-    /// Encode this session for persistence.
     func toPersisted() -> PersistedSessionState {
         PersistedSessionState(
             title: title,
@@ -134,8 +118,6 @@ final class Session {
         switch node.kind {
         case .leaf(let surface):
             if let id = surface.connectionID { return .ssh(id) }
-            // Prefer the live cwd reported by the shell; fall back to
-            // whatever we were originally spawned with.
             let cwd = surface.workingDirectory ?? surface.initialWorkingDirectory
             return .leaf(workingDirectory: cwd)
         case .split(let direction, let first, let second):
@@ -148,11 +130,8 @@ final class Session {
         }
     }
 
-    /// Compatibility shim. The window controller used to hold a single
-    /// `surfaceView`; now it asks the session for the active pane's view.
     var surfaceView: SurfaceHostView { activeSurface }
 
-    /// Recursively rebuild the NSView hierarchy for this session.
     func renderTreeView() -> NSView {
         rootNode.displayedRoot(zooming: isZoomed ? activeSurface : nil).render()
     }
@@ -180,8 +159,6 @@ final class Session {
         owner?.refreshActiveSessionTree()
     }
 
-    // MARK: - Split / close
-
     func split(activeFrom: SurfaceHostView,
                direction: NSUserInterfaceLayoutOrientation,
                placeNewAfter: Bool,
@@ -199,17 +176,14 @@ final class Session {
         return newSurface
     }
 
-    /// Returns true if the session is now empty (caller should close the tab).
     func remove(surface: SurfaceHostView) -> Bool {
         broadcasting = false
         if let newRoot = SplitNode.remove(surface, from: rootNode) {
             if isZoomed && (surface === activeSurface || newRoot.isLeaf) { isZoomed = false }
             rootNode = newRoot
-            // Pick a new active surface: prefer first remaining leaf.
             if !rootNode.allLeaves().contains(where: { $0 === activeSurface }) {
                 activeSurface = rootNode.allLeaves().first ?? activeSurface
             }
-            // Background tabs won't receive a first-responder callback.
             owner?.tabBar.refreshIndicators(for: self)
             return false
         } else {
@@ -217,7 +191,6 @@ final class Session {
         }
     }
 
-    /// ⌘[ / ⌘] — cycle focus among leaves in document order.
     func focusAdjacentLeaf(forward: Bool) -> SurfaceHostView? {
         guard !isZoomed else { return nil }
         let leaves = rootNode.allLeaves()
@@ -233,9 +206,6 @@ final class Session {
 
     enum FocusDirection { case left, right, up, down }
 
-    /// ⌥⌘+arrow — focus the closest pane in the given direction.
-    /// Spatial search across all leaves: picks the leaf whose center lies in
-    /// the requested half-plane relative to the active leaf and is closest.
     func focusLeaf(in direction: FocusDirection) -> SurfaceHostView? {
         guard !isZoomed else { return nil }
         let leaves = rootNode.allLeaves()
@@ -247,7 +217,6 @@ final class Session {
             guard leaf.window === activeSurface.window else { continue }
             let center = centerInWindow(leaf)
             let dx = center.x - activeCenter.x
-            // AppKit non-flipped: y grows upward. "Up" means higher y.
             let dy = center.y - activeCenter.y
             let isDirectional: Bool
             switch direction {
@@ -257,8 +226,6 @@ final class Session {
             case .down:  isDirectional = dy < -1
             }
             if !isDirectional { continue }
-            // Penalize off-axis distance so a pane directly in the
-            // requested direction beats a corner-neighbor.
             let primary  = direction == .left || direction == .right ? abs(dx) : abs(dy)
             let secondary = direction == .left || direction == .right ? abs(dy) : abs(dx)
             let weighted = primary + secondary * 2

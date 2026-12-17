@@ -10,18 +10,14 @@ enum SidebarRowDensity: String, Codable, CaseIterable {
     var height: CGFloat { self == .rich ? 42 : 26 }
 }
 
-/// User-facing settings backed by JSON in Application Support.
-///
-/// SettingsStore writes settings.json and the two Ghostty config layers
-/// that apply these preferences to every live surface.
 struct AppSettings: Codable, Equatable {
     var quickTerminalEnabled = true
     var quickTerminalAutoHide = true
     var quickTerminalHeight = 40
-    var fontFamily: String = ""             // empty = libghostty's default
+    var fontFamily: String = ""
     var fontSize: Double = 13
     var cursorStyle: CursorStyle = .bar
-    var theme: String = "TokyoNight Storm"  // default; user can change in Settings or set to "" for none
+    var theme: String = "TokyoNight Storm"
     var matchesSystemAppearance = false
     var lightTheme = "TokyoNight Day"
     var darkTheme = "TokyoNight Storm"
@@ -29,11 +25,8 @@ struct AppSettings: Codable, Equatable {
     var agentIcons = true
     var tabLayout: LayoutPreference = .top
     var sidebarRowDensity: SidebarRowDensity = .rich
-    var backgroundOpacity: Double = 1.0     // 0.2 … 1.0
+    var backgroundOpacity: Double = 1.0
     var blurLevel: BlurLevel = .off
-    /// First-run flag. `false` means the onboarding window will run on
-    /// launch; the onboarding flips it to `true` when the user finishes
-    /// (or skips). Stored in settings.json so it survives app updates.
     var hasCompletedOnboarding: Bool = false
 
     enum CursorStyle: String, Codable, CaseIterable {
@@ -44,13 +37,9 @@ struct AppSettings: Codable, Equatable {
         case off, light, medium, strong
     }
 
-    /// Tolerant decoder so we can rename fields without nuking the user's
-    /// saved JSON. Old `windowBlur: Bool` / `blurIntensity: Double` are
-    /// silently ignored if they survive in an old settings.json.
     init() {}
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        // A bad value or a newer enum case should only reset its own field.
         quickTerminalEnabled = (try? container.decode(Bool.self, forKey: .quickTerminalEnabled)) ?? quickTerminalEnabled
         quickTerminalAutoHide = (try? container.decode(Bool.self, forKey: .quickTerminalAutoHide)) ?? quickTerminalAutoHide
         let height = (try? container.decode(Int.self, forKey: .quickTerminalHeight)) ?? quickTerminalHeight
@@ -77,7 +66,6 @@ struct AppSettings: Codable, Equatable {
         !value.isEmpty && value.rangeOfCharacter(from: .newlines) == nil && !value.contains("\0")
     }
 
-    /// Keep this fragment separate so user config and includes can override it.
     func renderTheme() -> String {
         if matchesSystemAppearance {
             guard [lightTheme, darkTheme].allSatisfy({

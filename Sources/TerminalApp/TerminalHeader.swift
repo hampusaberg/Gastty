@@ -1,7 +1,5 @@
 import AppKit
 
-/// One strip for the selected pane and tab. All actions target the pane that
-/// supplied the displayed state, even when Find has the first responder.
 final class TerminalHeader: NSView {
     private let label = NSTextField(labelWithString: "")
     private var reconnect: NSButton?

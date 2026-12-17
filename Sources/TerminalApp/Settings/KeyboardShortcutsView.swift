@@ -1,17 +1,6 @@
 import AppKit
 
-/// Settings → Keyboard pane. One row per entry in `ShortcutRegistry`,
-/// grouped by category. Each row has:
-///
-///   - Action label ("Quick Connect…")
-///   - A `ShortcutRecorderButton` showing the current binding; click
-///     to record a new combo (Esc cancels, Backspace clears).
-///   - "Reset" button (only enabled when the binding differs from the
-///     default) that restores the default for that one entry.
-///
-/// A "Restore All Defaults" button at the bottom wipes every override.
 final class KeyboardShortcutsView: NSView {
-
     private let registry = ShortcutRegistry.shared
     private var rowButtons: [String: ShortcutRecorderButton] = [:]
     private var resetButtons: [String: NSButton] = [:]
@@ -32,8 +21,6 @@ final class KeyboardShortcutsView: NSView {
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
-    // MARK: Layout
-
     private func buildLayout() {
         let scroll = NSScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -50,8 +37,6 @@ final class KeyboardShortcutsView: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
 
-        // Group entries by category so related actions cluster
-        // visually — "Tabs & Windows", "Connections", "View".
         let grouped = Dictionary(grouping: registry.entries, by: { $0.category })
         let orderedCategories = orderedCategoryList(from: grouped.keys)
         for category in orderedCategories {
@@ -81,17 +66,10 @@ final class KeyboardShortcutsView: NSView {
             stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
 
-            // Pin width so the scroll view's document tracks the
-            // visible width — without this, NSStackView lays out at
-            // its intrinsic content size and the rows stay at the
-            // recorder's natural width instead of stretching.
             document.widthAnchor.constraint(equalTo: scroll.widthAnchor),
         ])
     }
 
-    /// Restore the upstream Ghostty section order even after
-    /// Dictionary scrambles it. Falls back to alphabetical for any
-    /// category not in the canonical list.
     private func orderedCategoryList(from keys: any Collection<String>) -> [String] {
         let canonical = ["Gastty", "Quick Terminal", "Tabs & Windows", "Connections", "View"]
         var ordered = canonical.filter { keys.contains($0) }
@@ -142,8 +120,6 @@ final class KeyboardShortcutsView: NSView {
         row.alignment = .centerY
         row.distribution = .fill
         row.spacing = 10
-        // Spacer view between label and recorder so the recorder hugs
-        // the right edge regardless of label length.
         NSLayoutConstraint.activate([
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
         ])
@@ -170,11 +146,8 @@ final class KeyboardShortcutsView: NSView {
         return stack
     }
 
-    // MARK: Actions
-
     private func canAssign(_ binding: ShortcutBinding, to id: String) -> Bool {
         let conflict = registry.conflict(for: binding, excluding: id)?.menuTitle
-        // A global hotkey must not swallow fixed menu equivalents like Quit.
         let fixed = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
             $0.identifier == nil && binding.isBound && $0.keyEquivalent.lowercased() == binding.key
                 && ShortcutModifiers(eventFlags: $0.keyEquivalentModifierMask) == binding.mods
@@ -207,7 +180,6 @@ final class KeyboardShortcutsView: NSView {
     }
 
     @objc private func registryChanged() {
-        // Refresh every row's displayed binding + reset-button visibility.
         for entry in registry.entries {
             let binding = registry.binding(for: entry.id)
             rowButtons[entry.id]?.binding = binding
@@ -216,18 +188,7 @@ final class KeyboardShortcutsView: NSView {
     }
 }
 
-// MARK: - Recorder button
-
-/// Button that displays the current keyboard shortcut. Clicking puts
-/// it into "recording" mode where the next key event captured becomes
-/// the new binding. Esc cancels recording; Delete/Backspace clears
-/// the binding entirely.
-///
-/// While recording we install a local NSEvent monitor that consumes
-/// the keypress before it reaches the menu system — without this,
-/// recording ⌘W would close the window before we saw the keystroke.
 final class ShortcutRecorderButton: NSButton {
-
     var binding: ShortcutBinding {
         didSet { refreshTitle() }
     }
@@ -289,7 +250,7 @@ final class ShortcutRecorderButton: NSButton {
                 return event
             }
             self.handleEvent(event)
-            return nil   // swallow — don't let the menu / responder chain see it
+            return nil
         }
     }
 
@@ -309,21 +270,13 @@ final class ShortcutRecorderButton: NSButton {
         refreshTitle()
     }
 
-    /// Translate a keyDown event into a `ShortcutBinding` and commit.
-    /// Special cases:
-    ///   - Esc → cancel recording, leave binding unchanged
-    ///   - Delete / Backspace alone → clear binding to unbound
-    ///   - Anything else → treat as the new combo
     private func handleEvent(_ event: NSEvent) {
-        // flagsChanged doesn't give us a key — wait for keyDown.
         guard event.type == .keyDown else { return }
 
-        // Esc (keyCode 53) cancels.
         if event.keyCode == 53 {
             stopMonitor()
             return
         }
-        // Delete / Backspace (keyCode 51) with no modifiers clears.
         if event.keyCode == 51, event.modifierFlags
             .isDisjoint(with: [.command, .shift, .option, .control]) {
             binding = .unbound
@@ -336,9 +289,6 @@ final class ShortcutRecorderButton: NSButton {
               !chars.isEmpty else {
             return
         }
-        // Require at least one of cmd/shift/opt/ctrl — bare letter
-        // keys aren't useful as menu shortcuts and would shadow
-        // typing in surfaces.
         let mods = ShortcutModifiers(eventFlags: event.modifierFlags
             .intersection([.command, .shift, .option, .control]))
         guard !mods.isEmpty else { return }

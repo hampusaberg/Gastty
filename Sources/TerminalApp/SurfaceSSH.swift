@@ -1,8 +1,6 @@
 import AppKit
 import GhosttyKit
 
-/// Snapshot what was actually launched. Uploads use this route even if a
-/// title changes. Reconnect constructs an entirely new launch by UUID.
 struct SSHLaunch {
     let connection: SavedConnection
     let jump: SavedConnection?
@@ -23,7 +21,6 @@ struct SSHLaunch {
     }
 }
 
-/// Resolve dynamic colors under the overlay's own appearance on each redraw.
 final class PaneOverlayStack: NSStackView {
     override var wantsUpdateLayer: Bool { true }
 
@@ -56,8 +53,6 @@ extension SurfaceHostView {
         }
     }
 
-    // A PTY combines stdout and stderr. Inspect only the active screen on
-    // authentication failure. Keep the fixed hint, never the terminal contents.
     private func signingFailureHint(for launch: SSHLaunch) -> KeyInstaller.PIVFailure? {
         guard let surface else { return nil }
         var selection = ghostty_selection_s()
@@ -114,9 +109,6 @@ extension SurfaceHostView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak notice] in notice?.removeFromSuperview() }
     }
 
-    // Ghostty polls termios every 200 ms and suspends polling on blur.
-    // Recheck its password heuristic at delivery, including unfocused peers.
-    // Never hold the slave open across events (it would delay PTY hangup).
     var safeToMirror: Bool {
         guard !requestsSecureInput, let surface else { return false }
         let name = ghostty_surface_tty_name(surface)
@@ -156,8 +148,6 @@ extension SurfaceHostView {
     }
 }
 
-/// Darwin's login wrapper can lose the child's status. Keep a read descriptor
-/// to the launcher's unlinked result and read it only on Ghostty's exit event.
 final class SSHExitStatus {
     let path: String
     private let file: FileHandle

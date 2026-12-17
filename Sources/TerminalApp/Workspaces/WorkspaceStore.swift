@@ -1,23 +1,6 @@
 import AppKit
 import Foundation
 
-/// Process-wide store of workspaces.
-///
-/// Persists as JSON at `~/Library/Application Support/<bundle>/workspaces.json`.
-/// Per-workspace data (connections + session state) lives under
-/// `workspaces/<uuid>/` next to that file so each workspace is a clean,
-/// inspectable folder.
-///
-/// On first launch, if no `workspaces.json` exists, the store creates a
-/// "Default" workspace and migrates any top-level `connections.json` /
-/// `state.json` into it — pre-workspace users keep their data with zero
-/// effort.
-///
-/// Posts `WorkspaceStore.didChange` on add / remove / rename / icon
-/// changes; posts `WorkspaceStore.willSwitch` *before* and
-/// `WorkspaceStore.didSwitch` *after* a workspace switch so listeners
-/// (`ConnectionStore`, `AppDelegate`'s window restore) can save and
-/// reload around the transition.
 final class WorkspaceStore {
     static let shared = WorkspaceStore()
 
@@ -25,15 +8,10 @@ final class WorkspaceStore {
     static let willSwitch = Notification.Name("TerminalWorkspaceWillSwitch")
     static let didSwitch = Notification.Name("TerminalWorkspaceDidSwitch")
 
-    /// All workspaces in display order. Mutations preserve insertion
-    /// order; reorders are explicit via `move(_:to:)`.
     private(set) var workspaces: [Workspace] = []
 
-    /// Currently active workspace. Always non-nil — bootstrap guarantees
-    /// at least the Default workspace exists.
     private(set) var activeID: UUID
 
-    /// Convenience accessor.
     var active: Workspace {
         workspaces.first(where: { $0.id == activeID })
             ?? workspaces.first
@@ -42,14 +20,9 @@ final class WorkspaceStore {
     }
 
     private init() {
-        // Bootstrap order: load workspaces.json if present, otherwise
-        // create the Default workspace and try to migrate any
-        // pre-workspaces data into it.
         if let loaded = Self.loadFromDisk() {
             self.workspaces = loaded.workspaces
             self.activeID = loaded.activeID
-            // Belt-and-suspenders: if `activeID` doesn't match any known
-            // workspace (manual JSON edit, corrupt file), fall back.
             if !workspaces.contains(where: { $0.id == activeID }),
                let first = workspaces.first {
                 self.activeID = first.id
@@ -65,17 +38,10 @@ final class WorkspaceStore {
         }
     }
 
-    // MARK: - Public paths
-
-    /// Directory holding the active workspace's per-workspace files
-    /// (connections.json, state.json). Callers create the directory
-    /// themselves if needed.
     static func activeWorkspaceDirectory() -> URL? {
         guard let base = PrivateStorage.supportDirectory() else { return nil }
         return PrivateStorage.workspace(shared.activeID, under: base)
     }
-
-    // MARK: - Mutations
 
     @discardableResult
     func add(name: String, iconSymbol: String) -> Workspace {
@@ -100,23 +66,14 @@ final class WorkspaceStore {
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
-    /// Remove a workspace and its on-disk data. The Default workspace
-    /// (first in the list, never removable) is protected — calls
-    /// targeting it are silently ignored. Removing the active workspace
-    /// switches to the first remaining one first.
     func remove(_ id: UUID) {
         guard workspaces.count > 1,
               let idx = workspaces.firstIndex(where: { $0.id == id }),
               idx != 0 else { return }
         if activeID == id, let first = workspaces.first {
-            // Switch away before deleting so the active-workspace
-            // listeners aren't pointing at a directory we're about to
-            // delete.
             switchTo(first.id)
         }
         workspaces.remove(at: idx)
-        // Delete the on-disk folder for this workspace — best-effort, the
-        // app keeps working even if the delete fails.
         if let base = PrivateStorage.supportDirectory() {
             let dir = base
                 .appendingPathComponent("workspaces", isDirectory: true)
@@ -127,13 +84,6 @@ final class WorkspaceStore {
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
-    /// Switch to another workspace. Listeners react in order:
-    ///   1. `willSwitch` — `AppDelegate` snapshots the current window
-    ///      layout into the OLD workspace's state.json.
-    ///   2. `activeID` updates.
-    ///   3. `didSwitch` — `ConnectionStore` reloads its data from the
-    ///      NEW workspace; `AppDelegate` closes current windows and
-    ///      restores the new workspace's saved tabs.
     func switchTo(_ id: UUID) {
         guard id != activeID, workspaces.contains(where: { $0.id == id }) else { return }
         NotificationCenter.default.post(name: Self.willSwitch, object: self,
@@ -143,8 +93,6 @@ final class WorkspaceStore {
         NotificationCenter.default.post(name: Self.didSwitch, object: self,
                                         userInfo: ["to": id])
     }
-
-    // MARK: - Persistence
 
     private struct PersistedRoot: Codable {
         var version: Int
@@ -176,10 +124,6 @@ final class WorkspaceStore {
         }
     }
 
-    /// One-shot migration: if the user has connections.json / state.json
-    /// at the top level of the support directory (from before
-    /// workspaces existed), move them into the Default workspace's
-    /// folder so the user's data follows them.
     private static func migrateLegacyDataIfPresent(into defaultWS: Workspace) {
         guard let base = PrivateStorage.supportDirectory() else { return }
         let fm = FileManager.default

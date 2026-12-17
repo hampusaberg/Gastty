@@ -1,10 +1,4 @@
 #!/usr/bin/env swift
-//
-// Render the app's prompt glyph at multiple resolutions and use
-// iconutil to package it for Finder, the Dock and the About panel.
-//
-// Usage:   scripts/generate-icon.swift [output-dir]
-// Default: writes Resources/AppIcon.icns relative to the repo root.
 
 import Cocoa
 import Foundation
@@ -45,9 +39,6 @@ func renderIcon() -> NSImage {
     }
 }
 
-/// Rasterise `image` at exactly `pixels × pixels` and write it as PNG.
-/// Using NSBitmapImageRep + high-quality interpolation gives crisp
-/// downsampled output across the iconset's resolution spread.
 func writePNG(_ image: NSImage, to url: URL, pixels: Int) throws {
     guard let bitmap = NSBitmapImageRep(
         bitmapDataPlanes: nil,
@@ -70,8 +61,6 @@ func writePNG(_ image: NSImage, to url: URL, pixels: Int) throws {
     try data.write(to: url)
 }
 
-// macOS expects these exact filenames inside an .iconset — iconutil
-// rejects anything else.
 let sizes: [(name: String, pixels: Int)] = [
     ("icon_16x16.png", 16),
     ("icon_16x16@2x.png", 32),

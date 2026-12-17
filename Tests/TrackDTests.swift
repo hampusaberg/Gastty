@@ -104,7 +104,6 @@ final class QuickTerminalTests: XCTestCase {
         let slide = state.begin(showing: true, appActive: false)
         XCTAssertFalse(state.shouldCancelOnResignActive)
         XCTAssertTrue(state.focusPending)
-        // Another application or window can take focus before we ever become key.
         state.cancelFocus()
         state.appActivated()
         XCTAssertFalse(state.focusPending)
@@ -144,7 +143,6 @@ final class QuickTerminalTests: XCTestCase {
         for tick in 13...40 {
             XCTAssertFalse(presses.accept(down: true, time: Double(tick) / 10, repeatDelay: 1.2))
         }
-        // Losing the up event cannot block a subsequent press indefinitely.
         XCTAssertTrue(presses.accept(down: true, time: 6, repeatDelay: 1.2))
         XCTAssertFalse(presses.accept(down: false, time: 6.01, repeatDelay: 1.2))
         XCTAssertTrue(presses.accept(down: true, time: 6.02, repeatDelay: 1.2))

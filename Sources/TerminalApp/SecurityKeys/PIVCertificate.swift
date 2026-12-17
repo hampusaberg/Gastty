@@ -40,7 +40,6 @@ enum Enrollment: String, CaseIterable {
         }
     }
 
-    // RFC 5280 AlgorithmIdentifier, SHA-256 with RSA/ECDSA or pure Ed25519.
     var signatureAlgorithm: Data {
         switch self {
         case .rsa: return Data([48, 13, 6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 11, 5, 0])
@@ -73,7 +72,6 @@ enum Enrollment: String, CaseIterable {
 }
 
 extension CardSlot {
-    /// Certificate labels are hints about origin, never authorization to replace a key.
     var ownership: String {
         guard let certificate, let cert = SecCertificateCreateWithData(nil, certificate.der as CFData) else {
             return "Unknown owner  ·  \(algorithm)  ·  Certificate date unavailable"

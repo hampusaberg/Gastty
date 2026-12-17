@@ -1,8 +1,6 @@
 import Darwin
 import Foundation
 
-/// Only manage directories owned by Gastty. Never chmod Application Support
-/// itself or a user's symlink destination when migrating older installations.
 enum PrivateStorage {
     static func supportDirectory() -> URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
@@ -25,7 +23,6 @@ enum PrivateStorage {
         restrict(directory, directory: true)
     }
 
-    /// Best effort for existing state. A read-only file should still load.
     static func restrict(_ url: URL, directory: Bool = false, privateReference: Bool = false) {
         let noFollow = privateReference ? O_NOFOLLOW_ANY : O_NOFOLLOW
         let fd = open(url.path, O_RDONLY | O_CLOEXEC | noFollow | O_NONBLOCK)
@@ -41,12 +38,9 @@ enum PrivateStorage {
         if needsRestriction { fchmod(fd, target) }
     }
 
-    /// Pin each directory before creating a child. A symlink in any component
-    /// must fail before we create anything under its destination.
     static func writeReference(_ data: Data, named name: String, in directory: URL) throws {
         guard !name.isEmpty, !name.contains("/"), !name.contains("\0"), name != ".", name != "..",
               directory.pathComponents.first == "/", directory.pathComponents.count > 1 else { throw POSIXError(.EINVAL) }
-        // Search-only, so a traverse-only (0711) ancestor still works.
         let flags = O_SEARCH | O_NOFOLLOW | O_CLOEXEC
         var parent = open("/", flags)
         guard parent >= 0 else { throw lastError() }
@@ -86,8 +80,6 @@ enum PrivateStorage {
         return try Data(contentsOf: url)
     }
 
-    /// Create the replacement privately in the same directory, including
-    /// when a connections file is intentionally linked outside the app folder.
     static func write(_ data: Data, to url: URL) throws {
         var path = Array(url.deletingLastPathComponent().appendingPathComponent(".gastty.XXXXXX").path.utf8CString)
         let fd = mkstemp(&path)

@@ -19,7 +19,6 @@ enum PIVProvider: String {
 
     func supports(_ entry: CardSlot) -> Bool {
         guard let key = entry.publicKey, let policy = entry.policy else { return false }
-        // Existing RSA keys can have sizes outside the generation menu.
         if case .rsa = key { return supports(entry.slot, type: .rsa, policy: policy) }
         return self == .yubico && slots.contains(entry.slot)
     }
@@ -88,8 +87,6 @@ extension KeyDevice {
         guard serial != "0", supportsMetadata, (pinAttemptsRemaining ?? 0) > 0, !isDefaultPIN,
               managementKeyState != .factory, managementKeyState != .unknown,
               !slot.unknown, request.slot == slot.slot else { return false }
-        // Resuming only signs and stores a certificate via YubiKit. The key
-        // and its immutable policy must match the interrupted operation.
         if request.operation == .finish {
             return isPending(slot, defaults: defaults) && slot.publicKey?.enrollment == request.type && slot.policy == request.policy
         }
@@ -105,8 +102,6 @@ extension KeyDevice {
         return defaults.string(forKey: progressKey(slot)) == checkpoint(key.fingerprint, in: slot)
     }
 
-    // Replacement can leave the old certificate in place until the new one is
-    // signed. Resume only if it is still the exact certificate we agreed to replace.
     func checkpoint(_ fingerprint: String, in slot: CardSlot) -> String {
         guard let certificate = slot.certificate else { return fingerprint }
         return fingerprint + ":" + Data(SHA256.hash(data: certificate.der)).base64EncodedString()
