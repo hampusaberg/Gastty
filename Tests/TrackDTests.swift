@@ -41,6 +41,20 @@ final class PaletteSearchTests: XCTestCase {
 }
 
 final class QuickTerminalTests: XCTestCase {
+    func testQuickTerminalOnlySwitchPreservesLastWindowSnapshot() {
+        let tab = PersistedSessionState(title: "Work", titleLocked: true, root: .split(
+            orientation: .horizontal, first: .leaf(workingDirectory: "/tmp"),
+            second: .leaf(workingDirectory: nil), ratio: 0.4))
+        let window = PersistedWindowState(frame: nil, sessions: [tab], activeSessionIndex: 0)
+        var saved: PersistedAppState?
+        AppPersistence.saveOpenWindows(PersistedAppState(windows: [window])) { saved = $0 }
+        AppPersistence.saveOpenWindows(PersistedAppState(windows: [])) { saved = $0 }
+        XCTAssertEqual(saved?.windows.first?.sessions.first?.title, "Work")
+        guard case .split(_, _, _, 0.4)? = saved?.windows.first?.sessions.first?.root else {
+            return XCTFail("Missing split layout")
+        }
+    }
+
     func testRapidTogglesIgnoreObsoleteCompletions() {
         var state = QuickTerminalVisibility()
         XCTAssertFalse(state.showing)

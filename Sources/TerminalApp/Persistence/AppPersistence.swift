@@ -132,6 +132,13 @@ enum AppPersistence {
         return try? JSONDecoder().decode(PersistedAppState.self, from: data)
     }
 
+    // The last regular window already saved its layout at close. A later
+    // switch or quit with only Quick Terminal must leave that file alone.
+    static func saveOpenWindows(_ state: PersistedAppState, write: (PersistedAppState) -> Void = save) {
+        guard !state.windows.isEmpty else { return }
+        write(state)
+    }
+
     static func save(_ state: PersistedAppState) {
         guard let url = storeURL() else { return }
         let encoder = JSONEncoder()

@@ -248,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// to the right place. Also captures frames for re-use in
     /// `didSwitch`.
     @objc private func workspaceWillSwitch(_ note: Notification) {
-        AppPersistence.save(snapshotState())
+        AppPersistence.saveOpenWindows(snapshotState())
         TunnelRegistry.shared.stopAll()
         pendingSwitchFrames = controllers.compactMap { $0.window?.frame }
     }
@@ -614,7 +614,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Snapshot tabs / splits / cwds so the next launch can rebuild
         // them. Saved to `state.json` in our App Support folder.
         // The last window may already have saved its layout in willClose.
-        if !controllers.isEmpty { AppPersistence.save(snapshotState()) }
+        AppPersistence.saveOpenWindows(snapshotState())
     }
 
     private func snapshotState() -> PersistedAppState {
