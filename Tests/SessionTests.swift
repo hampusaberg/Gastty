@@ -17,6 +17,8 @@ final class SurfaceHostView: NSView {
     var safeToMirror = true
     private(set) var showsBroadcast = false
     func showBroadcast(_ enabled: Bool) { showsBroadcast = enabled }
+    private(set) var paneCue = PaneCue.none
+    func applyPaneCue(_ cue: PaneCue) { paneCue = cue }
     var commandStatus: CommandStatus?
     var agent: CodingAgent? { didSet { onAgentUpdate?() } }
     var onAgentUpdate: (() -> Void)?
@@ -56,6 +58,45 @@ final class SurfaceHostView: NSView {
 }
 
 final class SessionTests: XCTestCase {
+    @MainActor func testPaneCuesFollowTheActivePaneAndHideForOneOrZoomedPane() throws {
+        let runtime = GhosttyRuntime()
+        let session = Session(runtime: runtime)
+        let first = session.activeSurface
+        XCTAssertEqual(first.paneCue, .none)
+        let second = try XCTUnwrap(session.split(activeFrom: first, direction: .horizontal, placeNewAfter: true, runtime: runtime))
+        XCTAssertEqual([first.paneCue, second.paneCue], [.inactive, .active])
+        let third = try XCTUnwrap(session.split(activeFrom: second, direction: .vertical, placeNewAfter: true, runtime: runtime))
+        XCTAssertEqual([first.paneCue, second.paneCue, third.paneCue], [.inactive, .inactive, .active])
+        XCTAssertTrue(session.focusAdjacentLeaf(forward: true) === first)
+        XCTAssertEqual([first.paneCue, second.paneCue, third.paneCue], [.active, .inactive, .inactive])
+        session.toggleZoom()
+        XCTAssertEqual([first.paneCue, second.paneCue, third.paneCue], [.none, .none, .none])
+        session.toggleZoom()
+        XCTAssertEqual([first.paneCue, second.paneCue, third.paneCue], [.active, .inactive, .inactive])
+        XCTAssertFalse(session.remove(surface: first))
+        XCTAssertEqual([second.paneCue, third.paneCue], [.active, .inactive])
+        XCTAssertFalse(session.remove(surface: third))
+        XCTAssertEqual(second.paneCue, .none)
+    }
+
+    @MainActor func testRestoredSplitsMarkTheFirstPaneActive() throws {
+        let state = PersistedSessionState(title: "Restored", titleLocked: false,
+                                          root: .split(orientation: .horizontal, first: .leaf(workingDirectory: nil),
+                                                       second: .leaf(workingDirectory: nil), ratio: 0.5))
+        let session = Session(runtime: GhosttyRuntime(), restoring: state)
+        XCTAssertEqual(session.rootNode.allLeaves().map(\.paneCue), [.active, .inactive])
+    }
+
+    func testPaneDimStyleClampsLikeGhostty() {
+        XCTAssertEqual(PaneDimStyle().overlayAlpha, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(PaneDimStyle(opacity: 0.05).overlayAlpha, 0.85, accuracy: 1e-9)
+        XCTAssertEqual(PaneDimStyle(opacity: 1.4).overlayAlpha, 0)
+        XCTAssertEqual(PaneCue(leafCount: 1, zoomed: false, active: true), .none)
+        XCTAssertEqual(PaneCue(leafCount: 2, zoomed: true, active: false), .none)
+        XCTAssertEqual(PaneDimStyle.ringWidth(increaseContrast: false), 1.5)
+        XCTAssertEqual(PaneDimStyle.ringWidth(increaseContrast: true), 2)
+    }
+
     @MainActor func testZoomStopsBroadcastAndRequiresExplicitRestart() throws {
         let runtime = GhosttyRuntime()
         let session = Session(runtime: runtime)

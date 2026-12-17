@@ -657,11 +657,24 @@ struct Smoke {
                 let right = states.activeSurface
                 precondition(right !== left)
                 waitForWindow(demo) { right.workingDirectory != nil }
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                precondition(right.paneCue == .active && left.paneCue == .inactive)
+                captureBoth("splits")
+                GhosttyRuntime.shared.performSplit(from: right, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
+                let lower = states.activeSurface
+                waitForWindow(demo) { lower.workingDirectory != nil }
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                precondition(lower.paneCue == .active && right.paneCue == .inactive && left.paneCue == .inactive)
+                captureBoth("splits-3")
+                demo.handleSurfaceClose(lower)
+                demoWindow.makeFirstResponder(right)
+                precondition(states.rootNode.allLeaves().count == 2 && states.activeSurface === right)
                 enter("printf '\\033]9;4;1;40\\007'", on: left)
                 waitForWindow(demo) { left.progressBar?.progress?.percent == 40 }
                 states.broadcasting = true
                 demoWindow.contentView!.layoutSubtreeIfNeeded()
                 precondition(left.progressBar!.frame.maxY == left.bounds.maxY - 3)
+                precondition(right.paneCue == .active && right.paneCueInset == 0 && left.cueView?.isHidden == false)
                 captureBoth("broadcast-progress")
                 right.showDisconnected(status: 255)
                 precondition(!states.broadcasting)
@@ -962,6 +975,15 @@ struct Smoke {
         precondition(host.presentationCalls == (beforeSplit.focus + 1, beforeSplit.visibility))
         precondition(second.presentationCalls == (1, 0), "New split should register focus once")
         window.contentView!.layoutSubtreeIfNeeded()
+        precondition(second.paneCue == .active && host.paneCue == .inactive)
+        let ring = second.cueView!, shade = host.cueView!
+        precondition(!ring.isHidden && ring.frame == second.bounds && ring.layer!.backgroundColor == nil)
+        precondition(ring.layer!.borderWidth == PaneDimStyle.ringWidth(
+            increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast))
+        precondition(!shade.isHidden && shade.frame == host.bounds && shade.layer!.borderWidth == 0)
+        precondition(abs(shade.layer!.backgroundColor!.alpha - GhosttyRuntime.shared.paneDim.overlayAlpha) < 0.01)
+        precondition(second.subviews.first === ring && ring.hitTest(NSPoint(x: 10, y: 10)) == nil)
+        precondition(PaneDimStyle.defaultOpacity == GhosttyRuntime.shared.paneDim.opacity)
         let originalViews = session.rootNode.allLeaves()
         let originalParent = host.superview
         let originalTab = tabs().first!
@@ -1248,6 +1270,7 @@ struct Smoke {
         precondition(ghostty_surface_binding_action(third.surface!, toggle, UInt(toggle.utf8.count)))
         waitForWindow { session.isZoomed && second.window == nil && second.progressBar?.progress?.percent == 25 }
         precondition(second.presentation?.isVisible == false)
+        precondition(third.paneCue == .none && third.cueView?.isHidden != false && third.paneCueInset == 0)
         wc.handleSurfaceClose(third)
         precondition(!session.isZoomed && session.activeSurface === host)
         window.makeFirstResponder(second)
@@ -1256,7 +1279,9 @@ struct Smoke {
         sendCommand("printf '\\033]9;4;1;50\\007'", to: second)
         waitForWindow { second.progressBar?.progress?.percent == 50 }
         window.contentView!.layoutSubtreeIfNeeded()
-        precondition(second.progressBar!.frame.height == 2 && second.progressBar!.frame.maxY == second.bounds.maxY)
+        precondition(second.paneCue == .active && second.paneCueInset > 0)
+        precondition(second.progressBar!.frame.height == 2
+                     && second.progressBar!.frame.maxY == second.bounds.maxY - second.paneCueInset)
         sendCommand("printf '\\033]9;4;0\\007'", to: second)
         waitForWindow { second.progressBar == nil }
         sendCommand("sleep 0.2 && printf '\\007'", to: second)

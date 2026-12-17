@@ -92,6 +92,8 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
     var badgeBottom: CGFloat { upload.map { $0.height + 16 } ?? 8 }
     var showsBroadcast = false
+    var paneCue = PaneCue.none
+    var cueView: PaneCueView?
     var disconnectStatus: UInt32?
     var disconnectHint: KeyInstaller.PIVFailure?
     var acceptsInput: Bool { surface != nil && inputMode == .writable && !closing }
@@ -136,6 +138,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refreshOverlayColors()
+        renderPaneCue()
     }
 
     func refreshOverlayColors() {
@@ -185,6 +188,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
             return
         }
         runtime.register(surface: self)
+        renderPaneCue()
     }
 
     func syncDisplay() {

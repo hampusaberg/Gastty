@@ -72,6 +72,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         chromeSeparator.wantsLayer = true
         root.addSubview(chromeSeparator)
         applySettings(SettingsStore.shared.settings)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(displayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(displayOptionsChanged),
+            name: NSColor.systemColorsDidChangeNotification, object: nil)
 
         let fallback = DispatchWorkItem { [weak self] in self?.syncSurfacePresentation() }
         initialPresentationFallback = fallback
@@ -416,6 +422,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         surfaceContainer.subviews.forEach { $0.removeFromSuperview() }
         let view = session.renderTreeView()
         view.translatesAutoresizingMaskIntoConstraints = false
+        session.refreshPaneCues()
         if let host = view as? SurfaceHostView, host.surface == nil { host.frame = surfaceContainer.bounds }
         surfaceContainer.addSubview(view)
         activeSurfaceConstraints = [
@@ -506,6 +513,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let appearance: NSAppearance.Name = isLight(themeBg) ? .aqua : .darkAqua
         if window.appearance?.name != appearance { window.appearance = NSAppearance(named: appearance) }
 
+        tabBar.sessions.forEach { $0.refreshPaneCues() }
+
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             tintNavigation()
             let separator = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
@@ -532,6 +541,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         case .medium: effect.material = .windowBackground
         case .strong: effect.material = .hudWindow
         }
+    }
+
+    @objc private func displayOptionsChanged() {
+        tabBar.sessions.forEach { $0.refreshPaneCues() }
     }
 
     private func currentThemeBackground() -> NSColor {

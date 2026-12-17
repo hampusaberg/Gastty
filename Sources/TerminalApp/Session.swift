@@ -28,7 +28,16 @@ final class Session {
         }
     }
 
-    var activeSurface: SurfaceHostView
+    var activeSurface: SurfaceHostView {
+        didSet { if activeSurface !== oldValue { refreshPaneCues() } }
+    }
+
+    func refreshPaneCues() {
+        let leaves = rootNode.allLeaves()
+        for leaf in leaves {
+            leaf.applyPaneCue(PaneCue(leafCount: leaves.count, zoomed: isZoomed, active: leaf === activeSurface))
+        }
+    }
 
     var title: String
     var tabColor: TabColor?
@@ -66,6 +75,7 @@ final class Session {
         for leaf in root.allLeaves() {
             leaf.session = self
         }
+        refreshPaneCues()
     }
 
     private static func buildTree(_ persisted: PersistedSplitNode,
@@ -126,6 +136,7 @@ final class Session {
     private(set) var isZoomed = false {
         didSet {
             owner?.tabBar.refreshIndicators(for: self)
+            if isZoomed != oldValue { refreshPaneCues() }
         }
     }
 
@@ -171,6 +182,7 @@ final class Session {
             if !rootNode.allLeaves().contains(where: { $0 === activeSurface }) {
                 activeSurface = rootNode.allLeaves().first ?? activeSurface
             }
+            refreshPaneCues()
             owner?.tabBar.refreshIndicators(for: self)
             return false
         } else {

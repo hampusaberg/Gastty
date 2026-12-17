@@ -25,6 +25,7 @@ final class GhosttyRuntime {
     private var showsAgentIcons = SettingsStore.shared.settings.agentIcons
     private var scheme: ghostty_color_scheme_e?
     private(set) var background: ghostty_config_color_s?
+    private(set) var paneDim = PaneDimStyle()
 
     private var liveSurfaces: NSHashTable<SurfaceHostView> = NSHashTable.weakObjects()
 
@@ -68,6 +69,7 @@ final class GhosttyRuntime {
                 if ghostty_config_get(applied, &color, "background", 10) {
                     GhosttyRuntime.shared.background = color
                 }
+                GhosttyRuntime.shared.paneDim = GhosttyRuntime.paneDimStyle(applied)
                 return true
             }
             if action.tag == GHOSTTY_ACTION_RELOAD_CONFIG {
@@ -296,6 +298,21 @@ final class GhosttyRuntime {
         MainActor.assumeIsolated { applyInputSettings(cfg) }
         var color = ghostty_config_color_s()
         if ghostty_config_get(cfg, &color, "background", 10) { background = color }
+        paneDim = Self.paneDimStyle(cfg)
+    }
+
+    private static func paneDimStyle(_ config: ghostty_config_t) -> PaneDimStyle {
+        var style = PaneDimStyle()
+        var opacity = PaneDimStyle.defaultOpacity
+        let opacityKey = "unfocused-split-opacity"
+        if ghostty_config_get(config, &opacity, opacityKey, UInt(opacityKey.utf8.count)) { style.opacity = opacity }
+        var color = ghostty_config_color_s()
+        let fillKey = "unfocused-split-fill"
+        if ghostty_config_get(config, &color, fillKey, UInt(fillKey.utf8.count))
+            || ghostty_config_get(config, &color, "background", 10) {
+            style.fill = SIMD3(Double(color.r), Double(color.g), Double(color.b)) / 255
+        }
+        return style
     }
 
     deinit {
