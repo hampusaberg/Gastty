@@ -28,7 +28,7 @@ rm "$app/MacOS/Gastty"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.hampusaberg.Gastty.audit' "$app/Info.plist"
 inputs=()
 while IFS= read -r file; do
-  [[ "$file" == */TerminalApp.o ]] || inputs+=("$file")
+  [[ "$file" == */main.o ]] || inputs+=("$file")
 done < "$objects/Gastty.LinkFileList"
 
 # GhosttyKit has one macOS slice. The native and universal archives have different names.

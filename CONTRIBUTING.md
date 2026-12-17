@@ -37,7 +37,7 @@ The [release workflow](.github/workflows/release.yml) overrides `CODE_SIGN_ENTIT
 
 ## Architecture cheatsheet
 
-- **AppKit** owns windows, menus and the responder chain. SwiftUI supplies the `@main` scene and views such as Security Keys.
+- **AppKit** owns windows, menus and the responder chain. `main.swift` starts NSApplication with `AppDelegate`. SwiftUI supplies hosted views such as Security Keys.
 - **Menu actions use the responder chain.** Define `@objc func someAction(_:)` on the class that should handle it (often `AppDelegate` or `TerminalWindowController`), leave the menu item's `target = nil`, and AppKit routes it. The Connections sidebar's gear button is a good example.
 - **`ConnectionStore`, `SettingsStore`, `GhosttyRuntime`** are singletons; they post `Notification`s on mutation and observers refresh.
 - **Persistence** uses `Persistence/PrivateStorage.swift` for file access. `Persistence/AppPersistence.swift` stores terminal layouts. Keep older data readable when changing schemas. See `ConnectionStore.WorkspaceConnectionsFileV2` for the migration to global connections and workspace-local folder references.

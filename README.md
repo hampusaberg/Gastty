@@ -165,7 +165,7 @@ Resources/
 Sources/Askpass/                  GasttyAskpass executable for OpenSSH prompts
 Sources/Auth/                     Authenticated messages shared by the app and helper
 Sources/TerminalApp/
-  TerminalApp.swift               @main + Settings scene
+  main.swift                      AppKit entry point
   AppDelegate.swift               Menu bar, window/tab lifecycle, app icon, onboarding launch
   TerminalWindowController.swift  Per-window: tab bar + surface + sidebar + chrome
   GhosttyRuntime.swift            Singleton libghostty app + callbacks (incl. command-finished)

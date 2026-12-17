@@ -3,7 +3,7 @@ import Foundation
 import GhosttyKit
 import UserNotifications
 
-final class GhosttyRuntime: ObservableObject {
+final class GhosttyRuntime {
     static let shared = GhosttyRuntime()
 
     @MainActor private var notificationLimiter = AttentionLimiter()
