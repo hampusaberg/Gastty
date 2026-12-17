@@ -128,7 +128,7 @@ After a Debug build, run `./scripts/test-ssh-compat/run.sh` with Docker running.
 | Settings panel — font, ligatures, size, cursor, opacity, blur and automatic light/dark theme pairs | ✅ |
 | Theme browser — searchable across **all 512 bundled themes**, with per-row colour preview swatches parsed from the theme file | ✅ |
 | Theme-aware chrome — tab bar, sidebar, and onboarding tint to match the active theme + opacity + blur | ✅ |
-| First-run onboarding — recommended-theme tile picker, opacity + blur preset, keybindings tour | ✅ |
+| [Welcome tour](docs/ONBOARDING.md) — try top tabs and sidebar rows live, choose a theme, explore SSH and review your shortcuts. Reopen from **Help → Show Welcome Tour…** | Available |
 | Bundled app icon + custom About panel | ✅ |
 
 Choose **Settings → Appearance → Match system appearance** to select a light and a dark theme. A theme in your Ghostty config takes priority. Use **Gastty → Open Ghostty Config…** and **Reload Config** (⇧⌘,) to edit and apply it.
