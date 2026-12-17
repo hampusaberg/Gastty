@@ -46,6 +46,7 @@ struct ShortcutConflict: Equatable {
 
 // MARK: - Detector
 
+@MainActor
 final class ShortcutConflictDetector {
 
     /// Posted when new behavioural conflicts are detected. UI listens
@@ -176,18 +177,30 @@ final class ShortcutConflictDetector {
         // Find any registered entry currently bound to this combo.
         // Only delegate actions report noteActionFired. Responder-chain
         // actions still participate in the exact App Shortcuts scan.
-        let matches = registry.entries.filter { !$0.usesResponderChain && registry.binding(for: $0.id) == pressed }
-        guard !matches.isEmpty else { return }
+        guard let match = registry.entries.first(where: {
+            !$0.usesResponderChain && $0.id != "quickTerminal" && registry.binding(for: $0.id) == pressed
+        }), Self.canDispatch(match.id) else { return }
 
         let now = Date()
-        for match in matches {
-            pendingFires[match.id] = now
-        }
+        pendingFires[match.id] = now
 
         // After the firing window, anything still pending is suspect.
         DispatchQueue.main.asyncAfter(deadline: .now() + firingWindow) { [weak self] in
             self?.flushPendingConflicts(pressedAt: now)
         }
+    }
+
+    // Check at key-down, before a successful action could change focus.
+    // Menu state can be stale between menu openings, so validate the target too.
+    static func canDispatch(_ id: String) -> Bool {
+        guard let main = NSApp.mainMenu else { return false }
+        let identifier = NSUserInterfaceItemIdentifier(id)
+        for root in main.items {
+            guard let item = root.submenu?.items.first(where: { $0.identifier == identifier }) else { continue }
+            guard item.isEnabled, !item.isHidden, let target = item.target as? NSMenuItemValidation else { return false }
+            return target.validateMenuItem(item)
+        }
+        return false
     }
 
     private func flushPendingConflicts(pressedAt: Date) {

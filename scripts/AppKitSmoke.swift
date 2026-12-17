@@ -306,6 +306,9 @@ struct Smoke {
             precondition(delegate.palette == nil && delegate.quickTerminal == nil)
             let command = menu.first { $0.title == "Command Palette…" }!
             precondition(command.keyEquivalent == "p" && command.keyEquivalentModifierMask.contains([.command, .shift]))
+            let initialItems = PaletteSources.items(for: host, windows: [wc])
+            precondition(!initialItems.contains { $0.id == "command:commandPalette" })
+            precondition(ShortcutConflictDetector.canDispatch("commandPalette"))
             precondition(app.sendAction(command.action!, to: command.target, from: command))
             let palette = delegate.palette!
             waitForWindow { palette.isKeyWindow && palette.firstResponder is NSTextView }
@@ -329,6 +332,13 @@ struct Smoke {
 
             delegate.showCommandPalette(nil)
             waitForWindow(quick) { palette.isKeyWindow && palette.parent === panel }
+            let regularCount = wc.sessionCount
+            delegate.newTabInCurrentWindow(nil)
+            precondition(quick.sessionCount == 2 && wc.sessionCount == regularCount)
+            delegate.selectTab(menu.first { $0.title == "Show Tab 1" }!)
+            precondition(quick.tabBar.activeSession?.activeSurface === shell)
+            GhosttyRuntime.shared.handleSurfaceClose(quick.tabBar.sessions[1].activeSurface)
+            precondition(quick.sessionCount == 1)
             let field = descendants(palette.contentView!).compactMap { $0 as? NSSearchField }.first!
             field.stringValue = "> Split Right"
             palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
@@ -379,8 +389,14 @@ struct Smoke {
             waitForWindow(demo) { locked.workingDirectory != nil }
             enter("false", on: locked)
             waitForWindow(demo) { locked.commandStatus == .failure(1) }
+            let snippet = Snippet(name: "Smoke fixture", command: "echo smoke")
+            let store = SnippetStore(url: PrivateStorage.supportDirectory()!.appendingPathComponent("snippets.json"))
+            try! store.update(snippet.id, with: snippet)
+            let writableItems = PaletteSources.items(for: locked, windows: [demo])
+            precondition(writableItems.contains { $0.source == .snippet && $0.title == snippet.name })
             locked.toggleReadOnly(nil)
             waitForWindow(demo) { locked.isReadOnly }
+            precondition(!ShortcutConflictDetector.canDispatch("resetTerminal"))
             precondition(!locked.validateMenuItem(menu.first { $0.title == "Paste" }!))
             let lockedItems = PaletteSources.items(for: locked, windows: [demo])
             precondition(!lockedItems.contains { $0.source == .snippet || $0.title == "Snippets…" || $0.title == "Paste" })

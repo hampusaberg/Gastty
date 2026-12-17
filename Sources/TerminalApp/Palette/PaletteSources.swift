@@ -77,7 +77,7 @@ enum PaletteSources {
         for menu in NSApp.mainMenu?.items.compactMap(\.submenu) ?? [] {
             menu.update()
             for item in menu.items where item.isEnabled && !item.isHidden && item.submenu == nil {
-                guard let action = item.action, !item.title.isEmpty,
+                guard let action = item.action, action != #selector(AppDelegate.showCommandPalette(_:)), !item.title.isEmpty,
                       !(item.target is NSWindow) else { continue }
                 let id = item.identifier?.rawValue ?? "\(NSStringFromSelector(action)):\(item.tag)"
                 let entry = registry.entry(for: id)

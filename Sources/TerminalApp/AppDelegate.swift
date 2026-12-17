@@ -814,8 +814,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func currentTerminalController() -> TerminalWindowController? {
-        if let c = NSApp.keyWindow?.windowController as? TerminalWindowController { return c }
-        return controllers.last
+        if let palette = NSApp.keyWindow as? CommandPalette {
+            return palette.parent?.windowController as? TerminalWindowController
+        }
+        return NSApp.keyWindow?.windowController as? TerminalWindowController ?? controllers.last
     }
 
     // MARK: - Menu construction
@@ -1033,7 +1035,8 @@ extension AppDelegate: NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(showCommandPalette(_:)) {
-            return NSApp.keyWindow?.windowController is TerminalWindowController || NSApp.keyWindow is CommandPalette
+            guard let window = NSApp.keyWindow, window.attachedSheet == nil, !window.isSheet else { return false }
+            return window.windowController is TerminalWindowController || window is CommandPalette
         }
         if item.action == #selector(resetActiveTerminal(_:)) {
             guard let host = currentTerminalController()?.tabBar.activeSession?.activeSurface else { return false }

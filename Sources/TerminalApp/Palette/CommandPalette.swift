@@ -267,7 +267,7 @@ private final class PaletteRow: NSTableCellView {
         name.attributedStringValue = highlight(item.title, offsets: result.titleHits)
         detail.attributedStringValue = highlight(item.detail, offsets: result.detailHits)
         updateColors()
-        setAccessibilityLabel([item.title, item.detail, item.shortcut].joined(separator: ", "))
+        setAccessibilityLabel([item.title, item.detail, item.shortcut].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     private func highlight(_ value: String, offsets: [Int]) -> NSAttributedString {
