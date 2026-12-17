@@ -31,28 +31,31 @@ extension TabColor {
     }
 }
 
-/// One overlay clipped by the tab pill. Only the icon, lock and dot
+/// One overlay clipped by the tab pill. Only the icon, zoom, lock and dot
 /// reserve space beside the title. The bottom accent uses the full width.
 final class TabIndicators: NSView {
     private struct State: Equatable {
         var tag: TabColor?
         var agent: CodingAgent?
         var locked = false
+        var zoomed: Bool
+        var attention: Bool
         var disconnected = false
         var status: CommandStatus?
     }
 
+    private(set) var summary: String?
     private var state: State?
     private var icon: NSImage?
     private var dot: TabStatusDot?
     private static let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Read-only pane")?
         .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
+    private static let zoomLabel = "Zoomed pane"
+    private static let zoom = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: zoomLabel)?
+        .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
     var onLayoutChange: ((_ leading: CGFloat, _ trailing: CGFloat) -> Void)?
     var increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
         didSet { if increaseContrast != oldValue { needsDisplay = true } }
-    }
-    var attention = false {
-        didSet { if attention != oldValue { refresh() } }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -60,7 +63,8 @@ final class TabIndicators: NSView {
     func update(_ session: Session) {
         let pane = session.activeSurface
         let next = State(tag: session.tabColor, agent: pane.agent, locked: pane.isReadOnly,
-                         disconnected: pane.disconnected, status: pane.commandStatus)
+                         zoomed: session.isZoomed, attention: session.attention, disconnected: pane.disconnected,
+                         status: pane.commandStatus)
         guard next != state else { return }
         state = next
         refresh()
@@ -69,24 +73,27 @@ final class TabIndicators: NSView {
     private func refresh() {
         guard let state else { return }
         icon = state.agent?.icon
-        dot = TabStatusDot(attention: attention || state.disconnected, status: state.status)
+        dot = TabStatusDot(attention: state.attention, disconnected: state.disconnected, status: state.status)
         var labels: [String] = []
         if let tag = state.tag { labels.append(tag.rawValue.capitalized + " tag") }
         if let agent = state.agent { labels.append(agent.name) }
         if state.locked { labels.append("Read-only pane") }
+        if state.zoomed { labels.append(Self.zoomLabel) }
+        if state.disconnected { labels.append("SSH disconnected") }
+        if state.attention { labels.append("Needs attention") }
         switch dot {
-        case .attention: labels.append(state.disconnected ? "SSH disconnected" : "Needs attention")
         case .success: labels.append("Last command succeeded")
         case .failure(let code): labels.append("Last command failed with exit code \(code)")
-        case nil: break
+        case .disconnected, .attention, nil: break
         }
         let description = labels.joined(separator: ", ")
         isHidden = labels.isEmpty
         setAccessibilityElement(!isHidden)
         setAccessibilityRole(.image)
         setAccessibilityLabel(description)
-        toolTip = isHidden ? nil : description
-        onLayoutChange?(icon == nil ? 8 : 28, (state.locked ? 16 : 0) + (dot == nil ? 0 : 12))
+        summary = isHidden ? nil : description
+        let trailing: CGFloat = (state.locked ? 16 : 0) + (state.zoomed ? 16 : 0) + (dot == nil ? 0 : 12)
+        onLayoutChange?(icon == nil ? 8 : 28, trailing)
         if !isHidden { needsDisplay = true }
     }
 
@@ -110,7 +117,8 @@ final class TabIndicators: NSView {
         if let dot {
             let color: NSColor
             switch dot {
-            case .attention: color = .systemOrange
+            case .disconnected: color = .systemOrange
+            case .attention: color = .systemBlue
             case .failure: color = .systemRed
             case .success: color = .systemGreen
             }
@@ -118,7 +126,11 @@ final class TabIndicators: NSView {
             TabColor.fill(NSBezierPath(ovalIn: rect), with: color, contrast: increaseContrast)
             x -= 12
         }
-        if state.locked { draw(Self.lock, at: x - 12, size: 12) }
+        if state.locked {
+            draw(Self.lock, at: x - 12, size: 12)
+            x -= 16
+        }
+        if state.zoomed { draw(Self.zoom, at: x - 12, size: 12) }
     }
 
     private func draw(_ image: NSImage?, at x: CGFloat, size: CGFloat) {

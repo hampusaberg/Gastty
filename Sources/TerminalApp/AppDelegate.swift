@@ -97,7 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        // Request notification permission for "command finished" alerts.
+        UNUserNotificationCenter.current().delegate = self
+        // Request permission for terminal and command-finished alerts.
         // Async — the user sees the system prompt once on first launch;
         // until they grant it, command-finished notifications silently
         // no-op. Not fatal if they decline.
@@ -179,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        (NSApp.keyWindow?.windowController as? TerminalWindowController)?.tabBar.activeSession?.setAttention(false)
         syncAppFocus()
     }
 
@@ -532,8 +534,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // A tunnel can keep Gastty running with no terminal windows.
-        return controllers.isEmpty && TunnelRegistry.shared.isEmpty
+        activity.canTerminate
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -720,11 +721,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         terminateIfIdle()
     }
 
+    private var activity: AppActivity {
+        let tunnels = TunnelRegistry.shared
+        return AppActivity(hasTerminals: !controllers.isEmpty, hasTunnels: !tunnels.isEmpty,
+                           hasWindows: NSApp.windows.contains { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) },
+                           hasModal: NSApp.modalWindow != nil, pendingTunnelAlerts: tunnels.pendingAlertCount)
+    }
+
     private func terminateIfIdle() {
         guard controllers.isEmpty else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard self?.controllers.isEmpty == true, TunnelRegistry.shared.isEmpty else { return }
-            NSApp.terminate(nil)
+        // Recheck after willClose and outside any nested modal event loop.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard self?.activity.canTerminate == true else { return }
+                NSApp.terminate(nil)
+            }
         }
     }
 
@@ -855,6 +866,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "zoomReset",
                         action: #selector(SurfaceHostView.zoomReset(_:)))
         viewMenu.addItem(.separator())
+        addRegistryItem(to: viewMenu, id: "toggleSplitZoom",
+                        action: #selector(SurfaceHostView.toggleSplitZoom(_:)))
+        addRegistryItem(to: viewMenu, id: "equalizeSplits",
+                        action: #selector(SurfaceHostView.equalizeSplits(_:)))
+        viewMenu.addItem(.separator())
+        addRegistryItem(to: viewMenu, id: "previousPrompt",
+                        action: #selector(SurfaceHostView.previousPrompt(_:)))
+        addRegistryItem(to: viewMenu, id: "nextPrompt",
+                        action: #selector(SurfaceHostView.nextPrompt(_:)))
+        addRegistryItem(to: viewMenu, id: "selectCommandOutput",
+                        action: #selector(SurfaceHostView.selectCommandOutput(_:)))
+        viewMenu.addItem(.separator())
         addRegistryItem(to: viewMenu, id: "readOnly", action: #selector(SurfaceHostView.toggleReadOnly(_:)))
         addRegistryItem(to: viewMenu, id: "resetTerminal",
                         action: #selector(resetActiveTerminal(_:)))
@@ -884,6 +907,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         return main
+    }
+}
+
+// A background tab can request attention while Gastty itself is frontmost.
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification,
+                                            withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completion([.banner, .sound])
     }
 }
 

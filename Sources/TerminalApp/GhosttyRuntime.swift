@@ -12,6 +12,13 @@ import UserNotifications
 final class GhosttyRuntime: ObservableObject {
     static let shared = GhosttyRuntime()
 
+    @MainActor private var notificationLimiter = AttentionLimiter()
+
+    // The smoke harness intercepts external actions at these boundaries.
+    @MainActor var deliverNotification: (UNNotificationRequest) -> Void = { request in
+        UNUserNotificationCenter.current().add(request) { _ in }
+    }
+    @MainActor var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
     lazy var pasteboard = NSPasteboard.general
 
     let app: ghostty_app_t?
@@ -121,6 +128,14 @@ final class GhosttyRuntime: ObservableObject {
                 }
                 return true
 
+            case GHOSTTY_ACTION_TOGGLE_SPLIT_ZOOM, GHOSTTY_ACTION_EQUALIZE_SPLITS:
+                let zoom = action.tag == GHOSTTY_ACTION_TOGGLE_SPLIT_ZOOM
+                DispatchQueue.main.async {
+                    guard host.window != nil, let session = host.session, session.activeSurface === host else { return }
+                    if zoom { session.toggleZoom() } else { session.equalizeSplits() }
+                }
+                return true
+
             case GHOSTTY_ACTION_NEW_SPLIT:
                 let direction = action.action.new_split
                 DispatchQueue.main.async {
@@ -161,13 +176,46 @@ final class GhosttyRuntime: ObservableObject {
                 }
                 return true
 
+            case GHOSTTY_ACTION_MOUSE_SHAPE:
+                let shape = action.action.mouse_shape
+                host.pendingOutput.enqueue(for: host) { $0.shape = shape }
+                return true
+
+            case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+                let link = action.action.mouse_over_link
+                let value = GhosttyRuntime.linkText(link.url, length: link.len) ?? ""
+                let preview = TerminalContent.link(value)?.absoluteString ?? ""
+                host.pendingOutput.enqueue(for: host) { $0.link = preview }
+                return true
+
+            case GHOSTTY_ACTION_PROGRESS_REPORT:
+                if let progress = PaneProgress(action.action.progress_report) {
+                    host.pendingOutput.enqueue(for: host) { $0.report(progress) }
+                }
+                return true
+
+            case GHOSTTY_ACTION_RING_BELL:
+                host.pendingOutput.enqueue(for: host) { $0.attention = true }
+                return true
+
+            case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
+                let message = action.action.desktop_notification
+                let title = message.title.map { String(cString: $0) } ?? ""
+                let body = message.body.map { String(cString: $0) } ?? ""
+                guard let notice = TerminalContent.notification(title: title, body: body) else { return true }
+                host.pendingOutput.enqueue(for: host) {
+                    $0.attention = true
+                    $0.notification = notice
+                }
+                return true
+
             case GHOSTTY_ACTION_OPEN_URL:
                 let link = action.action.open_url
                 // Consume unsupported actions too, so no fallback opener runs.
-                guard host.handlingLinkClick, let bytes = link.url, link.len <= 8192,
-                      let value = String(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(link.len)), encoding: .utf8),
+                guard Thread.isMainThread, MainActor.assumeIsolated({ host.handlingLinkClick }),
+                      let value = GhosttyRuntime.linkText(link.url, length: link.len),
                       let url = TerminalContent.link(value) else { return true }
-                DispatchQueue.main.async { NSWorkspace.shared.open(url) }
+                DispatchQueue.main.async { GhosttyRuntime.shared.openLink(url) }
                 return true
 
             case GHOSTTY_ACTION_PWD:
@@ -187,6 +235,7 @@ final class GhosttyRuntime: ObservableObject {
                 let exitCode = action.action.command_finished.exit_code
                 let nanos = action.action.command_finished.duration
                 DispatchQueue.main.async {
+                    host.hasShellMarkers = true
                     host.commandFinished(exitCode: exitCode)
                     GhosttyRuntime.shared.notifyCommandFinished(host: host,
                                                                  durationNanos: nanos)
@@ -291,6 +340,11 @@ final class GhosttyRuntime: ObservableObject {
     deinit {
         if let app { ghostty_app_free(app) }
         if let config { ghostty_config_free(config) }
+    }
+
+    private static func linkText(_ bytes: UnsafePointer<CChar>?, length: some BinaryInteger) -> String? {
+        guard let bytes, length > 0, length <= 8192 else { return nil }
+        return String(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(length)), encoding: .utf8)
     }
 
     static func clipboardText(_ entry: ghostty_clipboard_content_s) -> String? {
@@ -513,19 +567,28 @@ extension GhosttyRuntime {
 
         if isUserLookingAt(host: host) { return }
 
+        let title = host.session?.title.trimmingCharacters(in: .whitespaces) ?? ""
+        postNotification(title: title.isEmpty ? "Command finished" : title, body: "Finished after \(Self.formatDuration(seconds))")
+    }
+
+    func requestAttention(_ host: SurfaceHostView, notification: (title: String, body: String)?) {
+        // Attention belongs to a tab. Find, sibling panes and hidden zoom
+        // siblings in the front tab never signal unread activity.
+        guard let session = host.session, let owner = session.owner,
+              owner.tabBar.activeSession !== session || owner.window?.isKeyWindow != true || !NSApp.isActive else { return }
+        session.setAttention(true)
+        guard let notification, notificationLimiter.allow(at: ProcessInfo.processInfo.systemUptime) else { return }
+        postNotification(title: notification.title.isEmpty ? TerminalContent.title(session.title) : notification.title,
+                         body: notification.body, identifier: "attention-\(session.id)")
+    }
+
+    private func postNotification(title: String, body: String, identifier: String = UUID().uuidString) {
         let content = UNMutableNotificationContent()
-        let sessionTitle = host.session?.title.trimmingCharacters(in: .whitespaces) ?? ""
-        content.title = sessionTitle.isEmpty ? "Command finished" : sessionTitle
-        content.body = "Finished after \(Self.formatDuration(seconds))"
+        content.title = title
+        content.body = body
         content.sound = .default
 
-        let request = UNNotificationRequest(identifier: UUID().uuidString,
-                                            content: content,
-                                            trigger: nil)
-        UNUserNotificationCenter.current().add(request) { _ in
-            // Swallow errors silently — most common cause is the user
-            // denied notification permission, which isn't actionable.
-        }
+        deliverNotification(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
 
     /// Returns true when the surface is the focused pane of the active
@@ -535,7 +598,7 @@ extension GhosttyRuntime {
     private func isUserLookingAt(host: SurfaceHostView) -> Bool {
         guard NSApp.isActive,
               let window = host.window,
-              window.isKeyWindow,
+              window.isKeyWindow, window.firstResponder === host,
               let session = host.session,
               session.activeSurface === host else {
             return false

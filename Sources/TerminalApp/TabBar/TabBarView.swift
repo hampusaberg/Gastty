@@ -216,6 +216,7 @@ final class TabBarView: NSView {
     }
 
     func applyContrast(_ increased: Bool) {
+        stack.needsDisplay = true
         for item in items.values { item.indicators.increaseContrast = increased }
     }
 
@@ -356,8 +357,6 @@ final class TabBarView: NSView {
         scrollActiveTabIntoView()
     }
 
-    func refreshIndicators(for session: Session) { items[session.id]?.refreshIndicators() }
-
     func remove(session: Session) {
         guard let item = items[session.id] else { return }
         session.rootNode.allLeaves().forEach { $0.prepareForClose() }
@@ -404,6 +403,8 @@ final class TabBarView: NSView {
     }
     var count: Int { sessions.count }
     var isEmpty: Bool { sessions.isEmpty }
+
+    func refreshIndicators(for session: Session) { items[session.id]?.refreshIndicators() }
 
     func refreshTitle(for session: Session) { items[session.id]?.refreshTitle() }
 
@@ -646,7 +647,10 @@ final class TabBarView: NSView {
 
     // MARK: - Called by TabItemView
 
-    func activate(session: Session) { setActive(session: session) }
+    func activate(session: Session) {
+        session.setAttention(false)
+        setActive(session: session)
+    }
     func close(session: Session) { delegate?.tabBar(self, didRequestCloseOf: session) }
     func duplicate(session: Session) { delegate?.tabBar(self, didRequestDuplicateOf: session) }
 }

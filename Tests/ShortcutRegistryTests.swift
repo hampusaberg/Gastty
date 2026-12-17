@@ -2,11 +2,12 @@ import AppKit
 import XCTest
 
 final class ShortcutRegistryTests: XCTestCase {
-    func testSSHAndInputCommandsHaveDistinctDefaults() {
+    func testDefaultShortcutsAreUnique() {
         let registry = ShortcutRegistry(overrides: [:])
         let ids = Set(registry.entries.map(\.id))
         XCTAssertEqual(ids.count, registry.entries.count)
-        for id in ["secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast"] {
+        for id in ["secureKeyboard", "readOnly", "reloadConfig", "openConfig", "reconnectSSH", "snippets", "broadcast",
+                   "toggleSplitZoom", "equalizeSplits", "previousPrompt", "nextPrompt"] {
             XCTAssertTrue(ids.contains(id), id)
         }
         for entry in registry.entries {

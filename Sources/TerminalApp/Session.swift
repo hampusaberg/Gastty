@@ -8,10 +8,18 @@ final class Session {
     // A background tab has no view in the window hierarchy.
     weak var owner: TerminalWindowController?
 
+    private(set) var attention = false
+
+    func setAttention(_ value: Bool) {
+        guard attention != value else { return }
+        attention = value
+        owner?.tabBar.refreshIndicators(for: self)
+    }
+
     /// Root of the split tree. Single-pane sessions have a leaf root.
     var rootNode: SplitNode
     var canBroadcast: Bool {
-        guard activeSurface.acceptsInput else { return false }
+        guard !isZoomed, activeSurface.acceptsInput else { return false }
         let panes = rootNode.allLeaves().filter { $0.acceptsInput }
         return panes.count > 1 && panes.allSatisfy { $0.safeToMirror }
     }
@@ -144,7 +152,32 @@ final class Session {
     var surfaceView: SurfaceHostView { activeSurface }
 
     /// Recursively rebuild the NSView hierarchy for this session.
-    func renderTreeView() -> NSView { rootNode.render() }
+    func renderTreeView() -> NSView {
+        rootNode.displayedRoot(zooming: isZoomed ? activeSurface : nil).render()
+    }
+
+    private(set) var isZoomed = false {
+        didSet {
+            owner?.tabBar.refreshIndicators(for: self)
+        }
+    }
+
+    func toggleZoom() {
+        guard !rootNode.isLeaf else { return }
+        if isZoomed, owner?.tabBar.activeSession === self, owner?.window?.isKeyWindow == true, NSApp.isActive {
+            setAttention(false)
+        }
+        if !isZoomed { broadcasting = false }
+        isZoomed.toggle()
+        owner?.refreshActiveSessionTree()
+    }
+
+    func equalizeSplits() {
+        guard !rootNode.isLeaf else { return }
+        if isZoomed { isZoomed = false }
+        rootNode.equalize()
+        owner?.refreshActiveSessionTree()
+    }
 
     // MARK: - Split / close
 
@@ -154,6 +187,7 @@ final class Session {
                runtime: GhosttyRuntime,
                adding pane: SurfaceHostView? = nil) -> SurfaceHostView? {
         guard let node = rootNode.nodeContaining(activeFrom) else { return nil }
+        if isZoomed { isZoomed = false }
         broadcasting = false
         let newSurface = pane ?? SurfaceHostView(runtime: runtime)
         newSurface.session = self
@@ -168,11 +202,14 @@ final class Session {
     func remove(surface: SurfaceHostView) -> Bool {
         broadcasting = false
         if let newRoot = SplitNode.remove(surface, from: rootNode) {
+            if isZoomed && (surface === activeSurface || newRoot.isLeaf) { isZoomed = false }
             rootNode = newRoot
             // Pick a new active surface: prefer first remaining leaf.
             if !rootNode.allLeaves().contains(where: { $0 === activeSurface }) {
                 activeSurface = rootNode.allLeaves().first ?? activeSurface
             }
+            // Background tabs won't receive a first-responder callback.
+            owner?.tabBar.refreshIndicators(for: self)
             return false
         } else {
             return true
@@ -181,6 +218,7 @@ final class Session {
 
     /// ⌘[ / ⌘] — cycle focus among leaves in document order.
     func focusAdjacentLeaf(forward: Bool) -> SurfaceHostView? {
+        guard !isZoomed else { return nil }
         let leaves = rootNode.allLeaves()
         guard leaves.count > 1, let idx = leaves.firstIndex(where: { $0 === activeSurface }) else {
             return nil
@@ -198,6 +236,7 @@ final class Session {
     /// Spatial search across all leaves: picks the leaf whose center lies in
     /// the requested half-plane relative to the active leaf and is closest.
     func focusLeaf(in direction: FocusDirection) -> SurfaceHostView? {
+        guard !isZoomed else { return nil }
         let leaves = rootNode.allLeaves()
         guard leaves.count > 1, activeSurface.window != nil else { return nil }
         let activeCenter = centerInWindow(activeSurface)

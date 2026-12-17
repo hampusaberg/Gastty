@@ -49,7 +49,8 @@ final class UploadIndicator: NSObject {
     private weak var host: SurfaceHostView?
     private let transfer: SFTPUpload
     private let prompts: AskpassSession
-    private let stack = NSStackView()
+    private let stack = PaneOverlayStack()
+    var height: CGFloat { ceil(stack.fittingSize.height) }
     private let label = NSTextField(labelWithString: "Connecting…")
     private var cancelled = false
     private var overwrite: (alert: NSAlert, reply: OverwriteReply)?
@@ -92,8 +93,6 @@ final class UploadIndicator: NSObject {
         stack.addArrangedSubview(NSButton(title: "Cancel", target: self, action: #selector(cancel)))
         stack.edgeInsets = NSEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
         stack.wantsLayer = true
-        stack.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        stack.layer?.cornerRadius = 9
         stack.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(stack)
         NSLayoutConstraint.activate([

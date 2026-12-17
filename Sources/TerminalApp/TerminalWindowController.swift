@@ -223,6 +223,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
                 replacement.session = session
                 node.kind = .leaf(replacement)
                 session.activeSurface = replacement
+                tabBar.refreshIndicators(for: session)
                 host.session = nil
                 if !session.titleLocked { session.title = connection.displayName }
                 refreshSessionTitle(session)
@@ -362,6 +363,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     // MARK: - TabBarDelegate
 
     func tabBar(_ bar: TabBarView, didActivate session: Session) {
+        if window?.isKeyWindow == true && NSApp.isActive { session.setAttention(false) }
         for other in bar.sessions where other !== session && other.broadcasting { other.broadcasting = false }
         installSurfaceView(for: session)
         window?.title = session.title
@@ -397,7 +399,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let incoming = session.rootNode.allLeaves()
         let detached = installedSurfaces.subtracting(incoming)
         let affected = Array(detached) + incoming
-        affected.forEach { $0.defersPresentation = true }
+        for host in affected {
+            host.defersPresentation = true
+            host.pointer.clearPreview()
+        }
         defer {
             installedSurfaces = Set(incoming)
             for host in affected {
@@ -467,13 +472,19 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func handleSurfaceClose(_ host: SurfaceHostView) {
         guard let session = host.session,
               tabBar.sessions.contains(where: { $0 === session }) else { return }
+        let wasHidden = host.superview == nil
         host.prepareForClose()
         let empty = session.remove(surface: host)
         if empty {
             tabBar.remove(session: session)
             if tabBar.isEmpty { window?.performClose(nil) }
         } else if tabBar.activeSession === session {
-            installSurfaceView(for: session)
+            // Removing a hidden sibling leaves the zoomed view and Find editor intact.
+            if wasHidden {
+                installedSurfaces.remove(host)
+            } else {
+                installSurfaceView(for: session)
+            }
         }
     }
 
@@ -610,6 +621,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        tabBar.activeSession?.setAttention(false)
         refreshSurfaceFocus()
     }
 

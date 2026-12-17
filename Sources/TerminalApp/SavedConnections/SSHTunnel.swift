@@ -44,6 +44,15 @@ final class TunnelRegistry: NSObject {
     static let shared = TunnelRegistry()
     static let changed = Notification.Name("GasttyTunnelsChanged")
 
+    private struct StoppedTunnel {
+        let name: String
+        weak var window: NSWindow?
+    }
+
+    // Keep the current alert in the queue until its sheet or modal returns.
+    private var alerts: [StoppedTunnel] = []
+    var pendingAlertCount: Int { alerts.count }
+
     var onLastTunnelStopped: (() -> Void)?
     private var running = [UUID: SSHTunnel]() {
         didSet { NotificationCenter.default.post(name: Self.changed, object: self) }
@@ -78,22 +87,42 @@ final class TunnelRegistry: NSObject {
         guard running[id] == nil else { return }
         running[id] = try SSHTunnel(connection: connection, window: window) { [weak self, weak window] tunnel in
             guard let self, self.running[id] === tunnel else { return }
+            self.alerts.append(StoppedTunnel(name: TerminalContent.pastePreview(connection.displayName), window: window))
             self.running.removeValue(forKey: id)
-            let alert = NSAlert()
-            alert.messageText = "Tunnel stopped for \(connection.displayName)"
-            alert.informativeText = "Check your SSH connection and that the listening ports are available."
-            let candidates = [window, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows
-            if let parent = candidates.first(where: {
-                $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain && $0.attachedSheet == nil
-            }) {
-                alert.beginSheetModal(for: parent) { _ in
-                    if self.running.isEmpty { self.onLastTunnelStopped?() }
-                }
-            } else {
-                NSApp.activate(ignoringOtherApps: true)
-                alert.runModal()
-                if self.running.isEmpty { self.onLastTunnelStopped?() }
-            }
+            if self.alerts.count == 1 { self.scheduleAlert() }
+        }
+    }
+
+    private func scheduleAlert() {
+        // Wait for unrelated app-modal dialogs to return before presenting.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.presentAlert() }
+        }
+    }
+
+    private func presentAlert() {
+        guard let stopped = alerts.first else { return }
+        let alert = NSAlert()
+        alert.messageText = "Tunnel stopped for \(stopped.name)"
+        alert.informativeText = "Check your SSH connection and that the listening ports are available."
+        let candidates = [stopped.window, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows
+        if let parent = candidates.first(where: {
+            $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain && $0.attachedSheet == nil
+        }) {
+            alert.beginSheetModal(for: parent) { _ in self.alertFinished() }
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+            alertFinished()
+        }
+    }
+
+    private func alertFinished() {
+        alerts.removeFirst()
+        if !alerts.isEmpty {
+            scheduleAlert()
+        } else if running.isEmpty {
+            onLastTunnelStopped?()
         }
     }
 }

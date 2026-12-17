@@ -58,8 +58,18 @@ Daily-driver feature-complete. The small / medium polish items from the original
 | Custom split view — 8pt grab area, hover highlight, double-click to equalize, smooth proportional resize | ✅ |
 | Drag-to-resize splits with a per-pane minimum so dividers can't squash a pane into a sliver | ✅ |
 | Nested splits balanced correctly at any depth | ✅ |
+| Zoom Focused Pane (⇧⌘Return) and Equalize Splits (⌃⌘=) | ✅ |
+| Link preview and pointer on ⌘-hover, verified URL schemes on ⌘-click | ✅ |
+| Jump to previous/next prompt (⌘↑ / ⌘↓) and select command output with shell integration | ✅ |
+| OSC 9;4 progress, error, pause and indeterminate bars with Reduce Motion support | ✅ |
 | Divider positions persist across tab switches *and* app relaunch | ✅ |
 | Find in scrollback (⌘F) | ✅ |
+
+**View → Zoom Focused Pane** fills the tab until you toggle it again. Hidden panes keep running. Switching tabs preserves zoom, and saving the session preserves the original split layout. Splitting, equalizing or closing the zoomed pane returns to the full layout. Equalize gives adjacent panes along the same axis equal space.
+
+**View → Select Command Output…** lets you click an output block to select it. Esc cancels. You can also ⌘-triple-click the output directly. Prompt commands become available after the shell reports a completed command and stay disabled while a program captures the mouse. Local zsh, fish and modern Bash support Ghostty shell integration. Apple’s `/bin/bash` lacks automatic integration. Remote shells need their own prompt markers. Set shortcuts in **Settings → Keyboard**.
+
+Hold ⌘ over a link to preview its destination. ⌘-click opens HTTP, HTTPS, mailto and validated SSH URLs. File paths and other schemes are ignored.
 
 ### SSH & connections
 
@@ -124,8 +134,12 @@ Right-click a tab to pin it or change its color. The saved connection editor als
 | Feature | Status |
 |---|---|
 | Command-finished notifications when the user isn't looking (≥ 5 s threshold, suppressed when the pane is focused) | ✅ |
+| Background bell and OSC 9/777 attention dots, cleared on focus | ✅ |
+| macOS alerts for unfocused panes via OSC 9/777, limited to one every five seconds across the app | ✅ |
 | OSC tab-title updates from the shell (debounced 80 ms so zsh-theme bursts don't cause flicker) | ✅ |
 | **Session restore** — windows, tabs, splits, divider ratios, and working directories survive relaunch | ✅ |
+
+A pane’s progress bar disappears on an explicit removal or after 15 seconds without an update. A bell silently marks a background tab or a tab in an inactive window. The front tab ignores bells and desktop alerts from all its panes, including those hidden by zoom or behind Find. Desktop alerts require macOS notification permission. Set `desktop-notifications = false` in Ghostty config to ignore OSC 9/777 alerts.
 
 ## Layout
 

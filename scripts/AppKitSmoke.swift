@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import GhosttyKit
+import UserNotifications
 @testable import Gastty
 
 @main
@@ -35,6 +36,8 @@ struct Smoke {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         GhosttyRuntime.shared.pasteboard = board
+        var notifications: [UNNotificationRequest] = []
+        GhosttyRuntime.shared.deliverNotification = { notifications.append($0) }
         let delegate = AppDelegate()
         delegate.openInitialWindows()
         let restored = app.windows.compactMap { $0.windowController as? TerminalWindowController }
@@ -295,6 +298,10 @@ struct Smoke {
         precondition(menu.first { $0.title == "New Tab" }?.target === delegate)
         print("Responder-chain zoom passed")
 
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
+
         // Exercise the real PTY, read-only binding and shell integration in a
         // separate window. Everything runs in the smoke script's private home.
         do {
@@ -332,6 +339,9 @@ struct Smoke {
             locked.toggleReadOnly(nil)
             waitForWindow(demo) { locked.isReadOnly }
             precondition(!locked.validateMenuItem(menu.first { $0.title == "Paste" }!))
+            for title in ["Jump to Previous Prompt", "Jump to Next Prompt", "Select Command Output…"] {
+                precondition(locked.validateMenuItem(menu.first { $0.title == title }!))
+            }
             precondition(!delegate.validateMenuItem(menu.first { $0.title == "Reset Terminal" }!))
             enter("true", on: locked)
             let agent = demo.addNewSession(title: "Build • release verification with a long title", tabColor: .blue)
@@ -396,6 +406,29 @@ struct Smoke {
             waitForWindow(demo) { !locked.isReadOnly && tool.agent == nil && tool.commandStatus == .success }
             enter("true", on: locked)
             waitForWindow(demo) { locked.commandStatus == .success }
+            if output != nil {
+                // A detached fixture keeps this combination stable across captures.
+                let fixture = Session(runtime: .shared, title: "Build and test")
+                let active = fixture.split(activeFrom: fixture.activeSurface, direction: .horizontal,
+                                           placeNewAfter: true, runtime: .shared)!
+                active.agent = CodingAgent.match(process: "aider")
+                active.isReadOnly = true
+                fixture.tabColor = .purple
+                fixture.toggleZoom()
+                fixture.setAttention(true)
+                tabs.add(session: fixture, activate: false)
+                let item = descendants(tabs).compactMap { $0 as? TabItemView }.first { $0.session === fixture }!
+                let minimum = item.widthAnchor.constraint(equalToConstant: 120)
+                minimum.isActive = true
+                demoWindow.contentView!.layoutSubtreeIfNeeded()
+                precondition(item.frame.width == 120 && item.toolTip?.contains("Needs attention") == true)
+                screenshot(demoWindow, name: "indicators-minimum")
+                tabs.applyContrast(true)
+                screenshot(demoWindow, name: "indicators-minimum-contrast")
+                tabs.applyContrast(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+                minimum.isActive = false
+                tabs.remove(session: fixture)
+            }
             tabs.togglePin(prod)
             precondition(!prod.pinned && prod.toPersisted().tabColor == .red)
             if output != nil {
@@ -445,9 +478,6 @@ struct Smoke {
             if output != nil { return }
         }
 
-        func descendants(_ view: NSView) -> [NSView] {
-            [view] + view.subviews.flatMap(descendants)
-        }
         // A simulated OpenSSH request through the real surface and helper.
         // No network access, keys, or password input.
         let fingerprint = "SHA256:0123456789012345678901234567890123456789012"
@@ -522,7 +552,11 @@ struct Smoke {
         waitForWindow { retained.disconnected || bar.activeSession !== lost }
         precondition(retained.disconnected && retained.surface != nil)
         let lostTab = descendants(bar).compactMap { $0 as? TabItemView }.first { $0.session === lost }!
-        precondition(lost.tabColor == .purple && lostTab.indicators.toolTip?.contains("SSH disconnected") == true)
+        precondition(lost.tabColor == .purple && lostTab.toolTip?.contains("SSH disconnected") == true)
+        lost.setAttention(true)
+        precondition(lostTab.toolTip?.contains("SSH disconnected, Needs attention") == true)
+        lost.setAttention(false)
+        precondition(lostTab.toolTip?.contains("SSH disconnected") == true)
         precondition(!retained.validateMenuItem(menu.first { $0.title == "Paste" }!))
         let messages = descendants(retained).compactMap { ($0 as? NSTextField)?.stringValue }
         precondition(messages.contains("Disconnected (exit 255)"), "Unexpected status: \(messages)")
@@ -532,12 +566,21 @@ struct Smoke {
         store.update(fixture)
         retained.reconnectSSH(nil)
         precondition(lost.activeSurface !== retained && lost.activeSurface.launch?.connection.host == "clean.invalid")
-        precondition(lost.tabColor == .purple && lostTab.indicators.toolTip?.contains("SSH disconnected") != true)
+        precondition(lost.tabColor == .purple && lostTab.toolTip?.contains("SSH disconnected") != true)
         waitForWindow { bar.activeSession !== lost }
         store.removeFromAllWorkspaces(fixture)
         print("SSH retained exit 255, resolved a fresh UUID target and closed on exit 0")
         wc.activateTab(at: 0)
         window.makeFirstResponder(host)
+        func submitLine(in pane: SurfaceHostView) {
+            pane.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        }
+        func sendCommand(_ value: String, to pane: SurfaceHostView) {
+            ghostty_surface_text(pane.surface!, value, UInt(value.utf8.count))
+            submitLine(in: pane)
+        }
         host.showSnippets(nil)
         waitForWindow { window.attachedSheet?.isKeyWindow == true }
         let snippetViews = descendants(window.attachedSheet!.contentView!)
@@ -546,6 +589,10 @@ struct Smoke {
         snippetFields.first { $0.placeholderString?.contains("Single-line") == true }!.stringValue = "echo SNIPPET-INSERTED"
         snippetViews.compactMap { $0 as? NSButton }.first { $0.title == "Insert" }!.performClick(nil)
         waitForWindow { window.attachedSheet == nil && viewport().contains("SNIPPET-INSERTED") }
+        // Finish the fixture line before testing broadcast and prompt navigation.
+        host.hasShellMarkers = false
+        submitLine(in: host)
+        waitForWindow { host.hasShellMarkers }
         print("Snippet picker inserted into the original pane")
         let firstFolder = store.addFolder(name: "First")
         let secondFolder = store.addFolder(name: "Second")
@@ -662,6 +709,15 @@ struct Smoke {
         waitForWindow { !viewport(second.surface!).isEmpty && session.canBroadcast }
         second.toggleBroadcast(nil)
         precondition(second.broadcastPeers == [host] && host.broadcastBadge != nil)
+        second.toggleSplitZoom(nil)
+        precondition(session.isZoomed && !session.broadcasting && !session.canBroadcast)
+        precondition(host.broadcastBadge == nil && second.broadcastBadge == nil && host.window == nil)
+        second.toggleBroadcast(nil)
+        precondition(!session.broadcasting && second.broadcastPeers.isEmpty)
+        second.toggleSplitZoom(nil)
+        precondition(!session.isZoomed && !session.broadcasting && host.window === window)
+        second.toggleBroadcast(nil)
+        precondition(second.broadcastPeers == [host])
         host.toggleReadOnly(nil)
         waitForWindow { host.isReadOnly }
         precondition(!host.acceptsInput && !session.broadcasting && !session.canBroadcast)
@@ -721,12 +777,16 @@ struct Smoke {
         window.makeFirstResponder(second)
         second.toggleBroadcast(nil)
         board.clearContents()
-        precondition(board.setString("mirrortest", forType: .string))
+        precondition(board.setString("echo mirrortest", forType: .string))
         second.paste(nil)
         second.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                               timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                               characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7)!)
         waitForWindow { viewport().contains("mirrortestx") && viewport(second.surface!).contains("mirrortestx") }
+        host.hasShellMarkers = false
+        second.hasShellMarkers = false
+        submitLine(in: second)
+        waitForWindow { host.hasShellMarkers && second.hasShellMarkers }
         print("Broadcast mirrored text paste and a physical key")
         let other = wc.addNewSession(title: "Other")
         precondition(!session.broadcasting && host.broadcastBadge == nil && second.broadcastBadge == nil)
@@ -741,11 +801,203 @@ struct Smoke {
         precondition([host, second].allSatisfy { $0.presentation?.isVisible == true })
         precondition(host.presentation?.isFocused == false && second.presentation?.isFocused == true)
         print("Background tab occlusion and split focus passed")
+
+        window.makeFirstResponder(host)
+        func mouse(_ type: NSEvent.EventType, y: CGFloat, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            let pt = host.convert(NSPoint(x: 25, y: host.bounds.height - y), to: nil)
+            return NSEvent.mouseEvent(with: type, location: pt, modifierFlags: flags, timestamp: 0,
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        host.hasShellMarkers = false // Wait for this command’s completion marker.
+        sendCommand("seq 1 80", to: host)
+        waitForWindow { host.hasShellMarkers && viewport().contains("79\n80") && !viewport().contains("seq 1 80") }
+        func jumpPrompt(_ key: String, code: UInt16) {
+            let arrow = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                         timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                         characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+            precondition(app.mainMenu!.performKeyEquivalent(with: arrow))
+        }
+        jumpPrompt("\u{f700}", code: 126)
+        waitForWindow { viewport().contains("seq 1 80") && !viewport().contains("79\n80") }
+        jumpPrompt("\u{f701}", code: 125)
+        waitForWindow { viewport().contains("79\n80") && !viewport().contains("seq 1 80") }
+        print("Previous and next prompt shortcuts moved the viewport and returned to the bottom")
+        host.mouseDown(with: mouse(.leftMouseDown, y: 100))
+        host.mouseUp(with: mouse(.leftMouseUp, y: 100))
+        host.selectCommandOutput(nil)
+        let picker = host.outputPicker!
+        precondition(picker.isMonitoring)
+        host.mouseDown(with: mouse(.leftMouseDown, y: 100))
+        host.mouseUp(with: mouse(.leftMouseUp, y: 100))
+        precondition(!picker.isMonitoring && host.outputPicker == nil)
+        var selected = ghostty_text_s()
+        precondition(ghostty_surface_read_selection(surface, &selected))
+        let lines = String(cString: selected.text).split(separator: "\n")
+        ghostty_surface_free_text(surface, &selected)
+        precondition(lines.map(String.init) == (1...80).map(String.init))
+        host.selectCommandOutput(nil)
+        let canceled = host.outputPicker!
+        host.rightMouseDown(with: mouse(.rightMouseDown, y: 100))
+        host.rightMouseUp(with: mouse(.rightMouseUp, y: 100))
+        precondition(host.outputPicker == nil && !canceled.isMonitoring)
+        print("Picker selected all 80 lines after a real click and removed both local monitors")
+
+        let url = "https://docs.example.com/" + String(repeating: "manual/", count: 90)
+        let linkFile = NSHomeDirectory() + "/link"
+        try! "\u{1B}]8;;\(url)\u{7}Documentation\u{1B}]8;;\u{7}\n".write(toFile: linkFile, atomically: true, encoding: .utf8)
+        sendCommand("clear; cat \(KeyTools.quote(linkFile))", to: host)
+        waitForWindow { viewport().hasPrefix("Documentation") }
+        let initialFrame = window.frame
+        var opened: URL?
+        GhosttyRuntime.shared.openLink = { opened = $0 }
+        host.mouseMoved(with: mouse(.mouseMoved, y: 8, flags: .command))
+        waitForWindow { host.pointer.link == url && host.pointer.cursor == .pointingHand }
+        window.contentView!.layoutSubtreeIfNeeded()
+        precondition(window.frame == initialFrame)
+        host.mouseDown(with: mouse(.leftMouseDown, y: 8, flags: .command))
+        host.mouseUp(with: mouse(.leftMouseUp, y: 8, flags: .command))
+        waitForWindow { opened?.absoluteString == url }
+        host.mouseExited(with: mouse(.mouseMoved, y: 8))
+        precondition(!host.subviews.contains { $0 is PaneBadge })
+        sendCommand("clear; echo https://example.com/docs", to: host)
+        waitForWindow { viewport().hasPrefix("https://example.com/docs") }
+        func commandFlag(_ flags: NSEvent.ModifierFlags) {
+            host.flagsChanged(with: NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags,
+                                                     timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                     characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)!)
+        }
+        commandFlag(.command)
+        host.mouseMoved(with: mouse(.mouseMoved, y: 8, flags: .command))
+        waitForWindow { host.pointer.link != nil }
+        commandFlag([])
+        waitForWindow { host.pointer.link == nil && host.pointer.cursor == .iBeam }
+        window.makeFirstResponder(second)
+        precondition(host.pointer.inside && host.pointer.cursor == .iBeam)
+        print("Full hover and intercepted click URLs matched, Command release and split focus retained the I-beam")
+
+        var batch = PendingOutput.Batch()
+        batch.report(PaneProgress(.set, percent: 42))
+        batch.report(PaneProgress(.pause, percent: nil))
+        batch.report(PaneProgress(.error, percent: nil))
+        precondition(batch.progress == PaneProgress(.error, percent: 42))
+        batch.report(PaneProgress(.remove, percent: nil))
+        batch.report(PaneProgress(.pause, percent: nil))
+        precondition(batch.progress?.percent == 100)
+        batch.report(PaneProgress(.set, percent: nil))
+        precondition(batch.progress?.percent == 0)
+        GhosttyRuntime.shared.requestAttention(host, notification: nil)
+        precondition(!session.attention, "An unfocused split marked the active tab")
+        let zoomItem = menu.first { $0.title == "Zoom Focused Pane" }!
+        let zoomKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+                                      timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                      characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+        session.rootNode.dividerRatio = 0.35
+        precondition(app.mainMenu!.performKeyEquivalent(with: zoomKey))
+        window.contentView!.layoutSubtreeIfNeeded()
+        precondition(session.isZoomed && window.firstResponder === second)
+        precondition(second.validateMenuItem(zoomItem) && zoomItem.state == .on)
+        precondition(!second.subviews.contains { $0 is PaneBadge })
+        GhosttyRuntime.shared.requestAttention(host, notification: nil)
+        precondition(!session.attention, "A hidden pane marked the active tab")
+        precondition(host.window == nil && host.presentation?.isVisible == false && host.surface == surface)
+        guard case .split(_, _, _, let ratio) = session.toPersisted().root, ratio == 0.35 else {
+            fatalError("Zoom changed the persisted tree")
+        }
+        wc.activateTab(at: 1)
+        wc.activateTab(at: 0)
+        precondition(host.window == nil && window.firstResponder === second)
+        let oldFrame = window.frame
+        let oldSize = ghostty_surface_size(surface)
+        window.setFrame(oldFrame.insetBy(dx: -60, dy: -24), display: true)
+        window.contentView!.layoutSubtreeIfNeeded()
+        precondition(ghostty_surface_size(surface).columns == oldSize.columns)
+        session.setAttention(true)
+        precondition(app.mainMenu!.performKeyEquivalent(with: zoomKey))
+        precondition(!session.isZoomed && host.window === window && window.firstResponder === second)
+        precondition((host.superview as? HalfSplitView)?.targetRatio == 0.35)
+        precondition(!session.attention && second.validateMenuItem(zoomItem) && zoomItem.state == .off)
+        window.contentView!.layoutSubtreeIfNeeded()
+        let newSize = ghostty_surface_size(surface)
+        let pixels = host.convertToBacking(host.bounds.size)
+        precondition(newSize.width_px == UInt32(pixels.width) && newSize.height_px == UInt32(pixels.height))
+        precondition(newSize.columns != oldSize.columns && newSize.rows != oldSize.rows)
+        sendCommand("sleep 0.2; echo PTY-$(stty size)", to: host)
+        waitForWindow { viewport().contains("PTY-\(newSize.rows) \(newSize.columns)") }
+        window.setFrame(oldFrame, display: true)
+        print("Zoomed resize restored the hidden pane's pixel and PTY sizes")
+        let equalize = "equalize_splits"
+        precondition(ghostty_surface_binding_action(second.surface!, equalize, UInt(equalize.utf8.count)))
+        waitForWindow { session.rootNode.dividerRatio == 0.5 }
+        second.toggleSplitZoom(nil)
+        GhosttyRuntime.shared.performSplit(from: second, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
+        let third = session.activeSurface
+        precondition(!session.isZoomed && third !== second)
+        sendCommand("sleep 0.2 && printf '\\033]9;4;1;25\\007'", to: second)
+        let toggle = "toggle_split_zoom"
+        precondition(ghostty_surface_binding_action(third.surface!, toggle, UInt(toggle.utf8.count)))
+        waitForWindow { session.isZoomed && second.window == nil && second.progressBar?.progress?.percent == 25 }
+        precondition(second.presentation?.isVisible == false)
+        wc.handleSurfaceClose(third)
+        precondition(!session.isZoomed && session.activeSurface === host)
+        window.makeFirstResponder(second)
+        print("Zoom, tab switch, persistence, equalization, split and exit passed")
+
+        sendCommand("printf '\\033]9;4;1;50\\007'", to: second)
+        waitForWindow { second.progressBar?.progress?.percent == 50 }
+        window.contentView!.layoutSubtreeIfNeeded()
+        precondition(second.progressBar!.frame.height == 2 && second.progressBar!.frame.maxY == second.bounds.maxY)
+        sendCommand("printf '\\033]9;4;0\\007'", to: second)
+        waitForWindow { second.progressBar == nil }
+        sendCommand("sleep 0.2 && printf '\\007'", to: second)
+        wc.activateTab(at: 1)
+        waitForWindow { session.attention }
+        wc.activateTab(at: 0)
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { second.presentation?.isFocused == true }
+        precondition(!session.attention && window.firstResponder === second)
+        print("OSC 9;4 progress, background bell and attention clearing passed")
+
+        notifications.removeAll()
+        // Ghostty itself drops desktop requests less than one second apart.
+        // Keep both callbacks inside Gastty's five-second cooldown.
+        for message in ["9;Done", "777;notify;Build;Complete"] {
+            if message.hasPrefix("777") { RunLoop.main.run(until: Date().addingTimeInterval(1.1)) }
+            wc.activateTab(at: 1)
+            sendCommand("printf '\\033]\(message)\\007'", to: second)
+            waitForWindow { session.attention }
+            bar.activate(session: session)
+            precondition(!session.attention)
+        }
+        precondition(notifications.count == 1 && notifications[0].identifier == "attention-\(session.id)")
+        session.setAttention(true)
+        bar.activate(session: session)
+        precondition(!session.attention)
+        sendCommand("printf '\\e]9;4;1\\e\\\\'", to: second)
+        waitForWindow { second.progressBar?.progress?.percent == 0 }
+        let stopped = second.progressBar!
+        sendCommand("printf '\\033]9;4;0\\007'", to: second)
+        waitForWindow { stopped.superview == nil && stopped.progress == nil }
+        print("OSC 9/777 alerts, tab reselection and status-only progress passed")
+
+        // Close one of three panes behind zoom without disturbing Find.
+        GhosttyRuntime.shared.performSplit(from: second, direction: GHOSTTY_SPLIT_DIRECTION_DOWN)
+        let hidden = session.activeSurface
+        window.makeFirstResponder(second)
+        second.toggleSplitZoom(nil)
+        wc.showSearchBar(for: second)
+        let findEditor = window.firstResponder as! NSTextView
+        GhosttyRuntime.shared.requestAttention(second, notification: nil)
+        precondition(!session.attention)
+        wc.handleSurfaceClose(hidden)
+        precondition(session.isZoomed && session.activeSurface === second && window.firstResponder === findEditor)
         let beforeClose = second.presentationCalls
         wc.handleSurfaceClose(host)
+        precondition(!session.isZoomed && session.rootNode.isLeaf)
+        precondition(window.firstResponder === findEditor && second.presentationCalls == beforeClose)
+        descendants(window.contentView!).compactMap { $0 as? SearchBar }.first!.dismiss()
+        print("Hidden exits preserved zoom and Find with two survivors and unzoomed the sole survivor")
         precondition(host.window == nil && host.presentation?.isVisible == false)
         precondition(window.firstResponder === second && second.presentation?.isFocused == true)
-        precondition(second.presentationCalls == beforeClose, "Reparenting sent transient presentation changes")
         print("New tab, split and sibling close avoided transient focus and occlusion calls")
         session.scheduleTitleUpdate(to: "Old", controller: wc)
         session.scheduleTitleUpdate(to: session.title, controller: wc)
@@ -826,6 +1078,8 @@ struct Smoke {
             owned.isKeyWindow && secondPane.presentation?.isFocused == true && firstPane.presentation?.isFocused == false
         }
         precondition(secondPane.presentationCalls == (1, 0), "New window sent \(secondPane.presentationCalls)")
+        GhosttyRuntime.shared.requestAttention(firstPane, notification: nil)
+        precondition(incoming.attention, "Non-key window should mark its active tab")
         // Explicit ordering avoids depending on how much the windows overlap.
         window.orderOut(nil)
         waitForWindow { firstPane.presentation?.isVisible == false && secondPane.presentation?.isVisible == true }
@@ -833,6 +1087,7 @@ struct Smoke {
         waitForWindow {
             window.isKeyWindow && firstPane.presentation?.isFocused == true && secondPane.presentation?.isFocused == false
         }
+        precondition(!incoming.attention)
         owned.orderOut(nil)
         waitForWindow(secondController) { secondPane.presentation?.isVisible == false && firstPane.presentation?.isVisible == true }
         print("Key focus and visibility transferred between terminal windows")

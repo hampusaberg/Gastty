@@ -19,11 +19,13 @@ final class SurfaceHostView: NSView, SecureInputHost {
             SecureKeyboard.shared.update()
         }
     }
-    private var closing = false
+    private(set) var closing = false
 
     func prepareForClose() {
         guard !closing else { return }
         closing = true
+        outputPicker = nil
+        progressBar?.stop()
         upload?.cancel()
         detection.clear(on: self)
         defersPresentation = false
@@ -31,9 +33,9 @@ final class SurfaceHostView: NSView, SecureInputHost {
         SecureKeyboard.shared.focus(self, active: false)
     }
 
-    var isReadOnly = false {
+    var inputMode = PaneInputMode.writable {
         didSet {
-            guard isReadOnly != oldValue else { return }
+            guard inputMode != oldValue else { return }
             // Never silently change the recipients of an active broadcast.
             session?.broadcasting = false
             refreshIndicators()
@@ -45,6 +47,11 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
     private let detection = AgentDetection()
 
+    var foregroundPID: pid_t? {
+        guard let surface, let pid = pid_t(exactly: ghostty_surface_foreground_pid(surface)), pid > 0 else { return nil }
+        return pid
+    }
+
     func detectAgent() {
         if !closing { detection.request(on: self) }
     }
@@ -54,8 +61,9 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
 
     func commandFinished(exitCode: Int16) {
+        guard !closing else { return }
         commandStatus = CommandStatus(exitCode: exitCode)
-        detection.clear(on: self)
+        detection.foregroundEnded(on: self)
         refreshIndicators()
     }
 
@@ -71,6 +79,11 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     // Only accept link actions while dispatching a physical Command-click.
     var handlingLinkClick = false
+    var hasShellMarkers = false
+    var outputPicker: OutputPicker? { didSet { oldValue?.dismiss() } }
+    var progressBar: PaneProgressBar?
+    let pointer = PanePointer()
+    nonisolated let pendingOutput = PendingOutput()
 
     /// Back-reference to the owning session. Set by `Session` on creation.
     /// Used by the action callback to find which session contains the
@@ -83,10 +96,14 @@ final class SurfaceHostView: NSView, SecureInputHost {
     weak var prompts: AskpassSession?
     let connectionID: UUID?
     let launch: SSHLaunch?
-    var disconnected = false
-    var upload: UploadIndicator?
+    var upload: UploadIndicator? {
+        didSet {
+            for case let badge as PaneBadge in subviews { badge.position(in: self) }
+        }
+    }
+    var badgeBottom: CGFloat { upload.map { $0.height + 16 } ?? 8 }
     var broadcastBadge: NSView?
-    var acceptsInput: Bool { surface != nil && !disconnected && !isReadOnly && !closing }
+    var acceptsInput: Bool { surface != nil && inputMode == .writable && !closing }
 
     /// Optional working directory the new shell should start in. Set when
     /// restoring a session so a fresh shell lands in the same folder as
@@ -110,12 +127,11 @@ final class SurfaceHostView: NSView, SecureInputHost {
         // layer and enables wantsLayer in that order during surface creation.
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         self.translatesAutoresizingMaskIntoConstraints = false
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
+                                                            .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
+                                       owner: self, userInfo: nil))
         registerForDraggedTypes([.fileURL])
-        if restoredID != nil {
-            wantsLayer = true
-            layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            showDisconnected(status: nil)
-        }
+        if restoredID != nil { showDisconnected(status: nil) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -130,6 +146,19 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
 
     // MARK: - Lifecycle
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshOverlayColors()
+    }
+
+    func refreshOverlayColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            // Leave the live terminal's Metal layer to Ghostty.
+            if disconnected && surface == nil { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
+            if broadcastBadge != nil { layer?.borderColor = NSColor.systemRed.cgColor }
+        }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -210,6 +239,14 @@ final class SurfaceHostView: NSView, SecureInputHost {
             #if DEBUG
             presentationCalls.focus += 1
             #endif
+            if !next.isFocused {
+                outputPicker = nil
+                pointer.clearPreview()
+            }
+        }
+        if presentation?.isVisible != next.isVisible { progressBar?.setVisible(next.isVisible) }
+        if !next.isVisible || window?.isKeyWindow != true {
+            pointer.reset(in: self)
         }
         presentation = next
     }
@@ -257,6 +294,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        if frame.size != newSize { pointer.clearPreview() }
         super.setFrameSize(newSize)
         applyScaleAndSize()
     }
@@ -308,6 +346,20 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
     @objc override func selectAll(_ sender: Any?) { perform(action: "select_all") }
 
+    @objc func toggleSplitZoom(_ sender: Any?) { session?.toggleZoom() }
+    @objc func equalizeSplits(_ sender: Any?) { session?.equalizeSplits() }
+    @objc func previousPrompt(_ sender: Any?) { perform(action: "jump_to_prompt:-1") }
+    @objc func nextPrompt(_ sender: Any?) { perform(action: "jump_to_prompt:1") }
+    @objc func selectCommandOutput(_ sender: Any?) {
+        guard canNavigatePrompts else { return }
+        outputPicker = OutputPicker(host: self)
+    }
+
+    private var canNavigatePrompts: Bool {
+        guard hasShellMarkers, let surface else { return false }
+        return !ghostty_surface_mouse_captured(surface)
+    }
+
     @objc func zoomIn(_ sender: Any?) { perform(action: "increase_font_size:1") }
     @objc func zoomOut(_ sender: Any?) { perform(action: "decrease_font_size:1") }
     @objc func zoomReset(_ sender: Any?) { perform(action: "reset_font_size") }
@@ -316,6 +368,13 @@ final class SurfaceHostView: NSView, SecureInputHost {
 extension SurfaceHostView: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleSplitZoom(_:)):
+            item.state = session?.isZoomed == true ? .on : .off
+            return session?.rootNode.isLeaf == false
+        case #selector(equalizeSplits(_:)):
+            return session?.rootNode.isLeaf == false
+        case #selector(previousPrompt(_:)), #selector(nextPrompt(_:)), #selector(selectCommandOutput(_:)):
+            return canNavigatePrompts
         case #selector(showSnippets(_:)), #selector(paste(_:)):
             return acceptsInput
         case #selector(reconnectSSH(_:)):

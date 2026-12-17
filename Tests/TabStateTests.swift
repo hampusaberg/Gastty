@@ -105,6 +105,13 @@ extension TabStateTests {
         XCTAssertEqual(TabOrder.toggleDestination(pinnedCount: 1, wasPinned: true), 0)
     }
 
+    func testStdinSentinelEndsLauncherOptions() {
+        for process in ["node", "python3", "ruby", "sh"] {
+            XCTAssertNil(CodingAgent.match(process: process, arguments: ["-", "claude"]))
+        }
+        XCTAssertNil(CodingAgent.match(process: "python3", arguments: ["-u", "-", "-m", "aider"]))
+    }
+
     func testLauncherOptionsAndInlineCode() {
         XCTAssertEqual(CodingAgent.match(process: "node", arguments: ["--no-warnings", "/opt/homebrew/bin/claude"])?.name, "Claude Code")
         XCTAssertEqual(CodingAgent.match(process: "python3", arguments: ["-u", "-m", "aider"])?.name, "Aider")
@@ -142,5 +149,22 @@ extension TabStateTests {
         cache.invalidate()
         sample(42, 1)
         XCTAssertEqual(inspections, 5)
+    }
+}
+
+extension TabStateTests {
+    func testLauncherModulesInlineCodeAndFlagValues() {
+        for process in ["node", "sh", "ruby"] {
+            XCTAssertNil(CodingAgent.match(process: process, arguments: ["-m", "aider"]))
+        }
+        for process in ["python", "python3", "python3.12"] {
+            XCTAssertNil(CodingAgent.match(process: process, arguments: ["-uc", "aider"]))
+            XCTAssertNil(CodingAgent.match(process: process, arguments: ["-W", "aider"]))
+            XCTAssertEqual(CodingAgent.match(process: process, arguments: ["-W", "ignore", "-m", "aider"])?.name, "Aider")
+        }
+        for option in ["-r", "--require"] {
+            XCTAssertNil(CodingAgent.match(process: "node", arguments: [option, "claude", "server.js"]))
+            XCTAssertEqual(CodingAgent.match(process: "node", arguments: [option, "setup.js", "codex.js"])?.name, "Codex")
+        }
     }
 }

@@ -122,9 +122,17 @@ targets:
       - Sources/TerminalApp/Splits/SplitGeometry.swift
       - Sources/TerminalApp/Splits/HalfSplitView.swift
       - Sources/TerminalApp/KeyEventText.swift
+      - Sources/TerminalApp/AppActivity.swift
       - Sources/TerminalApp/SurfacePresentation.swift
+      - Sources/TerminalApp/PaneOutput.swift
+      - Sources/TerminalApp/PaneBadge.swift
+      - Sources/TerminalApp/Splits/SplitNode.swift
       - Sources/TerminalApp/TerminalContent.swift
       - Sources/TerminalApp/TabBar/TabState.swift
+      - Sources/TerminalApp/TabBar/AgentDetection.swift
+      - Sources/TerminalApp/TabBar/TabIndicators.swift
+      - Sources/TerminalApp/TabBar/TabItemView.swift
+      - Sources/TerminalApp/Session.swift
       - Sources/TerminalApp/SecureKeyboard.swift
       - Sources/TerminalApp/Settings/ShortcutRegistry.swift
       - Sources/TerminalApp/Settings/AppSettings.swift

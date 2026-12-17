@@ -2,7 +2,7 @@ import AppKit
 
 /// One tab in the custom tab bar.
 ///
-/// Layout: [agent | title NSTextField | lock | status | × NSButton]
+/// Layout: [agent | title NSTextField | zoom | lock | status | × NSButton]
 /// - Click anywhere to activate.
 /// - Double-click the title to rename (NSTextField becomes editable).
 /// - Click × to close.
@@ -115,6 +115,7 @@ final class TabItemView: NSView, NSTextFieldDelegate {
 
     func refreshIndicators() {
         indicators.update(session)
+        if toolTip != indicators.summary { toolTip = indicators.summary }
     }
 
     override func viewDidChangeEffectiveAppearance() {

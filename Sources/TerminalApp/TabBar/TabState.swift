@@ -54,13 +54,20 @@ struct CodingAgent: Equatable {
         if process == "gh", first == "copilot" { return command("copilot") }
         if process == "cursor", first == "agent" { return command("cursor-agent") }
         guard isInterpreter(process) else { return nil }
+        let python = isPython(process)
         var args = arguments[...]
         while let option = args.first, option.hasPrefix("-") {
             args.removeFirst()
+            if option == "-" { return nil } // Read code from stdin, not a script path.
             if option == "--" { break }
-            if option == "-m" { return args.first.flatMap(command) }
+            if option == "-m" { return python ? args.first.flatMap(command) : nil }
+            if ["-r", "--require", "-W"].contains(option) {
+                guard !args.isEmpty else { return nil }
+                args.removeFirst()
+                continue
+            }
             if ["-c", "-e", "--eval", "--command", "-p", "--print"].contains(option) { return nil }
-            if ["sh", "zsh", "bash"].contains(process), !option.hasPrefix("--"), option.contains("c") { return nil }
+            if python || ["sh", "zsh", "bash"].contains(process), !option.hasPrefix("--"), option.contains("c") { return nil }
         }
         guard let path = args.first else { return nil }
         let script = (path as NSString).deletingPathExtension
@@ -71,8 +78,11 @@ struct CodingAgent: Equatable {
     }
 
     static func isInterpreter(_ process: String) -> Bool {
-        ["node", "bun", "deno", "python", "python3", "ruby", "sh", "bash", "zsh"].contains(process)
-            || process.hasPrefix("python3.")
+        ["node", "bun", "deno", "ruby", "sh", "bash", "zsh"].contains(process) || isPython(process)
+    }
+
+    private static func isPython(_ process: String) -> Bool {
+        process == "python" || process == "python3" || process.hasPrefix("python3.")
     }
 }
 
@@ -95,10 +105,13 @@ struct AgentProcessCache {
     mutating func invalidate() { inspected = nil }
 }
 
+/// One dot per tab. Disconnection outranks attention, then command status.
+/// The tooltip and accessibility label retain both alerts.
 enum TabStatusDot: Equatable {
-    case attention, failure(Int16), success
+    case disconnected, attention, failure(Int16), success
 
-    init?(attention: Bool, status: CommandStatus?) {
+    init?(attention: Bool, disconnected: Bool = false, status: CommandStatus?) {
+        if disconnected { self = .disconnected; return }
         if attention { self = .attention; return }
         switch status {
         case .failure(let code): self = .failure(code)
