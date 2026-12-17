@@ -1,0 +1,160 @@
+{
+  "date": "2026-12-17T02:34:03+0100",
+  "machine": {
+    "chip": "Apple M5",
+    "memory_bytes": 17179869184,
+    "macOS": "27.2",
+    "build": "26B123",
+    "power": "Now drawing from 'AC Power'"
+  },
+  "metrics": [
+    "throughput",
+    "scrollback"
+  ],
+  "runs": 3,
+  "layout": "windows",
+  "can_post": false,
+  "settle_s": 5,
+  "idle_s": 10,
+  "apps": [
+    {
+      "name": "Gastty",
+      "id": "com.hampusaberg.Gastty",
+      "executable": "$REPO/build/Build/Products/Release/Gastty.app/Contents/MacOS/Gastty",
+      "version": "0.7.10",
+      "build": "20",
+      "trials": [
+        {
+          "values": {
+            "seq_s": 1.1766810420000002,
+            "after_1M_rss_MiB": 112.8125,
+            "growth_rss_MiB": 0.3125,
+            "after_1M_physical_MiB": 113.67292785644531,
+            "growth_physical_MiB": 8.0625,
+            "cat_s": 0.36104637499999725
+          },
+          "errors": [],
+          "pids": [
+            67234
+          ],
+          "bounds_pt": {
+            "x": 450.0,
+            "y": 156.0,
+            "width": 900.0,
+            "height": 600.0
+          },
+          "grid": {
+            "columns": 111,
+            "lines": 31
+          }
+        },
+        {
+          "values": {
+            "seq_s": 1.194518624999997,
+            "after_1M_rss_MiB": 122.5,
+            "growth_rss_MiB": 9.703125,
+            "after_1M_physical_MiB": 114.56352996826172,
+            "growth_physical_MiB": 8.0625,
+            "cat_s": 0.35756370899999723
+          },
+          "errors": [],
+          "pids": [
+            67519
+          ],
+          "bounds_pt": {
+            "x": 450.0,
+            "y": 156.0,
+            "width": 900.0,
+            "height": 600.0
+          },
+          "grid": {
+            "columns": 111,
+            "lines": 31
+          }
+        },
+        {
+          "values": {
+            "seq_s": 1.1950185829999995,
+            "after_1M_rss_MiB": 122.40625,
+            "growth_rss_MiB": 9.65625,
+            "after_1M_physical_MiB": 114.56352996826172,
+            "growth_physical_MiB": 8.078125,
+            "cat_s": 0.35265258400000477
+          },
+          "errors": [],
+          "pids": [
+            67688
+          ],
+          "bounds_pt": {
+            "x": 450.0,
+            "y": 156.0,
+            "width": 900.0,
+            "height": 600.0
+          },
+          "grid": {
+            "columns": 111,
+            "lines": 31
+          }
+        }
+      ],
+      "summary": {
+        "seq_s": {
+          "n": 3,
+          "median": 1.194518624999997,
+          "p90": 1.1950185829999995,
+          "stddev": 0.010445850334065655
+        },
+        "after_1M_rss_MiB": {
+          "n": 3,
+          "median": 122.40625,
+          "p90": 122.5,
+          "stddev": 5.566214817614689
+        },
+        "growth_rss_MiB": {
+          "n": 3,
+          "median": 9.65625,
+          "p90": 9.703125,
+          "stddev": 5.40819901043391
+        },
+        "after_1M_physical_MiB": {
+          "n": 3,
+          "median": 114.56352996826172,
+          "p90": 114.56352996826172,
+          "stddev": 0.5141893689980513
+        },
+        "growth_physical_MiB": {
+          "n": 3,
+          "median": 8.0625,
+          "p90": 8.078125,
+          "stddev": 0.009021097956087902
+        },
+        "cat_s": {
+          "n": 3,
+          "median": 0.35756370899999723,
+          "p90": 0.36104637499999725,
+          "stddev": 0.004217104824099548
+        }
+      },
+      "warmup": {
+        "values": {
+          "window_ms": 208.56287499999993,
+          "prompt_ms": 223.34224999999998
+        },
+        "errors": [],
+        "pids": [
+          67221
+        ],
+        "bounds_pt": {
+          "x": 450.0,
+          "y": 156.0,
+          "width": 900.0,
+          "height": 600.0
+        },
+        "grid": {
+          "columns": 111,
+          "lines": 31
+        }
+      }
+    }
+  ]
+}
