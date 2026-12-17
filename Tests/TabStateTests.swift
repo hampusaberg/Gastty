@@ -144,3 +144,20 @@ extension TabStateTests {
         XCTAssertEqual(inspections, 5)
     }
 }
+
+extension TabStateTests {
+    func testLauncherModulesInlineCodeAndFlagValues() {
+        for process in ["node", "sh", "ruby"] {
+            XCTAssertNil(CodingAgent.match(process: process, arguments: ["-m", "aider"]))
+        }
+        for process in ["python", "python3", "python3.12"] {
+            XCTAssertNil(CodingAgent.match(process: process, arguments: ["-uc", "aider"]))
+            XCTAssertNil(CodingAgent.match(process: process, arguments: ["-W", "aider"]))
+            XCTAssertEqual(CodingAgent.match(process: process, arguments: ["-W", "ignore", "-m", "aider"])?.name, "Aider")
+        }
+        for option in ["-r", "--require"] {
+            XCTAssertNil(CodingAgent.match(process: "node", arguments: [option, "claude", "server.js"]))
+            XCTAssertEqual(CodingAgent.match(process: "node", arguments: [option, "setup.js", "codex.js"])?.name, "Codex")
+        }
+    }
+}

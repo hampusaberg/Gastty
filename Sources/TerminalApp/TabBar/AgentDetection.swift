@@ -1,5 +1,4 @@
 import AppKit
-import GhosttyKit
 
 extension CodingAgent {
     /// Only read argv for launchers. Never log or store process arguments.
@@ -51,7 +50,7 @@ private extension AgentProcessCache.Identity {
     static func read(_ pid: pid_t) -> (identity: Self, shell: Bool)? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout.size(ofValue: info))
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_status != SZOMB else { return nil }
         let identity = Self(pid: pid, startSeconds: info.pbi_start_tvsec, startMicroseconds: info.pbi_start_tvusec)
         let shell = withUnsafeBytes(of: info.pbi_comm) { bytes in
             let name = String(bytes: bytes.prefix { $0 != 0 }, encoding: .utf8)
@@ -65,7 +64,7 @@ private extension AgentProcessCache.Identity {
 final class AgentDetection {
     private static let queue = DispatchQueue(label: "Gastty.agent-inspection", qos: .utility)
     private var source: DispatchSourceProcess?
-    private var cache = AgentProcessCache()
+    private(set) var cache = AgentProcessCache()
     private var pending: DispatchWorkItem?
     private var revision = 0
 
@@ -87,7 +86,7 @@ final class AgentDetection {
     // gives us a second chance without waking up for unchanged OSC titles.
     func titleChanged(on host: SurfaceHostView) {
         guard SettingsStore.shared.settings.agentIcons, pending == nil else { return }
-        guard let pid = foreground(host) else { clear(on: host); return }
+        guard let pid = host.foregroundPID else { clear(on: host); return }
         if pid != cache.inspected?.pid { scheduleSample(on: host) }
     }
 
@@ -101,14 +100,15 @@ final class AgentDetection {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80), execute: sample)
     }
 
-    private func foreground(_ host: SurfaceHostView) -> pid_t? {
-        guard let surface = host.surface, let pid = pid_t(exactly: ghostty_surface_foreground_pid(surface)),
-              pid > 0 else { return nil }
-        return pid
+    // The shell can reclaim the PTY and immediately launch the next command
+    // without another title change. Allow one sample after the handoff.
+    func foregroundEnded(on host: SurfaceHostView) {
+        clear(on: host)
+        if SettingsStore.shared.settings.agentIcons { scheduleSample(on: host) }
     }
 
     func request(on host: SurfaceHostView) {
-        guard SettingsStore.shared.settings.agentIcons, let pid = foreground(host) else {
+        guard SettingsStore.shared.settings.agentIcons, let pid = host.foregroundPID else {
             clear(on: host)
             return
         }
@@ -131,10 +131,7 @@ final class AgentDetection {
             guard let self, let host, self.revision == revision else { return }
             guard let events = self.source?.data else { return }
             if events.contains(.exit) {
-                self.clear(on: host)
-                if self.foreground(host) == pid, let next = AgentProcessCache.Identity.read(pid), next.identity != identity {
-                    self.inspect(next.identity, shell: next.shell, on: host)
-                }
+                self.foregroundEnded(on: host)
             } else if events.contains(.exec) {
                 self.clear(on: host)
                 self.request(on: host)
@@ -144,16 +141,16 @@ final class AgentDetection {
         }
         source = watcher
         watcher.resume()
-        guard foreground(host) == pid, AgentProcessCache.Identity.read(pid)?.identity == identity else {
-            clear(on: host)
+        guard host.foregroundPID == pid, AgentProcessCache.Identity.read(pid)?.identity == identity else {
+            foregroundEnded(on: host)
             return
         }
         Self.queue.async {
             let agent = CodingAgent.foreground(pid: pid)
             DispatchQueue.main.async { [weak self, weak host] in
                 guard let self, let host, self.revision == revision else { return }
-                guard self.foreground(host) == pid, AgentProcessCache.Identity.read(pid)?.identity == identity else {
-                    self.clear(on: host)
+                guard host.foregroundPID == pid, AgentProcessCache.Identity.read(pid)?.identity == identity else {
+                    self.foregroundEnded(on: host)
                     return
                 }
                 host.agent = agent
@@ -161,5 +158,8 @@ final class AgentDetection {
         }
     }
 
-    deinit { source?.cancel() }
+    deinit {
+        pending?.cancel()
+        source?.cancel()
+    }
 }

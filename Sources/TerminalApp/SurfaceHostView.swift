@@ -16,7 +16,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var requestsSecureInput = false {
         didSet { SecureKeyboard.shared.update() }
     }
-    private var closing = false
+    private(set) var closing = false
 
     func prepareForClose() {
         guard !closing else { return }
@@ -36,6 +36,11 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
     private let detection = AgentDetection()
 
+    var foregroundPID: pid_t? {
+        guard let surface, let pid = pid_t(exactly: ghostty_surface_foreground_pid(surface)), pid > 0 else { return nil }
+        return pid
+    }
+
     func detectAgent() {
         if !closing { detection.request(on: self) }
     }
@@ -45,8 +50,9 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
 
     func commandFinished(exitCode: Int16) {
+        guard !closing else { return }
         commandStatus = CommandStatus(exitCode: exitCode)
-        detection.clear(on: self)
+        detection.foregroundEnded(on: self)
         refreshIndicators()
     }
 

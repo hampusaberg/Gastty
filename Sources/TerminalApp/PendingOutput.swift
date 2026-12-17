@@ -38,7 +38,7 @@ final class PendingOutput: Sendable {
                 defer { value = nil }
                 return value
             }
-            guard let batch, let host else { return }
+            guard let batch, let host, !host.closing else { return }
             if let progress = batch.progress { host.updateProgress(progress) }
             if let shape = batch.shape { host.pointer.update(shape, in: host) }
             if let link = batch.link { host.pointer.showLink(link, in: host) }
