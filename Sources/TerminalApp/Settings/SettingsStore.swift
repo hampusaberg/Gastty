@@ -6,12 +6,20 @@ import Foundation
 final class SettingsStore {
     static let shared = SettingsStore()
 
+    static let quickTerminalChanged = Notification.Name("SettingsStore.quickTerminalChanged")
     static let changedNotification = Notification.Name("TerminalSettingsDidChange")
 
     private(set) var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
+            var prior = oldValue
+            prior.quickTerminalHeight = settings.quickTerminalHeight
+            prior.quickTerminalAutoHide = settings.quickTerminalAutoHide
+            prior.quickTerminalEnabled = settings.quickTerminalEnabled
             save()
+            if prior != oldValue { NotificationCenter.default.post(name: Self.quickTerminalChanged, object: self) }
+            guard settings != prior else { return }
+            writeRuntimeConf()
             NotificationCenter.default.post(name: Self.changedNotification, object: self)
         }
     }
@@ -51,7 +59,6 @@ final class SettingsStore {
                 try? PrivateStorage.write(data, to: url)
             }
         }
-        writeRuntimeConf()
     }
 
     private func writeRuntimeConf() {

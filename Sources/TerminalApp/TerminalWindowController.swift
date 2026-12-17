@@ -27,7 +27,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     /// Initialize and (by default) open one fresh session. Pass `restoring:`
     /// to rebuild a saved window from `PersistedWindowState` instead — the
     /// auto-opened first session is skipped.
-    init(runtime: GhosttyRuntime, restoring state: PersistedWindowState? = nil) {
+    init(runtime: GhosttyRuntime, restoring state: PersistedWindowState? = nil, panel: QuickTerminalPanel? = nil) {
         self.runtime = runtime
         runtime.applyAppearance(NSApp.effectiveAppearance)
         self.restoreState = state
@@ -39,14 +39,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         // We avoid the tab-drag bug by positioning the tab bar BELOW the
         // title bar zone via `window.contentLayoutGuide.topAnchor`, so
         // tab clicks are never in AppKit's title-bar-drag region.
-        let window = NSWindow(
+        let window = panel ?? NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "Gastty"
-        window.center()
+        if panel == nil { window.center() }
         window.tabbingMode = .disallowed       // we own tabs now
         window.titleVisibility = .hidden       // hide title text; chrome stays
         // Make the title bar background blend with the content beneath it —
@@ -55,7 +55,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
 
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let root = NSView(frame: window.contentView?.bounds ?? window.frame)
         root.autoresizingMask = [.width, .height]
         window.contentView = root
 
@@ -150,8 +150,20 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             surfaceContainer.topAnchor.constraint(equalTo: chromeSeparator.bottomAnchor),
             surfaceContainer.leadingAnchor.constraint(equalTo: sidebarSeparator.trailingAnchor),
             surfaceContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            surfaceContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            surfaceContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: panel == nil ? 0 : -9),
         ])
+
+        if panel != nil {
+            let grip = QuickTerminalGrip()
+            grip.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(grip)
+            NSLayoutConstraint.activate([
+                grip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                grip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+                grip.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+                grip.heightAnchor.constraint(equalToConstant: 9),
+            ])
+        }
 
         // Find bar: floats above the terminal surface, hidden by default.
         // Shown by libghostty firing START_SEARCH when the user hits ⌘F.
@@ -307,6 +319,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
             return
         }
         showCloseConfirmation(on: window, messageText: messageText, informativeText: informativeText, proceed: proceed)
+    }
+
+    var hasRunningProcesses: Bool {
+        needsCloseConfirmation(tabBar.sessions.flatMap { $0.rootNode.allLeaves() })
     }
 
     private func needsCloseConfirmation(_ scope: [SurfaceHostView]) -> Bool {
@@ -597,8 +613,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         // changes and a confirmed window close use close() directly.
         guard !tabBar.isEmpty else { return true }
         guard sender.attachedSheet == nil else { return false }
-        let panes = tabBar.sessions.flatMap { $0.rootNode.allLeaves() }
-        guard needsCloseConfirmation(panes) else { return true }
+        guard hasRunningProcesses else { return true }
         showCloseConfirmation(on: sender, messageText: "Close Window?",
                               informativeText: "Closing this window will stop running processes in all its tabs and panes.") {
             sender.close()

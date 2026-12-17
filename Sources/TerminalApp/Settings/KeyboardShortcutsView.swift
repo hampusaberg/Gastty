@@ -56,6 +56,7 @@ final class KeyboardShortcutsView: NSView {
         let orderedCategories = orderedCategoryList(from: grouped.keys)
         for category in orderedCategories {
             stack.addArrangedSubview(makeSectionHeader(category))
+            if category == "Quick Terminal" { stack.addArrangedSubview(QuickTerminalOptions()) }
             let categoryEntries = grouped[category] ?? []
             for entry in categoryEntries {
                 stack.addArrangedSubview(makeRow(for: entry))
@@ -92,7 +93,7 @@ final class KeyboardShortcutsView: NSView {
     /// Dictionary scrambles it. Falls back to alphabetical for any
     /// category not in the canonical list.
     private func orderedCategoryList(from keys: any Collection<String>) -> [String] {
-        let canonical = ["Gastty", "Tabs & Windows", "Connections", "View"]
+        let canonical = ["Gastty", "Quick Terminal", "Tabs & Windows", "Connections", "View"]
         var ordered = canonical.filter { keys.contains($0) }
         let extras = Set(keys).subtracting(canonical).sorted()
         ordered.append(contentsOf: extras)
@@ -113,6 +114,8 @@ final class KeyboardShortcutsView: NSView {
         label.setContentCompressionResistancePriority(.required, for: .vertical)
 
         let recorder = ShortcutRecorderButton(binding: registry.binding(for: entry.id))
+        recorder.setAccessibilityLabel(entry.menuTitle + " shortcut")
+        recorder.isGlobal = entry.id == "quickTerminal"
         recorder.onCapture = { [weak self] newBinding in
             guard let self else { return }
             guard self.canAssign(newBinding, to: entry.id) else { return }
@@ -222,6 +225,7 @@ final class ShortcutRecorderButton: NSButton {
     var binding: ShortcutBinding {
         didSet { refreshTitle() }
     }
+    var isGlobal = false
     var onCapture: ((ShortcutBinding) -> Void)?
 
     private static weak var currentRecorder: ShortcutRecorderButton?
@@ -267,6 +271,7 @@ final class ShortcutRecorderButton: NSButton {
         guard keyMonitor == nil, let window else { return }
         Self.currentRecorder?.stopMonitor()
         Self.currentRecorder = self
+        QuickTerminalHotKey.shared.recording = true
         recording = true
         refreshTitle()
         NotificationCenter.default.addObserver(self, selector: #selector(windowResigned(_:)),
@@ -293,6 +298,7 @@ final class ShortcutRecorderButton: NSButton {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
+        QuickTerminalHotKey.shared.recording = false
         recording = false
         refreshTitle()
     }
@@ -331,7 +337,11 @@ final class ShortcutRecorderButton: NSButton {
             .intersection([.command, .shift, .option, .control]))
         guard !mods.isEmpty else { return }
 
-        let captured = ShortcutBinding(key: chars, mods: mods)
+        if isGlobal && mods.isDisjoint(with: [.command, .control, .option]) {
+            NSSound.beep()
+            return
+        }
+        let captured = ShortcutBinding(key: chars, mods: mods, keyCode: isGlobal ? event.keyCode : nil)
         binding = captured
         onCapture?(captured)
         stopMonitor()

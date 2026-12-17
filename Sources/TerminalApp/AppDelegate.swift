@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var appearanceObservation: NSKeyValueObservation?
     private var controllers: [TerminalWindowController] = []
+    private(set) var quickTerminal: TerminalWindowController?
     private var connectionsWindow: ConnectionsWindowController?
     private var securityKeysWindow: SecurityKeysWindow?
     private var quickConnectPanel: QuickConnectPanel?
@@ -139,6 +140,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
+        QuickTerminalHotKey.shared.start { [weak self] in self?.toggleQuickTerminal(nil) }
+        NotificationCenter.default.addObserver(self, selector: #selector(quickTerminalChanged),
+                                               name: SettingsStore.quickTerminalChanged, object: nil)
+
         // Hunt for shortcut conflicts. Exact App-Shortcuts overrides
         // are queued for the first window to display; the behavioural
         // monitor stays running for the whole session and surfaces
@@ -187,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidResignActive(_ notification: Notification) {
         syncAppFocus()
         controllers.forEach { $0.syncSurfacePresentation() }
+        quickTerminal?.syncSurfacePresentation()
     }
 
     private func syncAppFocus() {
@@ -283,13 +289,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for controller in controllers {
             controller.applySettings(SettingsStore.shared.settings)
         }
-        let appearance = controllers.first?.window?.appearance
+        quickTerminal?.applySettings(SettingsStore.shared.settings)
+        let appearance = controllers.first?.window?.appearance ?? quickTerminal?.window?.appearance
         settingsWindow?.window?.appearance = appearance
         connectionsWindow?.window?.appearance = appearance
         quickConnectPanel?.refreshAppearance()
     }
 
+    @objc private func quickTerminalChanged() {
+        QuickTerminalHotKey.shared.refresh()
+        (quickTerminal?.window as? QuickTerminalPanel)?.reposition()
+    }
+
+    @objc func toggleQuickTerminal(_ sender: Any?) {
+        guard NSApp.modalWindow == nil else { return }
+        if quickTerminal == nil {
+            quickTerminal = TerminalWindowController(runtime: .shared, panel: QuickTerminalPanel())
+        }
+        (quickTerminal?.window as? QuickTerminalPanel)?.toggle()
+    }
+
     @objc private func shortcutsDidChange(_ note: Notification) {
+        QuickTerminalHotKey.shared.refresh()
         NSApp.mainMenu = makeMainMenu()
     }
 
@@ -321,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = makeMainMenu()
         conflictDetector.restartBehaviouralMonitoring()
         conflictDetector.suppressBehaviouralDetection(for: 8)
+        quickTerminal?.refreshSurfaceFocus()
         for controller in controllers {
             controller.refreshSurfaceFocus()
         }
@@ -538,6 +560,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if quickTerminal?.hasRunningProcesses == true {
+            let alert = NSAlert()
+            alert.messageText = "Quit Gastty?"
+            alert.informativeText = "Quitting will stop running processes in Quick Terminal."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Quit")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
         guard !TunnelRegistry.shared.isEmpty else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Stop SSH tunnels and quit Gastty?"
@@ -550,6 +581,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         TunnelRegistry.shared.stopAll()
+        QuickTerminalHotKey.shared.stop()
+        quickTerminal?.stopSSHServices()
         controllers.forEach { $0.stopSSHServices() }
         SecureKeyboard.shared.shutdown()
         ConnectionStore.shared.flushPending()
@@ -714,8 +747,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func terminalWindowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow,
-              let index = controllers.firstIndex(where: { $0.window === window }) else { return }
+        guard let window = notification.object as? NSWindow else { return }
+        if window === quickTerminal?.window {
+            quickTerminal = nil
+            terminateIfIdle()
+            return
+        }
+        guard let index = controllers.firstIndex(where: { $0.window === window }) else { return }
         if controllers.count == 1 { AppPersistence.save(snapshotState()) }
         controllers.remove(at: index)
         terminateIfIdle()
@@ -723,7 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var activity: AppActivity {
         let tunnels = TunnelRegistry.shared
-        return AppActivity(hasTerminals: !controllers.isEmpty, hasTunnels: !tunnels.isEmpty,
+        return AppActivity(hasTerminals: !controllers.isEmpty || quickTerminal != nil, hasTunnels: !tunnels.isEmpty,
                            hasWindows: NSApp.windows.contains { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) },
                            hasModal: NSApp.modalWindow != nil, pendingTunnelAlerts: tunnels.pendingAlertCount)
     }
@@ -854,6 +892,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // ---- View
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
+        // Carbon owns the global equivalent, even when Gastty isn't active.
+        let quick = viewMenu.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminal(_:)),
+                                     keyEquivalent: "")
+        quick.identifier = NSUserInterfaceItemIdentifier("quickTerminal")
+        quick.target = self
         addRegistryItem(to: viewMenu, id: "toggleSidebar",
                         action: #selector(toggleConnectionsSidebar(_:)))
         viewMenu.addItem(.separator())

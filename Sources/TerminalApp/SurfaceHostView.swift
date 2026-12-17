@@ -218,7 +218,9 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     func syncPresentation(isFirstResponder: Bool? = nil) {
         guard !defersPresentation, let surface else { return }
-        let next = SurfacePresentation(occlusion: window?.occlusionState,
+        // An ordered-out Quick Terminal remains attached to its window.
+        let occlusion = window?.isVisible == true ? window?.occlusionState : nil
+        let next = SurfacePresentation(occlusion: occlusion,
                                        isMiniaturized: window?.isMiniaturized == true,
                                        isKeyWindow: !closing && window?.isKeyWindow == true,
                                        isFirstResponder: isFirstResponder ?? (window?.firstResponder === self))
