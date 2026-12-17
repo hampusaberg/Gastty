@@ -116,6 +116,7 @@ final class SurfaceHostView: NSView {
     func syncPresentation(isFirstResponder: Bool? = nil) {
         guard !defersPresentation, let surface else { return }
         let next = SurfacePresentation(occlusion: window?.occlusionState,
+                                       isMiniaturized: window?.isMiniaturized == true,
                                        isKeyWindow: window?.isKeyWindow == true,
                                        isFirstResponder: isFirstResponder ?? (window?.firstResponder === self))
         // The renderer starts visible (renderer/Thread.zig).

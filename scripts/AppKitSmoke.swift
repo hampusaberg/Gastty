@@ -50,7 +50,7 @@ struct Smoke {
         host.flagsChanged(with: flags)
         print("Modifier forwarded")
 
-        func waitForWindow(line: UInt = #line, _ condition: () -> Bool) {
+        func waitForWindow(_ target: TerminalWindowController = wc, line: UInt = #line, _ condition: () -> Bool) {
             let deadline = Date().addingTimeInterval(4)
             while !condition() && Date() < deadline {
                 if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05),
@@ -59,6 +59,8 @@ struct Smoke {
                 }
             }
             guard condition() else {
+                let window = target.window!
+                let host = target.tabBar.activeSession!.activeSurface
                 print("Window state timed out at line \(line), key=\(window.isKeyWindow), " +
                       "miniaturized=\(window.isMiniaturized), presentation=\(String(describing: host.presentation))")
                 exit(1)
@@ -71,12 +73,69 @@ struct Smoke {
         for controller in restored where controller !== wc {
             let pane = controller.tabBar.activeSession!.activeSurface
             let visible = controller.sessionCount == 2
-            waitForWindow { pane.presentation?.isVisible == visible }
+            waitForWindow(controller) { pane.presentation?.isVisible == visible }
             precondition(!controller.window!.isKeyWindow && pane.presentation?.isFocused == false)
             precondition(pane.presentationCalls == (1, visible ? 0 : 1), "Restored background sent \(pane.presentationCalls)")
             controller.window!.close()
         }
         print("Only the front restored window received focus, with no transient presentation changes")
+
+        func checkInitial(_ controller: TerminalWindowController, visible: Bool, focused: Bool, line: UInt = #line) {
+            let pane = controller.tabBar.activeSession!.activeSurface
+            waitForWindow(controller, line: line) {
+                pane.presentation?.isVisible == visible && pane.presentation?.isFocused == focused
+            }
+            precondition(pane.presentationCalls == (1, visible ? 0 : 1),
+                         "Unexpected initial calls at line \(line): \(pane.presentationCalls)")
+        }
+
+        do {
+            let background = TerminalWindowController(runtime: .shared)
+            background.window!.orderFront(nil)
+            checkInitial(background, visible: true, focused: false)
+            background.window!.close()
+            print("Ordered non-key window settled without focus")
+        }
+        do {
+            let background = TerminalWindowController(runtime: .shared)
+            background.window!.orderFront(nil)
+            background.window!.miniaturize(nil)
+            waitForWindow(background) { background.window!.isMiniaturized }
+            checkInitial(background, visible: false, focused: false)
+            background.window!.close()
+            print("Never-key window stopped rendering when minimized")
+        }
+        do {
+            // A window ordered entirely behind another can receive no callbacks.
+            let background = TerminalWindowController(runtime: .shared, restoring: covered)
+            background.window!.order(.below, relativeTo: window.windowNumber)
+            checkInitial(background, visible: false, focused: false)
+            background.window!.close()
+            print("Fully covered window settled without a front controller")
+        }
+        for closeFront in [true, false] {
+            let sibling = TerminalWindowController(runtime: .shared, restoring: exposed)
+            let pending = TerminalWindowController(runtime: .shared, restoring: front)
+            // Block key status deterministically, as when another app owns focus.
+            pending.window!.styleMask = .borderless
+            precondition(!pending.window!.canBecomeKey)
+            pending.present(nil, over: [sibling])
+            if closeFront {
+                pending.window!.close()
+                checkInitial(sibling, visible: true, focused: false)
+                print("Restored sibling settled after front closed before activation")
+            } else {
+                sibling.window!.makeKeyAndOrderFront(nil)
+                checkInitial(sibling, visible: true, focused: true)
+                checkInitial(pending, visible: true, focused: false)
+                pending.window!.close()
+                print("Restored sibling received first focus without a bounce")
+            }
+            sibling.window!.close()
+        }
+        window.makeKeyAndOrderFront(nil)
+        waitForWindow { window.isKeyWindow && host.presentation?.isFocused == true }
+
         var settings = AppSettings()
         precondition(window.isOpaque)
         settings.backgroundOpacity = 0.8
@@ -403,8 +462,9 @@ struct Smoke {
         waitForWindow { window.isKeyWindow && firstPane.presentation?.isFocused == true }
         delegate.openNewWindow(nil)
         let owned = app.orderedWindows.first { $0 !== window && $0.windowController is TerminalWindowController }!
-        let secondPane = (owned.windowController as! TerminalWindowController).tabBar.activeSession!.activeSurface
-        waitForWindow {
+        let secondController = owned.windowController as! TerminalWindowController
+        let secondPane = secondController.tabBar.activeSession!.activeSurface
+        waitForWindow(secondController) {
             owned.isKeyWindow && secondPane.presentation?.isFocused == true && firstPane.presentation?.isFocused == false
         }
         precondition(secondPane.presentationCalls == (1, 0), "New window sent \(secondPane.presentationCalls)")
@@ -416,7 +476,7 @@ struct Smoke {
             window.isKeyWindow && firstPane.presentation?.isFocused == true && secondPane.presentation?.isFocused == false
         }
         owned.orderOut(nil)
-        waitForWindow { secondPane.presentation?.isVisible == false && firstPane.presentation?.isVisible == true }
+        waitForWindow(secondController) { secondPane.presentation?.isVisible == false && firstPane.presentation?.isVisible == true }
         print("Key focus and visibility transferred between terminal windows")
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         precondition(AppPersistence.load()?.windows.count == 2)
@@ -426,7 +486,7 @@ struct Smoke {
         let controller = fresh.windowController as! TerminalWindowController
         let initial = controller.tabBar.activeSession!.activeSurface
         let commandPane = controller.addNewSession(command: "env /bin/sleep 10").activeSurface
-        waitForWindow { commandPane.presentation?.isFocused == true }
+        waitForWindow(controller) { commandPane.presentation?.isFocused == true }
         precondition(commandPane.presentationCalls == (1, 0))
         precondition(initial.presentation?.isVisible == false && initial.presentation?.isFocused == false)
         print("Immediate command tab received focus once and left the initial pane hidden")

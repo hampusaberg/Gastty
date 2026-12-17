@@ -175,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidResignActive(_ notification: Notification) {
         syncAppFocus()
+        controllers.forEach { $0.syncSurfacePresentation() }
     }
 
     private func syncAppFocus() {
@@ -317,7 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func flushPendingConflictsIfPossible() {
         guard !pendingConflictDiagnostics.isEmpty,
               !didShowConflictDiagnostic,
-              let window = NSApp.keyWindow ?? controllers.first?.window else {
+              let window = NSApp.keyWindow ?? controllers.last?.window else {
             return
         }
         let conflicts = pendingConflictDiagnostics
