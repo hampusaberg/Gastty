@@ -648,12 +648,32 @@ struct Smoke {
             }
             tabs.togglePin(prod)
             precondition(!prod.pinned && prod.toPersisted().tabColor == .red)
+            let savedSettings = SettingsStore.shared.settings
+            let preferences = SettingsWindowController()
+            let fonts = preferences.fontPopup
+            precondition(fonts.titleOfSelectedItem == MonospaceFonts.builtInTitle
+                         && fonts.selectedItem?.representedObject as? String == "")
+            preferences.menuNeedsUpdate(fonts.menu!)
+            precondition(fonts.itemArray.contains { $0.title == "Menlo" }
+                         && !fonts.itemArray.contains { $0.title == "Helvetica" }
+                         && fonts.indexOfSelectedItem == 0)
+            precondition(preferences.fontPreview.label.stringValue == FontPreviewView.sample)
+            SettingsStore.shared.update { $0.fontFamily = "Gastty Missing Mono"; $0.fontSize = 13.5; $0.fontThicken = true }
+            precondition(SettingsStore.shared.settings.renderConfigFile().contains("font-size = 13.5\nfont-thicken = true\n"))
+            let missing = SettingsWindowController()
+            precondition(missing.fontPopup.titleOfSelectedItem == "Gastty Missing Mono (not installed)")
+            missing.close()
+            SettingsStore.shared.update { $0 = savedSettings }
+            print("Font picker lists monospace families, keeps a missing family and writes half-point sizes")
             if output != nil {
-                let preferences = SettingsWindowController()
                 preferences.showWindow(nil)
                 screenshot(preferences.window!, name: "settings")
-                preferences.close()
+                let grid = preferences.fontPreview.superview!
+                grid.superview!.layoutSubtreeIfNeeded()
+                precondition(grid.frame.minY >= 0, "Appearance settings overflow the window")
+                screenshot(preferences.window!, name: "fonts-settings")
             }
+            preferences.close()
             if output != nil {
                 func closeSession(_ session: Session) {
                     for leaf in session.rootNode.allLeaves() { demo.handleSurfaceClose(leaf) }

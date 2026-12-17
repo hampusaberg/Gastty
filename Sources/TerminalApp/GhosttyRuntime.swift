@@ -25,6 +25,7 @@ final class GhosttyRuntime {
     private var showsAgentIcons = SettingsStore.shared.settings.agentIcons
     private var scheme: ghostty_color_scheme_e?
     private(set) var background: ghostty_config_color_s?
+    private(set) var foreground: ghostty_config_color_s?
     private(set) var paneDim = PaneDimStyle()
 
     private var liveSurfaces: NSHashTable<SurfaceHostView> = NSHashTable.weakObjects()
@@ -65,10 +66,7 @@ final class GhosttyRuntime {
         runtime.action_cb = { _, target, action in
             if target.tag == GHOSTTY_TARGET_APP, action.tag == GHOSTTY_ACTION_CONFIG_CHANGE,
                let applied = action.action.config_change.config {
-                var color = ghostty_config_color_s()
-                if ghostty_config_get(applied, &color, "background", 10) {
-                    GhosttyRuntime.shared.background = color
-                }
+                GhosttyRuntime.shared.readColors(applied)
                 GhosttyRuntime.shared.paneDim = GhosttyRuntime.paneDimStyle(applied)
                 return true
             }
@@ -296,9 +294,21 @@ final class GhosttyRuntime {
             ghostty_app_new(rtPtr, cfg)
         }
         MainActor.assumeIsolated { applyInputSettings(cfg) }
-        var color = ghostty_config_color_s()
-        if ghostty_config_get(cfg, &color, "background", 10) { background = color }
+        readColors(cfg)
         paneDim = Self.paneDimStyle(cfg)
+    }
+
+    private func readColors(_ config: ghostty_config_t) {
+        var color = ghostty_config_color_s()
+        if ghostty_config_get(config, &color, "background", 10) { background = color }
+        if ghostty_config_get(config, &color, "foreground", 10) { foreground = color }
+    }
+
+    @MainActor func terminalFont(size: CGFloat) -> NSFont? {
+        guard let surface = liveSurfaces.allObjects.lazy.compactMap(\.surface).first,
+              let raw = ghostty_surface_quicklook_font(surface) else { return nil }
+        let font = Unmanaged<CTFont>.fromOpaque(raw).takeRetainedValue()
+        return CTFontCreateCopyWithAttributes(font, size, nil, nil) as NSFont
     }
 
     private static func paneDimStyle(_ config: ghostty_config_t) -> PaneDimStyle {

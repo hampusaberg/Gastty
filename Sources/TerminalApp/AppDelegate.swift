@@ -452,14 +452,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showCustomAboutPanel(_ sender: Any?) {
-        let credits = NSAttributedString(
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11),
+            .foregroundColor: NSColor.labelColor,
+        ]
+        let credits = NSMutableAttributedString(
             string: "A fast, GPU-accelerated terminal for macOS.\n" +
-                    "Built on libghostty.",
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 11),
-                .foregroundColor: NSColor.labelColor,
-            ]
+                    "Built on libghostty.\n\n" +
+                    "Includes JetBrains Mono (SIL Open Font License 1.1) and Symbols Nerd Font (MIT). ",
+            attributes: attributes
         )
+        if let notice = Bundle.main.url(forResource: "Fonts-LICENSE", withExtension: "txt") {
+            var link = attributes
+            link[.link] = notice
+            credits.append(NSAttributedString(string: "Font licences", attributes: link))
+        }
         let info = Bundle.main.infoDictionary
         let version = (info?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
         let build = (info?["CFBundleVersion"] as? String) ?? "1"
