@@ -10,7 +10,7 @@ Layout restore remembers the saved UUID and opens a disconnected placeholder. It
 
 ## YubiKey and PIV
 
-Open **File → Security Keys…** (no default shortcut). Start with a spare key and a test server. Keep an independent login open until the new key is verified. **Device** shows the slot metadata, PIN attempts and certificate details. Setup requires readable metadata (firmware 5.3+). **Set Up** defaults to Apple’s built-in SSH provider, RSA-2048, 9A and Recommended. Gastty never switches slots automatically.
+Open **File → Security Keys…** (no default shortcut). Start with a spare key and a test server. Keep an independent login open until the new key is verified. **Device** shows the slot metadata, PIN attempts and certificate details. Setup requires readable metadata (firmware 5.3+). **Set Up** defaults to Apple’s built-in SSH provider, RSA-2048, 9A and Recommended. Gastty never switches slots automatically. Apple offers only RSA. Select Yubico for P-256 or supported Ed25519 keys.
 
 | Slot | SSH setup |
 | --- | --- |
@@ -27,14 +27,16 @@ Open **File → Security Keys…** (no default shortcut). Start with a spare key
 | PIN Once per session | **Recommended** with Touch Always. A new SSH process or jump may need another PIN. |
 | PIN Always | **Strict** with Touch Always. Requires Yubico’s provider for per-signature PIN checks. |
 | Touch Never | No physical approval. With PIN Never, any app running as you can use the key silently while it’s plugged in. |
-| Touch Always | Approve each signature by touching the blinking key. |
+| Touch Always | Touch for each signature, including each ProxyJump hop that signs with this key. |
 | Touch Cached | Firmware 4.3+. More signatures can follow a touch for 15 seconds, including from other apps. Useful for ProxyJump or Git bursts. |
 
 Choose **Custom** to mix policies. The device fixes both at generation. Changing either requires a new key and server installation. Even PIN Never needs your current PIN during setup. PIN Always verifies it again immediately before certificate signing. Touch whenever the key blinks for an expected operation. Stop after a rejection and check attempts. See the [setup walkthrough](yubikey-demo/README.md) for management keys, recovery and installation.
 
-Choose **Device → Add to Gastty** with the intended provider, then **Servers → Install Key…**. Wait for **Verified** and select that identity in the saved connection. A failed signature can mean a missed touch, a PIN problem or an incompatible provider. Check the disconnected header and its tooltip. A truncated PKCS#11 token name in a PIN prompt is insufficient to identify a key.
+After an interruption, refresh and check the slot. **Finish Certificate…** uses the device directly and can complete a matching pending key even if libykcs11 is missing. The SSH provider requirements still apply to login. For a pending key in 9A, **Replace the unfinished key instead** exposes the destructive replacement option.
 
-Gastty stores public references with mode 0600. Opening or refreshing Security Keys compares them with the selected device. **Not on this key** in Servers or Export can mean a reset, a replacement or a different device. **Remove…** only deletes the local reference. Update connections that use it and revoke server access separately.
+Choose **Device → Add to Gastty** with the intended provider, then **Servers → Install Key…**. Wait for **Verified** and select that identity in the saved connection. For a failed signature, check the disconnected header and its tooltip. A rejected PIN means you should check attempts before trying again. For a blocked PIN, stop and use the PUK with Yubico tools. A truncated PKCS#11 token name in a PIN prompt is insufficient to identify a key.
+
+Gastty writes new public references with mode 0600. Migration preserves read-only permissions. Opening or refreshing Security Keys compares them with the selected device. **Not on this key** in Servers or Export can mean a reset, a replacement or a different device. **Remove…** only deletes the local reference. Update connections that use it and revoke server access separately.
 
 ## Dropping files
 
