@@ -309,6 +309,42 @@ struct Smoke {
         }
 
         do {
+            // openInitialWindows bypasses first launch in this private home.
+            SettingsStore.shared.update { $0.hasCompletedOnboarding = true }
+            let saved = SettingsStore.shared.settings
+            let welcome = menu.first { $0.title == "Show Welcome Tour…" }!
+            precondition(app.sendAction(welcome.action!, to: welcome.target, from: welcome))
+            waitForWindow { app.keyWindow?.windowController is OnboardingWindowController }
+            let tour = app.keyWindow!
+            let content = tour.contentView!
+            func click(_ title: String) {
+                content.layoutSubtreeIfNeeded()
+                let button = descendants(content).compactMap { $0 as? NSButton }.first { $0.title == title }!
+                precondition(button.isEnabled && !button.isHiddenOrHasHiddenAncestor)
+                button.performClick(nil)
+                content.layoutSubtreeIfNeeded()
+            }
+            click("Get Started")
+            precondition(descendants(content).compactMap { $0 as? TourIllustration }.count == 2)
+            click("Sidebar")
+            waitForWindow { bar.isVertical }
+            precondition(SettingsStore.shared.settings == saved)
+            click("Top tabs")
+            waitForWindow { !bar.isVertical }
+            click("Sidebar")
+            click("Continue")
+            precondition(descendants(content).contains { $0 is NSSlider })
+            click("Continue")
+            let demos = descendants(content).compactMap { $0 as? TourIllustration }
+            precondition(demos.count == 3 && demos.allSatisfy { !$0.visibleRect.isEmpty })
+            tour.performClose(nil)
+            waitForWindow { window.isKeyWindow && host.presentation?.isFocused == true && !bar.isVertical }
+            precondition(SettingsStore.shared.settings == saved && bar.activeSession === session)
+            precondition(demos.flatMap(\.subviews).allSatisfy { $0.layer?.animationKeys()?.isEmpty != false })
+            print("Welcome tour preview restored layout, focus and settings and stopped its animations")
+        }
+
+        do {
             precondition(delegate.palette == nil && delegate.quickTerminal == nil)
             let command = menu.first { $0.title == "Command Palette…" }!
             precondition(command.keyEquivalent == "p" && command.keyEquivalentModifierMask.contains([.command, .shift]))
