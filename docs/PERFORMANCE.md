@@ -74,6 +74,6 @@ App ticks already ran only on libghostty wakeups. The tab bar timer runs only du
 
 ## Defaults
 
-**Cursor blink is off.** A blinking cursor wakes the renderer and starts the display link about 1.7 times a second in the focused window. Gastty ships `cursor-style-blink = false`, like Terminal.app and iTerm2. Users can turn it back on in their config, and programs can still request a blinking cursor with DECSCUSR.
+**Cursor blink is on.** A blinking cursor wakes the renderer and starts the display link about 1.7 times a second in the focused window. Bench-3 measured idle interrupt wakeups of 16.8/s with blink on against 15.2/s with it off, about 10%, so Gastty keeps the livelier blinking cursor. Set `cursor-style-blink = false` to turn it off.
 
 **Scrollback stays at Ghostty's 50 MB per surface for now.** A lower limit is a possible improvement. The [1.4 recheck](benchmarks/2026-12-17-ghostty-1.4-recheck.json) measured RSS growth after one million lines of 47.2 MiB at 50 MB against 5.0 MiB at 10 MB, with the same throughput. Physical growth was small in both cases. `scrollback-limit-bytes = 10000000` keeps more than 100,000 typical lines, and would save about 42 MiB of RSS per busy pane.
