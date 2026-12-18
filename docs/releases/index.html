@@ -83,6 +83,23 @@
 </head>
 <body>
   <div class="page-header">Gastty — All Releases</div>
+  <section class="release" id="0-8-2">
+    <div class="release-tag">v0.8.2<span class="pub-date">Fri, 18 Dec 2026</span></div>
+    <h1 class="release-title">v0.8.2</h1>
+    <h2>What's new</h2>
+<p>Gastty 0.8.2 fixes stray characters at the prompt after an SSH connection drops.</p>
+<h3>SSH</h3>
+<ul>
+<li><strong>No more garbage when you move the mouse.</strong> If a connection dropped while a program like Claude Code, vim or tmux was running on the server, moving the mouse could type strings like <code class="notranslate">35;16;56M</code> into your local prompt. Gastty now cleans up the terminal before your prompt returns.</li>
+<li><strong>Other leftovers are cleared too.</strong> That includes a hidden cursor, a stuck full-screen view, odd keyboard input and a progress bar that never goes away.</li>
+<li>This works for <code class="notranslate">ssh</code> typed in a local shell with shell integration: zsh, bash, fish, Elvish and Nushell. Saved connections still show the Reconnect screen, and background tunnels are left alone.</li>
+</ul>
+<h3>Good to know</h3>
+<p>If another kind of program leaves the terminal in a strange state, choose <strong>View → Reset Terminal</strong>.</p>
+<h3>Installing</h3>
+<p>Download <strong>Gastty-v0.8.2.dmg</strong> below, or use <strong>Gastty → Check for Updates…</strong>. Open a new tab or window after updating to get the fix. Gastty runs on Apple Silicon Macs only and isn't notarized by Apple yet. If macOS blocks the first launch, open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</p>
+<p><strong>Full Changelog</strong>: <a class="commit-link" href="https://github.com/hampusaberg/Gastty/compare/v0.8.1...v0.8.2">hampusaberg/Gastty@<tt>v0.8.1...v0.8.2</tt></a></p>
+  </section>
   <section class="release" id="0-8-1">
     <div class="release-tag">v0.8.1<span class="pub-date">Fri, 18 Dec 2026</span></div>
     <h1 class="release-title">v0.8.1</h1>

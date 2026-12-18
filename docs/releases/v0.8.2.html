@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gastty v0.8.2</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --text: #1d1d1f;
+      --secondary: #6e6e73;
+      --code-bg: #f0f0f0;
+      --pre-bg: #f5f5f7;
+      --link: #0066cc;
+      --rule: #e5e5ea;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1c1c1e;
+        --text: #f2f2f7;
+        --secondary: #98989d;
+        --code-bg: #2c2c2e;
+        --pre-bg: #2c2c2e;
+        --link: #6ea3ff;
+        --rule: #38383a;
+      }
+    }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+    body {
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 18px 22px;
+    }
+    .tag-header { color: var(--secondary); font-size: 0.85em; margin-bottom: 0.4em; }
+    h1, h2, h3 { font-weight: 600; line-height: 1.25; margin: 1.2em 0 0.35em; }
+    h1 { font-size: 1.4em; margin-top: 0; }
+    h2 { font-size: 1.15em; }
+    h3 { font-size: 1.05em; }
+    p { margin: 0.5em 0; }
+    ul, ol { margin: 0.3em 0 0.7em 1.4em; padding: 0; }
+    li { margin: 0.15em 0; }
+    a { color: var(--link); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: var(--code-bg);
+      padding: 0.1em 0.35em;
+      border-radius: 3px;
+    }
+    pre {
+      background: var(--pre-bg);
+      padding: 0.7em 0.9em;
+      border-radius: 6px;
+      overflow-x: auto;
+      margin: 0.7em 0;
+    }
+    pre code { background: transparent; padding: 0; font-size: 0.85em; }
+    blockquote {
+      margin: 0.5em 0;
+      padding: 0 0.8em;
+      border-left: 3px solid var(--rule);
+      color: var(--secondary);
+    }
+    hr { border: none; border-top: 1px solid var(--rule); margin: 1em 0; }
+    table { border-collapse: collapse; margin: 0.7em 0; }
+    th, td { padding: 0.35em 0.7em; border: 1px solid var(--rule); }
+    img { max-width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="tag-header">Gastty v0.8.2</div>
+  <h2>What's new</h2>
+<p>Gastty 0.8.2 fixes stray characters at the prompt after an SSH connection drops.</p>
+<h3>SSH</h3>
+<ul>
+<li><strong>No more garbage when you move the mouse.</strong> If a connection dropped while a program like Claude Code, vim or tmux was running on the server, moving the mouse could type strings like <code class="notranslate">35;16;56M</code> into your local prompt. Gastty now cleans up the terminal before your prompt returns.</li>
+<li><strong>Other leftovers are cleared too.</strong> That includes a hidden cursor, a stuck full-screen view, odd keyboard input and a progress bar that never goes away.</li>
+<li>This works for <code class="notranslate">ssh</code> typed in a local shell with shell integration: zsh, bash, fish, Elvish and Nushell. Saved connections still show the Reconnect screen, and background tunnels are left alone.</li>
+</ul>
+<h3>Good to know</h3>
+<p>If another kind of program leaves the terminal in a strange state, choose <strong>View → Reset Terminal</strong>.</p>
+<h3>Installing</h3>
+<p>Download <strong>Gastty-v0.8.2.dmg</strong> below, or use <strong>Gastty → Check for Updates…</strong>. Open a new tab or window after updating to get the fix. Gastty runs on Apple Silicon Macs only and isn't notarized by Apple yet. If macOS blocks the first launch, open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</p>
+<p><strong>Full Changelog</strong>: <a class="commit-link" href="https://github.com/hampusaberg/Gastty/compare/v0.8.1...v0.8.2">hampusaberg/Gastty@<tt>v0.8.1...v0.8.2</tt></a></p>
+</body>
+</html>
