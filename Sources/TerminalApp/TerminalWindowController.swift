@@ -549,8 +549,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     var backdrop: WindowBackdrop {
+        backdrop(opacity: appliedSettings.windowOpacity, blurRadius: appliedSettings.backgroundBlurRadius)
+    }
+
+    func backdrop(opacity: Double, blurRadius: Int) -> WindowBackdrop {
         let workspace = NSWorkspace.shared
-        return WindowBackdrop(opacity: appliedSettings.windowOpacity, blurRadius: appliedSettings.backgroundBlurRadius,
+        return WindowBackdrop(opacity: opacity, blurRadius: blurRadius,
                               fullScreen: fullScreen || window?.styleMask.contains(.fullScreen) == true,
                               reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency,
                               increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast)
@@ -574,7 +578,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let backdrop = backdrop
         chromeColor = themeBg.withAlphaComponent(CGFloat(backdrop.opacity))
         if window.isOpaque == backdrop.translucent { window.isOpaque = !backdrop.translucent }
-        window.backgroundColor = backdrop.translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
+        let background = backdrop.translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
+        if window.backgroundColor != background { window.backgroundColor = background }
         window.hasShadow = true
         surfaceContainer.layer?.backgroundColor = runtime.previewingOpacity ? chromeColor.cgColor : nil
         blur.sync(window, radius: backdrop.blurRadius)

@@ -1,5 +1,9 @@
 import AppKit
 
+extension TerminalWindowController: OnboardingPreviewTerminal {
+    var visibleForPreview: Bool { window?.isVisible == true && window?.isMiniaturized == false }
+}
+
 extension OnboardingWindowController {
     convenience init(onFinish: @escaping () -> Void) {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -18,23 +22,13 @@ extension OnboardingWindowController {
             }
             front?.applyLayout(layout, density: density)
         }
-        var previewing = false
-        self.init(flow: flow, previewBackdrop: { value in
+        var preview = OnboardingBackdropPreview()
+        self.init(flow: flow, previewBackdrop: { draft in
+            let runtime = GhosttyRuntime.shared
             let terminals = NSApp.windows.compactMap { $0.windowController as? TerminalWindowController }
-            let saved = SettingsStore.shared.settings
-            if let value {
-                guard terminals.contains(where: { $0.window?.isVisible == true && $0.window?.isMiniaturized == false }) else { return }
-                previewing = true
-                if value.opacity != saved.windowOpacity { GhosttyRuntime.shared.beginOpacityPreview() }
-                for terminal in terminals {
-                    terminal.previewBackdrop(opacity: value.opacity, blurRadius: value.blurRadius)
-                }
-            } else if previewing {
-                previewing = false
-                GhosttyRuntime.shared.cancelOpacityPreview()
-                for terminal in terminals {
-                    terminal.previewBackdrop(opacity: saved.windowOpacity, blurRadius: saved.backgroundBlurRadius)
-                }
+            preview.update(draft, saved: flow.store.settings, terminals: terminals,
+                           previewingOpacity: runtime.previewingOpacity) { enabled in
+                if enabled { runtime.beginOpacityPreview() } else { runtime.cancelOpacityPreview() }
             }
         }, onFinish: onFinish)
     }

@@ -13,7 +13,7 @@ final class OnboardingFlow {
     let store: SettingsStore
     private let registry: ShortcutRegistry
     private let preview: (LayoutPreference, SidebarRowDensity) -> Void
-    private let saved: AppSettings
+    let firstRun: Bool
     let themeKey: WritableKeyPath<AppSettings, String>
     private(set) var step = Step.welcome
     private(set) var finished = false
@@ -22,10 +22,27 @@ final class OnboardingFlow {
     var hasLayoutDraft: Bool { draftLayout != nil }
     var layout: LayoutPreference { draftLayout ?? store.settings.tabLayout }
     var density: SidebarRowDensity { draftDensity ?? store.settings.sidebarRowDensity }
-    var theme: String
-    var opacity: Double
+    private var draftTheme: String?
+    private var draftOpacity: Double?
+    private var draftBlurRadius: Int?
+
+    var theme: String {
+        get { draftTheme ?? store.settings[keyPath: themeKey] }
+        set { draftTheme = newValue == store.settings[keyPath: themeKey] ? nil : newValue }
+    }
+
+    var opacity: Double {
+        get { draftOpacity ?? store.settings.windowOpacity }
+        set { draftOpacity = newValue == store.settings.windowOpacity ? nil : newValue }
+    }
+
     var blurRadius: Int {
-        didSet { opacity = AppSettings.opacity(opacity, enablingBlur: blurRadius > 0 && blurRadius != oldValue) }
+        get { draftBlurRadius ?? store.settings.backgroundBlurRadius }
+        set {
+            let adjusted = AppSettings.opacity(opacity, enablingBlur: newValue > 0 && newValue != blurRadius)
+            if adjusted != opacity { opacity = adjusted }
+            draftBlurRadius = newValue == store.settings.backgroundBlurRadius ? nil : newValue
+        }
     }
 
     init(store: SettingsStore, registry: ShortcutRegistry, dark: Bool,
@@ -34,14 +51,9 @@ final class OnboardingFlow {
         self.registry = registry
         self.preview = preview
         let saved = store.settings
-        self.saved = saved
+        firstRun = !saved.hasCompletedOnboarding
         themeKey = saved.matchesSystemAppearance ? (dark ? \.darkTheme : \.lightTheme) : \.theme
-        theme = saved[keyPath: themeKey]
-        opacity = saved.windowOpacity
-        blurRadius = saved.backgroundBlurRadius
     }
-
-    var firstRun: Bool { !saved.hasCompletedOnboarding }
 
     static func previewTarget<Window>(in orderedWindows: [Window], allWindows: @autoclosure () -> [Window],
                                       isVisibleTerminal: (Window) -> Bool,
@@ -76,9 +88,9 @@ final class OnboardingFlow {
                 store.update {
                     $0.tabLayout = layout
                     $0.sidebarRowDensity = density
-                    if theme != saved[keyPath: themeKey] { $0[keyPath: themeKey] = theme }
-                    if opacity != saved.windowOpacity { $0.windowOpacity = opacity }
-                    if blurRadius != saved.backgroundBlurRadius { $0.backgroundBlurRadius = blurRadius }
+                    if let draftTheme { $0[keyPath: themeKey] = draftTheme }
+                    if let draftOpacity { $0.windowOpacity = draftOpacity }
+                    if let draftBlurRadius { $0.backgroundBlurRadius = draftBlurRadius }
                     $0.hasCompletedOnboarding = true
                 }
             }

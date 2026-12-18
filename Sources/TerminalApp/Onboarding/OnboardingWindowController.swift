@@ -11,7 +11,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private let material = NSVisualEffectView()
     private let backdrop = TourBackdrop(frame: .zero)
     private let blur = WindowBlur()
-    private let previewBackdrop: (WindowBackdrop?) -> Void
+    typealias DisplayOptions = (reduceTransparency: Bool, increaseContrast: Bool)
+    private let displayOptions: () -> DisplayOptions
+    private let previewBackdrop: (OnboardingBackdropPreview.Values?) -> Void
     private lazy var scrollBottom = scroll.bottomAnchor.constraint(equalTo: next.topAnchor, constant: -16)
     private lazy var sampleTop = scroll.bottomAnchor.constraint(equalTo: backdrop.sample.topAnchor, constant: -20)
     private weak var transparencyHint: NSTextField?
@@ -26,8 +28,15 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private weak var topButton: NSButton?
     private weak var sidebarButton: NSButton?
 
-    init(flow: OnboardingFlow, previewBackdrop: @escaping (WindowBackdrop?) -> Void = { _ in },
-         onFinish: @escaping () -> Void) {
+    init(
+        flow: OnboardingFlow,
+        displayOptions: @escaping () -> DisplayOptions = {
+            (NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency, NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+        },
+        previewBackdrop: @escaping (OnboardingBackdropPreview.Values?) -> Void = { _ in },
+        onFinish: @escaping () -> Void
+    ) {
+        self.displayOptions = displayOptions
         self.previewBackdrop = previewBackdrop
         self.flow = flow
         self.onFinish = onFinish
@@ -79,7 +88,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    func windowDidChangeOcclusionState(_ notification: Notification) { updateMotion() }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        if window?.occlusionState.contains(.visible) == true { refreshBackdrop() }
+        updateMotion()
+    }
 
     @objc private func accessibilityChanged() {
         illustrations.forEach { $0.refreshColors() }
@@ -93,9 +105,20 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func settingsChanged() {
-        guard flow.step == .layout, !flow.finished, !flow.hasLayoutDraft else { return }
-        refreshLayoutControls()
-        if densityControl?.selectedSegment != densitySegment { refreshDensityPreview() }
+        guard !flow.finished else { return }
+        switch flow.step {
+        case .layout where !flow.hasLayoutDraft:
+            refreshLayoutControls()
+            if densityControl?.selectedSegment != densitySegment { refreshDensityPreview() }
+        case .appearance:
+            themeTiles.forEach { $0.refreshSelection(selectedName: flow.theme) }
+            refreshCustomThemeLabel()
+            refreshBackdrop(updateTerminals: false)
+            DispatchQueue.main.async { [weak self] in self?.refreshTerminalPreview() }
+        case .done:
+            renderCurrentStep()
+        default: break
+        }
     }
 
     private func updateMotion() {
@@ -468,6 +491,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private weak var customThemeLabel: NSTextField?
 
     private func makeAppearanceStep() -> NSView {
+        material.state = .inactive
         material.isHidden = true
         backdrop.isHidden = false
         scrollBottom.isActive = false
@@ -546,6 +570,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         row.spacing = 10
 
         let button = NSButton(title: "Browse all themes…", target: self, action: #selector(openThemeBrowser(_:)))
+        button.bezelStyle = .push
         button.controlSize = .small
 
         let selection = label("", size: 12, color: .secondaryLabelColor)
@@ -606,20 +631,27 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         return box
     }
 
-    func refreshBackdrop(reduceTransparency: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
-                         increaseContrast: Bool = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast) {
+    private func refreshTerminalPreview() {
+        guard !backdrop.isHidden else { return }
+        previewBackdrop((flow.opacity, flow.blurRadius))
+    }
+
+    private func refreshBackdrop(updateTerminals: Bool = true) {
         guard let window, !backdrop.isHidden else { return }
+        let (reduceTransparency, increaseContrast) = displayOptions()
         let value = WindowBackdrop(opacity: flow.opacity, blurRadius: flow.blurRadius,
                                    fullScreen: window.styleMask.contains(.fullScreen),
                                    reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
         transparencyHint?.isHidden = !reduceTransparency && !increaseContrast
         let setting = reduceTransparency ? "Reduce Transparency" : "Increase Contrast"
         transparencyHint?.stringValue = "\(setting) is on. macOS keeps the window opaque and disables blur."
-        backdrop.update(colors: ThemeRepository.colors(for: flow.theme), opacity: value.opacity)
-        window.isOpaque = !value.translucent
-        window.backgroundColor = value.translucent ? .clear : .windowBackgroundColor
+        backdrop.update(colors: ThemeRepository.colors(for: flow.theme), opacity: value.opacity, increaseContrast: increaseContrast)
+        if window.isOpaque == value.translucent {
+            window.isOpaque = !value.translucent
+            window.backgroundColor = value.translucent ? .clear : .windowBackgroundColor
+        }
         blur.sync(window, radius: value.blurRadius)
-        previewBackdrop(value)
+        if updateTerminals { refreshTerminalPreview() }
         opacitySlider.doubleValue = flow.opacity
         blurSlider.integerValue = flow.blurRadius
         opacityValueLabel.stringValue = BackdropSlider.percent(flow.opacity)
@@ -633,6 +665,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         window.backgroundColor = .windowBackgroundColor
         backdrop.isHidden = true
         material.isHidden = false
+        material.state = .active
         sampleTop.isActive = false
         scrollBottom.isActive = true
         previewBackdrop(nil)

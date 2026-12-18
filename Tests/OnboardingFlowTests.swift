@@ -295,6 +295,30 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testEditingBlurAndThemeKeepsOpacityLiveUntilFinish() {
+        var settings = AppSettings()
+        settings.windowOpacity = 0.7
+        settings.hasCompletedOnboarding = true
+        let store = SettingsStore(inMemory: settings)
+        let flow = OnboardingFlow(store: store, registry: ShortcutRegistry(overrides: [:]), dark: false) { _, _ in }
+        flow.blurRadius = 30
+        flow.theme = "Nord"
+        store.update {
+            $0.windowOpacity = 0.55
+            $0.backgroundBlurRadius = 40
+            $0.theme = "Dracula"
+        }
+        XCTAssertEqual(flow.opacity, 0.55)
+        XCTAssertEqual(flow.blurRadius, 30)
+        XCTAssertEqual(flow.theme, "Nord")
+        var expected = store.settings
+        expected.backgroundBlurRadius = 30
+        expected.theme = "Nord"
+        for _ in OnboardingFlow.Step.allCases { flow.navigate(.next) }
+        XCTAssertEqual(store.settings, expected)
+    }
+
+    @MainActor
     func testShortcutLabelsFollowRegistryAndDisabledHotkey() {
         let store = SettingsStore(inMemory: AppSettings())
         let registry = ShortcutRegistry(overrides: [

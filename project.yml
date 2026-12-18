@@ -158,6 +158,7 @@ targets:
       - Sources/TerminalApp/Settings/SettingsStore.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
       - Sources/TerminalApp/Onboarding/OnboardingFlow.swift
+      - Sources/TerminalApp/Onboarding/OnboardingBackdropPreview.swift
       - Sources/TerminalApp/Onboarding/OnboardingWindowController.swift
       - Sources/TerminalApp/Onboarding/TourIllustration.swift
       - Sources/TerminalApp/Onboarding/TourBackdrop.swift
