@@ -87,26 +87,42 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         var options: [String]
         var route: [String]
         var destination: String
+        var agents = [PIVAgent]()
+
+        func forUpload() -> Transport {
+            var copy = self
+            for index in agents.indices {
+                let old = agents[index]
+                let fresh = PIVAgent(key: old.key, slot: old.slot)
+                copy.agents[index] = fresh
+                copy.options = copy.options.map { $0.replacingOccurrences(of: old.path, with: fresh.path) }
+                copy.route = copy.route.map { $0.replacingOccurrences(of: old.path, with: fresh.path) }
+            }
+            return copy
+        }
     }
 
     func transport(jump: SavedConnection?, identities: [KeyIdentity]) throws -> Transport {
         var parts: [String] = []
         var binary: String?
+        var agent: PIVAgent?
         if let securityKeyID {
             guard let identity = identities.first(where: { $0.id == securityKeyID }),
                   let ssh = identity.ssh else {
                 throw KeyFailure("Missing YubiKey identity or OpenSSH. Check File → Security Keys.")
             }
             binary = ssh
-            parts += identity.args
+            (parts, agent) = identity.authentication
         }
         parts += ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3"]
         if port != 22 { parts += ["-p", String(port)] }
         if securityKeyID == nil, let identityFile, !identityFile.isEmpty {
             parts += ["-i", expandedIdentity(identityFile)]
         }
-        return try Transport(binary: binary, options: parts, route: jumpArguments(jump, identities: identities),
-                             destination: "\(user)@\(host)")
+        let route = try jumpRoute(jump, identities: identities)
+        if route.agent != nil && agent == nil { parts += KeyIdentity.isolated }
+        return Transport(binary: binary, options: parts, route: route.arguments, destination: "\(user)@\(host)",
+                         agents: [agent, route.agent].compactMap { $0 })
     }
 
     private func terminalCommand(binary: String?, parts: [String], statusFile: String?) -> String {
@@ -124,15 +140,21 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         try jumpRoute(jump, identities: identities).arguments
     }
 
-    func jumpRoute(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> (arguments: [String], label: String) {
+    struct JumpRoute {
+        var arguments: [String] = []
+        var label = ""
+        var agent: PIVAgent?
+    }
+
+    func jumpRoute(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> JumpRoute {
         guard let jump else {
             guard jumphostConnectionID == nil else { throw KeyFailure("Missing saved jump host.") }
-            guard let spec = jumpSpec else { return ([], "") }
+            guard let spec = jumpSpec else { return JumpRoute() }
             guard let jumpUser, SSHFields.validComponent(jumpUser),
                   spec.components(separatedBy: ",").allSatisfy(SSHFields.validHop) else {
                 throw KeyFailure("Check each jump host. Use [user@]host[:port] and bracket IPv6 addresses.")
             }
-            return (["-J", spec], spec)
+            return JumpRoute(arguments: ["-J", spec], label: spec)
         }
 
         let credential = jump.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
@@ -146,6 +168,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         let suffix = port == 22 ? "" : ":\(port)"
         let spec = "\(user)@\(target.bracketedHost)\(suffix)"
         guard SSHFields.validHop(spec) else { throw KeyFailure("Check the saved jump host and port.") }
+        var agent: PIVAgent?
         var ssh = "/usr/bin/ssh", options = [String]()
         if let key = effective.securityKeyID {
             guard let identity = identities.first(where: { $0.id == key }) else {
@@ -153,11 +176,11 @@ struct SavedConnection: Identifiable, Codable, Hashable {
             }
             guard let tool = identity.ssh else { throw KeyFailure("Jump host: " + identity.sshRecovery) }
             ssh = tool
-            options = identity.args
+            (options, agent) = identity.authentication
         } else if let file = effective.identityFile, !file.isEmpty {
             options = ["-o", "IdentitiesOnly=yes", "-i", expandedIdentity(file)]
         }
-        if options.isEmpty { return (["-J", spec], spec) }
+        if options.isEmpty { return JumpRoute(arguments: ["-J", spec], label: spec) }
         if port != 22 { options += ["-p", String(port)] }
         var launch = [ssh]
         if let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) {
@@ -165,7 +188,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         }
         let prefix = KeyTools.command(launch + options).replacingOccurrences(of: "%", with: "%%")
         let command = "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + Self.shellQuote("\(user)@\(target.host)")
-        return (["-o", command], spec)
+        return JumpRoute(arguments: ["-o", command], label: spec, agent: agent)
     }
 
     private static func shellQuote(_ value: String) -> String {

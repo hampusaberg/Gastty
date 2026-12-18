@@ -40,8 +40,8 @@ final class KeyReferenceTests: XCTestCase {
         XCTAssertNil(yubico.selector)
         XCTAssertEqual(apple.pivSlot, "9a")
         XCTAssertEqual(yubico.pivSlot, "9a")
-        XCTAssertTrue(apple.args.contains("PKCS11Provider=" + KeyTools.appleProvider))
-        XCTAssertFalse(yubico.args.contains("PKCS11Provider=" + KeyTools.appleProvider))
+        XCTAssertTrue(apple.authentication.args.contains("PKCS11Provider=" + KeyTools.appleProvider))
+        XCTAssertFalse(yubico.authentication.args.contains("PKCS11Provider=" + KeyTools.appleProvider))
         for file in files { XCTAssertEqual(try mode(file), 0o600) }
         for (start, expected) in [(0o400, 0o400), (0o755, 0o600), (0o7744, 0o600), (0o4455, 0o400)] {
             XCTAssertEqual(chmod(apple.url.path, mode_t(start)), 0)

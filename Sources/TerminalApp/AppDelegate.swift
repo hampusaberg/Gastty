@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DispatchQueue.global(qos: .utility).async { PIVListener.cleanStale() }
         NSApp.setActivationPolicy(.regular)
         NSApp.mainMenu = makeMainMenu()
         _ = SettingsStore.shared
@@ -509,6 +510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        PIVListener.shutdown()
         TunnelRegistry.shared.stopAll()
         QuickTerminalHotKey.shared.stop()
         quickTerminal?.stopSSHServices()

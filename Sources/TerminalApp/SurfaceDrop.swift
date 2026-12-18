@@ -48,11 +48,13 @@ extension SurfaceHostView {
 final class UploadIndicator: NSObject {
     private weak var host: SurfaceHostView?
     private let transfer: SFTPUpload
+    private let listeners: [PIVListener]
     private let prompts: AskpassSession
     private let stack = PaneOverlayStack()
     var height: CGFloat { ceil(stack.fittingSize.height) }
     private let label = NSTextField(labelWithString: "Connecting…")
     private var cancelled = false
+    private var connected = false
     private var overwrite: (alert: NSAlert, reply: OverwriteReply)?
 
     private final class OverwriteReply {
@@ -77,9 +79,11 @@ final class UploadIndicator: NSObject {
         guard let window = host.window, let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) else {
             throw KeyFailure("The SSH launcher is unavailable.")
         }
+        let transport = launch.transport.forUpload()
+        listeners = try transport.agents.map { try PIVListener($0) }
         let prompts = try launch.connection.servicePrompts(jump: launch.jump, destination: launch.transport.destination, window: window)
         self.prompts = prompts
-        let transfer = SFTPUpload(transport: launch.transport, environment: prompts.environment, launcher: helper)
+        let transfer = SFTPUpload(transport: transport, environment: prompts.environment, launcher: helper)
         self.transfer = transfer
         super.init()
         do { try transfer.start() } catch { prompts.close(); throw error }
@@ -89,6 +93,7 @@ final class UploadIndicator: NSObject {
         spinner.setAccessibilityLabel("Uploading files")
         spinner.startAnimation(nil)
         stack.addArrangedSubview(spinner)
+        if !listeners.isEmpty { label.stringValue = "Connecting… Touch your YubiKey when it blinks." }
         stack.addArrangedSubview(label)
         stack.addArrangedSubview(NSButton(title: "Cancel", target: self, action: #selector(cancel)))
         stack.edgeInsets = NSEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
@@ -110,6 +115,7 @@ final class UploadIndicator: NSObject {
                     return reply.wait()
                 } progress: { index in
                     DispatchQueue.main.async { [weak self] in
+                        self?.connected = true
                         self?.label.stringValue = "Uploading \(index + 1) of \(files.count)…"
                     }
                 }
@@ -122,6 +128,7 @@ final class UploadIndicator: NSObject {
 
     func stop(immediately: Bool) {
         cancelled = true
+        listeners.forEach { $0.stop() }
         if let pending = overwrite {
             overwrite = nil
             pending.reply.finish(.cancel)
@@ -155,6 +162,7 @@ final class UploadIndicator: NSObject {
     }
 
     private func finish(_ result: Result<Void, Error>) {
+        listeners.forEach { $0.stop() }
         prompts.close()
         stack.removeFromSuperview()
         host?.upload = nil
@@ -162,7 +170,8 @@ final class UploadIndicator: NSObject {
               let window = host?.session?.owner?.window else { return }
         let alert = NSAlert()
         alert.messageText = "Upload failed"
-        alert.informativeText = error.localizedDescription
+        let failure = connected ? nil : listeners.compactMap(\.failure).first
+        alert.informativeText = failure?.detail ?? error.localizedDescription
         alert.beginSheetModal(for: window)
     }
 }

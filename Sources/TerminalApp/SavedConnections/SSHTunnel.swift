@@ -5,6 +5,8 @@ final class SSHTunnel {
     let connection: SavedConnection
     private let service: SSHService
     private let prompts: AskpassSession
+    private let listeners: [PIVListener]
+    var failure: String? { listeners.compactMap(\.failure).first?.detail }
 
     init(connection: SavedConnection, window: NSWindow, onExit: @escaping (SSHTunnel) -> Void) throws {
         self.connection = connection
@@ -19,18 +21,34 @@ final class SSHTunnel {
         args += transport.options + transport.route
         args += try PortForward.arguments(connection.forwards)
         args += ["--", transport.destination]
+        listeners = try transport.agents.map { try PIVListener($0) }
         prompts = try connection.servicePrompts(jump: jump, destination: transport.destination, window: window)
         service = SSHService(launcher: helper, ssh: transport.binary ?? "/usr/bin/ssh", arguments: args,
                              environment: prompts.environment)
         do {
             try service.start { [weak self, prompts] in
                 prompts.close()
-                if let self { onExit(self) }
+                guard let self else { return }
+                onExit(self)
+                listeners.forEach { $0.stop() }
             }
         } catch { prompts.close(); throw error }
+        if !listeners.isEmpty, let view = window.contentView {
+            let notice = NSTextField(labelWithString: "Starting tunnel… Touch your YubiKey when it blinks.")
+            notice.drawsBackground = true
+            notice.backgroundColor = .windowBackgroundColor
+            notice.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(notice)
+            NSLayoutConstraint.activate([
+                notice.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                notice.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12)
+            ])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak notice] in notice?.removeFromSuperview() }
+        }
     }
 
     func stop() {
+        listeners.forEach { $0.stop() }
         service.stop()
         prompts.close()
     }
@@ -45,6 +63,7 @@ final class TunnelRegistry: NSObject {
 
     private struct StoppedTunnel {
         let name: String
+        let failure: String?
         weak var window: NSWindow?
     }
 
@@ -87,7 +106,8 @@ final class TunnelRegistry: NSObject {
         guard running[id] == nil else { return }
         running[id] = try SSHTunnel(connection: connection, window: window) { [weak self, weak window] tunnel in
             guard let self, self.running[id] === tunnel else { return }
-            self.alerts.append(StoppedTunnel(name: TerminalContent.pastePreview(connection.displayName), window: window))
+            self.alerts.append(StoppedTunnel(name: TerminalContent.pastePreview(connection.displayName),
+                                             failure: tunnel.failure, window: window))
             self.running.removeValue(forKey: id)
             if self.alerts.count == 1 { self.scheduleAlert() }
         }
@@ -103,7 +123,7 @@ final class TunnelRegistry: NSObject {
         guard let stopped = alerts.first else { return }
         let alert = NSAlert()
         alert.messageText = "Tunnel stopped for \(stopped.name)"
-        alert.informativeText = "Check your SSH connection and that the listening ports are available."
+        alert.informativeText = stopped.failure ?? "Check your SSH connection and that the listening ports are available."
         let candidates = [stopped.window, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows
         if let parent = candidates.first(where: {
             $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain && $0.attachedSheet == nil

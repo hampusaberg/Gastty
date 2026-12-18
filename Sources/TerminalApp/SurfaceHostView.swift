@@ -18,6 +18,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     func prepareForClose() {
         guard !closing else { return }
         closing = true
+        launch?.listeners.forEach { $0.stop() }
         outputPicker = nil
         progressBar?.stop()
         upload?.cancel()
@@ -184,6 +185,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
             return ghostty_surface_new(app, &cfg)
         }
         guard surface != nil else {
+            launch?.listeners.forEach { $0.stop() }
             prompts?.close()
             if connectionID != nil { showDisconnected(status: nil) }
             return

@@ -219,6 +219,7 @@ struct SecurityKeysView: View {
                         }
                         Button("Remove…") { model.remove(primary) }
                     }
+                    if primary.pinNever { Text("Gastty signs in with this key without a PIN.").foregroundStyle(.secondary) }
                     Text("SHA256:" + primary.key.fingerprint).textSelection(.enabled).font(.system(.callout, design: .monospaced))
                 }
             }
