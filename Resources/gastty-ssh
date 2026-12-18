@@ -6,6 +6,8 @@ ssh_bin=${GASTTY_SSH_BIN:-ssh}
 # Open the private result once and unlink it now. Only Gastty and this
 # supervisor keep descriptors. Never pass the descriptor to the SSH client.
 if [[ $1 == pane ]]; then
+    [[ ${GASTTY_SSH_NOTICE-} ]] && printf '%s\n' "$GASTTY_SSH_NOTICE" >&2
+    unset GASTTY_SSH_NOTICE
     if [[ $* == *IdentityAgent=/tmp/gastty-piv-* ]]; then
         printf '%s\n' 'Touch your YubiKey when it blinks.' >&2
     fi
@@ -19,7 +21,8 @@ if [[ $1 == pane ]]; then
     exit "$status"
 fi
 
-unset GASTTY_SSH_BIN
+private_login=${GASTTY_SSH_PRIVATE-}
+unset GASTTY_SSH_BIN GASTTY_SSH_PRIVATE
 mode=$1
 shift
 if [[ $mode == service ]]; then
@@ -208,7 +211,7 @@ trap 'interrupted HUP' HUP
 mux=()
 if [[ ! $socket && $* != *IdentityAgent=/tmp/gastty-piv-* ]]; then
     dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX) || exec "$ssh_bin" "${options[@]}" "$@"
-    if default_control_path; then
+    if [[ $private_login ]] || default_control_path; then
         /bin/rm -f "$dir/config"
         socket=$dir/socket
         options+=(-o "ControlPath=$socket")

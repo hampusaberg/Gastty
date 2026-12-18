@@ -13,16 +13,14 @@ final class SSHTunnel {
         guard !connection.forwards.isEmpty, let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) else {
             throw KeyFailure("Save a port forward first.")
         }
-        let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
-        if let issue = connection.launchIssue(with: credential) { throw KeyFailure(issue) }
-        let jump = connection.jumphostConnectionID.flatMap { ConnectionStore.shared.connection(id: $0) }
-        let transport = try connection.applying(credential).transport(jump: jump, identities: KeyIdentity.load())
+        let login = try SSHLogin(connection)
+        let transport = login.transport
         var args = ["-N", "-T"]
         args += transport.options + transport.route
         args += try PortForward.arguments(connection.forwards)
         args += ["--", transport.destination]
         listeners = try transport.agents.map { try PIVListener($0) }
-        prompts = try connection.servicePrompts(jump: jump, destination: transport.destination, window: window)
+        prompts = try login.servicePrompts(window: window)
         service = SSHService(launcher: helper, ssh: transport.binary ?? "/usr/bin/ssh", arguments: args,
                              environment: prompts.environment)
         do {
@@ -33,13 +31,17 @@ final class SSHTunnel {
                 listeners.forEach { $0.stop() }
             }
         } catch { prompts.close(); throw error }
-        if !listeners.isEmpty, let view = window.contentView {
-            let notice = NSTextField(labelWithString: "Starting tunnel… Touch your YubiKey when it blinks.")
+        if let view = window.contentView, login.notice != nil || !listeners.isEmpty {
+            var message = login.notice ?? "Starting tunnel…"
+            if !listeners.isEmpty { message += " Touch your YubiKey when it blinks." }
+            let notice = NSTextField(wrappingLabelWithString: message)
+            notice.alignment = .center
             notice.drawsBackground = true
             notice.backgroundColor = .windowBackgroundColor
             notice.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(notice)
             NSLayoutConstraint.activate([
+                notice.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -24),
                 notice.centerXAnchor.constraint(equalTo: view.centerXAnchor),
                 notice.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12)
             ])
@@ -146,11 +148,11 @@ final class TunnelRegistry: NSObject {
     }
 }
 
-extension SavedConnection {
+extension SSHLogin {
     @MainActor
-    func servicePrompts(jump: SavedConnection?, destination: String, window: NSWindow) throws -> AskpassSession {
-        let route = CredentialStore.promptRoute(for: self, jump: jump)
-        guard let prompts = AskpassSession(target: destination, accounts: route.accounts,
+    func servicePrompts(window: NSWindow) throws -> AskpassSession {
+        let route = CredentialStore.promptRoute(for: connection, jump: jump)
+        guard let prompts = AskpassSession(target: transport.destination, accounts: route.accounts,
                                            hopCount: route.hopCount, window: window) else {
             throw KeyFailure("The SSH prompt helper is unavailable.")
         }

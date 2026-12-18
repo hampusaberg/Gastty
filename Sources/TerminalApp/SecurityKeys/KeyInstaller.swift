@@ -143,20 +143,36 @@ enum KeyInstaller {
     }
 
     static func paneFailure(_ output: String, usesPIV: Bool) -> PIVFailure? {
-        guard usesPIV else { return nil }
-        let tail = output.suffix(2048).split(whereSeparator: \.isNewline).suffix(8)
+        guard usesPIV, let attempt = failedAuthentication(output) else { return nil }
+        return signingFailure(attempt, usesPIV: true)
+    }
+
+    static func endedAfterLogin(_ output: String) -> Bool {
+        var lines = output.split(whereSeparator: \.isNewline)[...]
+        if let first = lines.first, first.hasPrefix("Last login:"), first.contains(" on tty") { lines.removeFirst() }
+        if lines.contains(where: { $0.hasPrefix("Last login:") }) { return true }
+        let last = lines.last { !$0.allSatisfy(\.isWhitespace) } ?? ""
+        return last.hasPrefix("Connection to ") && last.contains(" closed") || last.hasPrefix("client_loop: ")
+            || last.hasPrefix("Timeout, server ")
+    }
+
+    static func failedAuthentication(_ output: String) -> String? {
+        guard !endedAfterLogin(output) else { return nil }
+        let tail = output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(2048)
+            .split(whereSeparator: \.isNewline).suffix(8)
         let last = tail.last { line in
             !line.allSatisfy(\.isWhitespace) && !line.hasPrefix("kex_exchange_identification:") &&
-                !line.hasPrefix("Connection closed by UNKNOWN port ")
+                !line.hasPrefix("Connection closed by UNKNOWN port ") && !line.hasPrefix("Connection reset by UNKNOWN port ") &&
+                !line.hasPrefix("banner exchange: Connection to UNKNOWN port ") && !line.hasPrefix("Disconnected from ")
         }
         guard let last,
               last.contains("Permission denied (") || last.contains("C_Login failed:") ||
               last.contains("C_Sign failed:") || last.contains("sign_and_send_pubkey: signing failed") ||
-              last.contains("No more authentication methods to try") else { return nil }
-        let attempt = tail.reversed().prefix {
-            !$0.contains("Authenticated to ") && !$0.contains("Last login:")
-        }
-        return signingFailure(attempt.reversed().joined(separator: "\n"), usesPIV: usesPIV)
+              last.contains("No more authentication methods to try") || last.contains("Too many authentication failures") ||
+              last.lowercased().contains("authentication failed") ||
+              last.contains("Permission denied, please try again") else { return nil }
+        let attempt = tail.reversed().prefix { !$0.contains("Authenticated to ") }
+        return attempt.reversed().joined(separator: "\n")
     }
 
     static func installationSSH(_ target: InstallTarget) -> [String] {

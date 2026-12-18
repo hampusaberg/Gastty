@@ -10,6 +10,20 @@ Layout restore remembers the saved UUID and opens a disconnected placeholder. It
 
 ## YubiKey and PIV
 
+### Using a saved connection without your key
+
+When you select a PIV key under **Use YubiKey**, **Use normal SSH login if the YubiKey isn’t plugged in** is on by default, including for existing connections. Clear it to require the saved key path even when unplugged. A saved jump host has its own setting.
+
+At each login, reconnect or tunnel start, Gastty checks the macOS USB registry once for a Yubico device. This check opens no card session and requests no PIN. If none is present, a message in the pane or tunnel window tells you when Gastty uses the same login as **Use YubiKey → Off**. Your SSH configuration, agent, default keys, identity file and credential apply as usual, including saved password prompts. Uploads keep the pane’s original route. Plug the key back in and reconnect to use it again.
+
+Saved logins that use a key, including through a jump host, don’t share connections with other SSH sessions, even when your SSH configuration sets `ControlMaster`. A key login can’t reuse a connection opened without the key. Normal logins keep your sharing settings.
+
+Any connected Yubico device, even a different key, keeps the saved key path. So does an uncertain check. FIDO handles don’t identify the device vendor, so they skip the automatic switch. Gastty never switches automatically after an authentication failure.
+
+After a security key authentication failure, choose **Connect Without YubiKey** beside **Reconnect** for one normal login to both the destination and jump host. You can use Tab and Space to activate the button. **Reconnect** always checks the saved settings again. Neither action edits the connection. Key installation uses its own login, and verification always requires the new key.
+
+### Setting up a key
+
 Open **File → Security Keys…** (no default shortcut). Start with a spare key and a test server. Keep an independent login open until the new key is verified. **Device** shows the slot metadata, PIN attempts and certificate details. Setup requires readable metadata (firmware 5.3+). **Set Up** defaults to Apple’s built-in SSH provider, RSA-2048, 9A and Recommended. Gastty never switches slots automatically. Apple offers only RSA. Select Yubico for P-256 or supported Ed25519 keys.
 
 | Slot | SSH setup |
@@ -34,7 +48,7 @@ Choose **Custom** to mix policies. The device fixes both at generation. Changing
 
 For a **PIN Never** key saved by an earlier version, plug it in and open **File → Security Keys…** or click **Refresh** once before connecting. Gastty records the policy when it reads the matching key and slot. The saved public file and connection stay the same.
 
-For saved logins, jump hosts, key installation and verification, tunnels and uploads, Gastty uses a private agent for that key. It checks the public key and PIN Never on the card before each signature. Agent forwarding and connection sharing are disabled for these routes. Touch the key whenever it blinks for an expected login, including a separate terminal setup connection. If the key is missing, busy or changed, check Security Keys and try again. Gastty won’t retry with a PIN. Plain `ssh` in a shell still uses your SSH configuration and can prompt for a PIN through the PKCS#11 provider.
+For saved logins, jump hosts, key installation and verification, tunnels and uploads, Gastty uses a private agent for that key. It checks the public key and PIN Never on the card before each signature. Agent forwarding and connection sharing are disabled for these routes. Touch the key whenever it blinks for an expected login, including a separate terminal setup connection. If signing fails because the key was removed, is busy or has changed, check Security Keys and try again. Gastty won’t retry with a PIN. Plain `ssh` in a shell still uses your SSH configuration and can prompt for a PIN through the PKCS#11 provider.
 
 macOS needs a card identifier (CHUID) to discover the key. Creating, replacing or finishing a key adds and verifies this identifier only when the card confirms it is missing. Gastty preserves any existing CHUID.
 
@@ -54,7 +68,7 @@ Gastty writes new public references with mode 0600. Migration preserves read-onl
 
 - Drop files onto a terminal to insert shell-quoted paths at the cursor. Quoting targets POSIX shells. Ghostty may ask before pasting paths that include line breaks.
 - Hold ⌥ while dropping regular files onto a saved SSH pane to upload. Verify the destination host and remote folder in the sheet. Use an absolute path, `~` or `~/folder`. The sheet can suggest an absolute path from OSC 7. The terminal cannot authenticate that path, so check it before sending.
-- Uploads use the launched destination, identity, port and jump route through OpenSSH, with native askpass and reuse of configured control sockets except on PIN Never routes. The server must offer SFTP v3. Each file is written with private permissions under a temporary name in the destination directory. Gastty asks before replacement and uses the OpenSSH POSIX rename extension for that step. A server without that extension can still receive new files.
+- Uploads use the launched destination, identity, port and jump route through OpenSSH, with native askpass and reuse of configured control sockets except on security key routes. The server must offer SFTP v3. Each file is written with private permissions under a temporary name in the destination directory. Gastty asks before replacement and uses the OpenSSH POSIX rename extension for that step. A server without that extension can still receive new files.
 - Cancel stops the transfer. If a hidden tab or another sheet prevents a replacement prompt, Gastty reports the interruption. Return to the tab and retry the remaining files. Already completed files remain. A connection loss or a forced stop can leave a hidden `.gastty-<UUID>` partial file. Directories and symbolic links are unsupported.
 
 ## Port forwards
@@ -71,7 +85,7 @@ The default bind address is `127.0.0.1`. Other computers may reach a service bou
 
 Opening a connection applies its forwards. A failed listener setup fails the login. To tie listener lifetime to the pane, Gastty requests a dedicated foreground SSH connection for saved forwards. These logins bypass shared control sockets, so the first terminfo setup can require separate authentication. The setup probe never opens the saved listeners.
 
-For a tunnel without a shell, use **Start Tunnel Only** in the sidebar contextual menu. A green network icon and **Tunnel** label indicate that the SSH process is running, including while it connects. Every window shows the same running tunnels. Closing the last window leaves Gastty running while a tunnel is active. Click the Dock icon to open a terminal. If several tunnels stop unexpectedly, Gastty shows one alert at a time. After the last tunnel stops, automatic quit waits until you dismiss all alerts and close any remaining windows, including Connections, Settings and Security Keys. Choose **Stop Tunnel** in any sidebar to stop it. Changing only **Use YubiKey** leaves an open tunnel running. Other connection edits, removal or switching workspaces stop the tunnel. Gastty asks before quitting with active tunnels. Stop it before opening a login that would need the same ports.
+For a tunnel without a shell, use **Start Tunnel Only** in the sidebar contextual menu. A green network icon and **Tunnel** label indicate that the SSH process is running, including while it connects. Every window shows the same running tunnels. Closing the last window leaves Gastty running while a tunnel is active. Click the Dock icon to open a terminal. If several tunnels stop unexpectedly, Gastty shows one alert at a time. After the last tunnel stops, automatic quit waits until you dismiss all alerts and close any remaining windows, including Connections, Settings and Security Keys. Choose **Stop Tunnel** in any sidebar to stop it. Changing **Use YubiKey** or its fallback checkbox leaves an open tunnel running. Other connection edits, removal or switching workspaces stop the tunnel. Gastty asks before quitting with active tunnels. Stop it before opening a login that would need the same ports.
 
 ## Snippets
 

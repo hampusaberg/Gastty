@@ -1,25 +1,28 @@
 import AppKit
 import GhosttyKit
 
+extension SSHLogin {
+    init(_ connection: SavedConnection, withoutYubiKey: Bool = false) throws {
+        let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+        let jump = connection.jumphostConnectionID.flatMap { ConnectionStore.shared.connection(id: $0) }
+        try self.init(connection, jump: jump, credential: credential, identities: KeyIdentity.load(),
+                      withoutYubiKey: withoutYubiKey, presence: { YubiKeyPresence.check() })
+    }
+}
+
 struct SSHLaunch {
-    let connection: SavedConnection
-    let jump: SavedConnection?
-    let transport: SavedConnection.Transport
+    let login: SSHLogin
+    var connection: SavedConnection { login.connection }
+    var transport: SavedConnection.Transport { login.transport }
     let command: String
     let result: SSHExitStatus
-    let usesPIV: Bool
     let listeners: [PIVListener]
 
-    init(_ connection: SavedConnection, credential: SavedCredential?) throws {
-        self.connection = connection
-        let effective = connection.applying(credential)
-        jump = connection.jumphostConnectionID.flatMap { ConnectionStore.shared.connection(id: $0) }
-        let identities = KeyIdentity.load()
-        transport = try effective.transport(jump: jump, identities: identities)
-        usesPIV = KeyIdentity.isPIV(effective.securityKeyID, in: identities) || KeyIdentity.isPIV(jump?.securityKeyID, in: identities)
-        listeners = try transport.agents.map { try PIVListener($0) }
+    init(_ login: SSHLogin) throws {
+        self.login = login
+        listeners = try login.transport.agents.map { try PIVListener($0) }
         result = try SSHExitStatus()
-        command = try effective.command(using: transport, statusFile: result.path)
+        command = try login.command(statusFile: result.path)
     }
 }
 
@@ -49,14 +52,16 @@ extension SurfaceHostView {
         if status == 0 {
             closeDisconnected()
         } else {
-            if status == 255, let launch, launch.usesPIV {
-                disconnectHint = launch.listeners.compactMap(\.failure).first ?? signingFailureHint(for: launch)
+            if status == 255, let launch, launch.login.usesSecurityKey {
+                let output = lastSSHOutput() ?? ""
+                disconnectHint = launch.login.failure(launch.listeners.compactMap(\.failure).first, output: output)
+                offersNormalLogin = launch.login.offersNormalLogin(status: status, hint: disconnectHint, output: output)
             }
             showDisconnected(status: status)
         }
     }
 
-    private func signingFailureHint(for launch: SSHLaunch) -> KeyInstaller.PIVFailure? {
+    private func lastSSHOutput() -> String? {
         guard let surface else { return nil }
         var selection = ghostty_selection_s()
         selection.top_left.tag = GHOSTTY_POINT_ACTIVE
@@ -67,7 +72,7 @@ extension SurfaceHostView {
         guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
         defer { ghostty_surface_free_text(surface, &text) }
         guard let output = text.text else { return nil }
-        return KeyInstaller.paneFailure(String(cString: output), usesPIV: launch.usesPIV)
+        return String(cString: output)
     }
 
     func showDisconnected(status: UInt32?) {
@@ -86,6 +91,15 @@ extension SurfaceHostView {
     }
 
     @objc func reconnectSSH(_ sender: Any?) {
+        reconnect(withoutYubiKey: false)
+    }
+
+    @objc func connectWithoutYubiKey(_ sender: Any?) {
+        guard offersNormalLogin else { return }
+        reconnect(withoutYubiKey: true)
+    }
+
+    private func reconnect(withoutYubiKey: Bool) {
         guard disconnected, let connectionID, let window, let owner = session?.owner else { return }
         guard let target = ConnectionStore.shared.connection(id: connectionID) else {
             let alert = NSAlert()
@@ -93,7 +107,7 @@ extension SurfaceHostView {
             alert.beginSheetModal(for: window)
             return
         }
-        owner.openConnection(target, replacing: self)
+        owner.openConnection(target, replacing: self, withoutYubiKey: withoutYubiKey)
     }
 
     func stopForSecureInput() {

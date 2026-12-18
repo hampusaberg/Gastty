@@ -81,7 +81,7 @@ final class UploadIndicator: NSObject {
         }
         let transport = launch.transport.forUpload()
         listeners = try transport.agents.map { try PIVListener($0) }
-        let prompts = try launch.connection.servicePrompts(jump: launch.jump, destination: launch.transport.destination, window: window)
+        let prompts = try launch.login.servicePrompts(window: window)
         self.prompts = prompts
         let transfer = SFTPUpload(transport: transport, environment: prompts.environment, launcher: helper)
         self.transfer = transfer

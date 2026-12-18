@@ -21,6 +21,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     var jumphostConnectionID: UUID?
     var credentialID: UUID?
     var securityKeyID: String?
+    var allowYubiKeyFallback = true
 
     enum Compatibility: String, Codable, CaseIterable {
         case auto, xterm, install
@@ -46,6 +47,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         guard id == original.id else { return false }
         var current = self
         current.securityKeyID = original.securityKeyID
+        current.allowYubiKeyFallback = original.allowYubiKeyFallback
         return current == original
     }
 
@@ -74,12 +76,17 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         }
     }
 
-    func command(using launch: Transport, statusFile: String? = nil) throws -> String {
+    static var launcher: String? { Bundle.main.path(forResource: "gastty-ssh", ofType: nil) }
+
+    func command(using launch: Transport, statusFile: String? = nil, notice: String? = nil,
+                 launcher: String? = Self.launcher) throws -> String {
         var parts = launch.options
         if !launch.route.isEmpty { parts += ["-t"] + launch.route }
         parts += try PortForward.arguments(forwards)
         parts += ["--", launch.destination]
-        return terminalCommand(binary: launch.binary, parts: parts, statusFile: statusFile)
+        let privateLogin = launch.agents.isEmpty && forwards.isEmpty && launch.options.contains("ControlPath=none")
+        return (privateLogin ? "env GASTTY_SSH_PRIVATE=1 " : "")
+            + terminalCommand(binary: launch.binary, parts: parts, statusFile: statusFile, notice: notice, launcher: launcher)
     }
 
     struct Transport: Equatable {
@@ -120,19 +127,22 @@ struct SavedConnection: Identifiable, Codable, Hashable {
             parts += ["-i", expandedIdentity(identityFile)]
         }
         let route = try jumpRoute(jump, identities: identities)
-        if route.agent != nil && agent == nil { parts += KeyIdentity.isolated }
+        if route.usesKey && securityKeyID == nil {
+            parts += route.agent == nil ? KeyIdentity.unshared : KeyIdentity.isolated
+        }
         return Transport(binary: binary, options: parts, route: route.arguments, destination: "\(user)@\(host)",
                          agents: [agent, route.agent].compactMap { $0 })
     }
 
-    private func terminalCommand(binary: String?, parts: [String], statusFile: String?) -> String {
+    private func terminalCommand(binary: String?, parts: [String], statusFile: String?, notice: String?, launcher: String?) -> String {
         let arguments = parts.map(Self.shellQuote).joined(separator: " ")
-        guard let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) else {
+        guard let helper = launcher else {
             return "env TERM=xterm-256color \(Self.shellQuote(binary ?? "ssh")) \(arguments)"
         }
         let supervisor = statusFile.map { "pane " + Self.shellQuote($0) + " " } ?? ""
         let mode = (compatibility ?? .auto).rawValue
-        let override = binary.map { "GASTTY_SSH_BIN=" + Self.shellQuote($0) + " " } ?? ""
+        let message = notice.map { "GASTTY_SSH_NOTICE=" + Self.shellQuote($0) + " " } ?? ""
+        let override = message + (binary.map { "GASTTY_SSH_BIN=" + Self.shellQuote($0) + " " } ?? "")
         return "env \(override)/bin/bash \(Self.shellQuote(helper)) \(supervisor)\(mode) \(arguments)"
     }
 
@@ -144,6 +154,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         var arguments: [String] = []
         var label = ""
         var agent: PIVAgent?
+        var usesKey = false
     }
 
     func jumpRoute(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> JumpRoute {
@@ -183,12 +194,12 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         if options.isEmpty { return JumpRoute(arguments: ["-J", spec], label: spec) }
         if port != 22 { options += ["-p", String(port)] }
         var launch = [ssh]
-        if let helper = Bundle.main.path(forResource: "gastty-ssh", ofType: nil) {
+        if let helper = Self.launcher {
             launch = ["/bin/bash", helper, "jump", ssh]
         }
         let prefix = KeyTools.command(launch + options).replacingOccurrences(of: "%", with: "%%")
         let command = "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + Self.shellQuote("\(user)@\(target.host)")
-        return JumpRoute(arguments: ["-o", command], label: spec, agent: agent)
+        return JumpRoute(arguments: ["-o", command], label: spec, agent: agent, usesKey: effective.securityKeyID != nil)
     }
 
     private static func shellQuote(_ value: String) -> String {
@@ -220,14 +231,17 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         return spec
     }
 
-    func launchIssue(with credential: SavedCredential?,
-                     lookup: (UUID) -> SavedConnection? = Self.savedJump) -> String? {
-        let target = applying(credential)
+    var destinationIssue: String? {
         guard SSHFields.validName(host) else {
             return "Enter a host without whitespace or a leading dash."
         }
         guard (1...65535).contains(port) else { return "Use a port between 1 and 65535." }
-        if let issue = SSHFields.accountIssue(user: target.user, identityFile: target.identityFile) { return issue }
+        return SSHFields.accountIssue(user: user, identityFile: identityFile)
+    }
+
+    func launchIssue(with credential: SavedCredential?,
+                     lookup: (UUID) -> SavedConnection? = Self.savedJump) -> String? {
+        if let issue = applying(credential).destinationIssue { return issue }
         let jump = jumphostConnectionID.flatMap(lookup)
         do {
             _ = try PortForward.arguments(forwards)

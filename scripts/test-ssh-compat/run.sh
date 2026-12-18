@@ -146,6 +146,8 @@ done
 start password debian bash password
 start password-separate debian bash password
 start local-command alpine ash
+start private alpine ash
+start forwarded alpine ash
 cat >> "$TEST_HOME/.ssh/config" <<CONFIG
 Host debian
   ClearAllForwardings yes
@@ -306,9 +308,15 @@ echo "PASS ControlPath none kept native askpass available for both authenticatio
 native_login local-command xterm-256color 0
 [[ $(cat "$TEST_HOME/local-command") == ran && ! -s $TEST_HOME/completions ]]
 echo "PASS user LocalCommand ran once"
-for host in master separate final shared "${stale_hosts[@]}" password password-separate local-command; do
+unshared=(-o ControlMaster=no -o ControlPath=none -o ControlPersist=no)
+GASTTY_SSH_PRIVATE=1 login private provider xterm-ghostty 1 "${unshared[@]}"
+: > "$TEST_HOME/calls"
+login forwarded provider xterm-ghostty 1 -L 127.0.0.1:10212:localhost:22 "${unshared[@]}"
+if grep -q 'ControlPath=/tmp/gastty-ssh' "$TEST_HOME/calls"; then exit 1; fi
+echo "PASS saved forwards stay on their own connection"
+for host in master separate final shared "${stale_hosts[@]}" password password-separate local-command private forwarded; do
     expected=1
-    if [[ $host == separate || $host == password-separate || $host == final ]]; then expected=2; fi
+    if [[ $host == separate || $host == password-separate || $host == final || $host == forwarded ]]; then expected=2; fi
     count=$(docker logs "$(cat "$TEST_HOME/$host.id")" 2>&1 | grep -c 'Accepted ')
     [[ $count == "$expected" ]] || { echo "FAIL $host had $count authentications" >&2; exit 1; }
     echo "PASS $host authentications=$count"

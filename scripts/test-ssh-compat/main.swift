@@ -12,6 +12,9 @@ struct SavedCredential {
     let user: String
     let identityFile: String?
 }
+extension KeyIdentity {
+    static func store(pinNever: Bool, slot: String, key: SSHPublicKey, defaults: UserDefaults) {}
+}
 
 let args = CommandLine.arguments
 var connection = SavedConnection(name: "", host: args[1], user: "tester")

@@ -97,6 +97,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var paneTitle: (text: String, sequence: UInt64)?
     var cueView: PaneCueView?
     var disconnectStatus: UInt32?
+    var offersNormalLogin = false
     var disconnectHint: KeyInstaller.PIVFailure?
     var acceptsInput: Bool { surface != nil && inputMode == .writable && !closing }
 
