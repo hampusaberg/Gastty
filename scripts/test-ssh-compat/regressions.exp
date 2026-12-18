@@ -113,6 +113,35 @@ spawn /bin/zsh -fic {
 check_exit 0
 puts "PASS zsh used system ssh without launcher"
 
+foreach {shell start} {
+    /bin/bash {source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"}
+    /bin/zsh {source "$GHOSTTY_RESOURCES_DIR/shell-integration/zsh/ghostty-integration"; _ghostty_deferred_init}
+} {
+    set flags [expr {$shell eq "/bin/zsh" ? "-fic" : "-ic"}]
+    foreach {remote status resets} {
+        {printf "\033[?1003h\033[?1006hREADY"; sleep 1; kill -KILL $PPID; sleep 5} 255 1
+        {printf "\033[?1003h\033[?1006hREADY"; exit 7} 7 0
+    } {
+        spawn $shell $flags "$start\nssh -t debian '$remote'"
+        set reset 0
+        expect {
+            -exact "READY" {}
+            timeout {error "$shell never reached the server"}
+            eof {error "$shell ended before the server answered"}
+        }
+        expect {
+            -exact "\033\[?1049l" {set reset 1; exp_continue}
+            timeout {error "$shell did not return"}
+            eof {}
+        }
+        set result [wait]
+        if {[lindex $result 3] != $status || $reset != $resets} {
+            error "$shell expected exit $status and reset $resets, got $result and reset $reset"
+        }
+    }
+    puts "PASS [file tail $shell] reset the terminal only after a dropped connection"
+}
+
 # A disconnected helper must reject a negative or ambiguous TTY confirmation.
 unset -nocomplain env(GASTTY_PROMPT_PORT) env(GASTTY_PROMPT_KEY)
 set env(SSH_ASKPASS_PROMPT) confirm

@@ -220,6 +220,14 @@ docker exec -i -e TERM=xterm -e GHOSTTY_SHELL_FEATURES=ssh-env,ssh-terminfo \
         source -; and __ghostty_setup; and functions -q ssh; and ssh -V
     ' < "$RESOURCES/ghostty/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish" >/dev/null 2>&1
 echo "PASS fish used system ssh without launcher"
+result=$(docker exec -i -e TERM=xterm -e GHOSTTY_SHELL_FEATURES=ssh-env,ssh-terminfo \
+    -e GHOSTTY_RESOURCES_DIR=/tmp/fixture/ghostty "$(cat "$TEST_HOME/fish.id")" fish -ic '
+        mkdir -p /tmp/fixture/ghostty
+        echo "echo \$*; test \$1 = ended && exit \$2; exit 255" > /tmp/fixture/gastty-ssh
+        source -; and __ghostty_setup; and ssh host; echo status $status
+    ' < "$RESOURCES/ghostty/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish" 2>/dev/null)
+[[ $result == *$'shell host\nended 255\nstatus 255'* ]]
+echo "PASS fish reported a dropped connection to the launcher"
 "$TEST_HOME/saved" fish drop "$TEST_HOME/expected" |
     docker exec -i "$(cat "$TEST_HOME/fish.id")" fish --no-config > "$TEST_HOME/actual"
 cmp "$TEST_HOME/expected" "$TEST_HOME/actual"
