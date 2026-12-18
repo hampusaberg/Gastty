@@ -117,6 +117,11 @@ set env(POSIXLY_CORRECT) 1
 spawn /bin/bash $launcher shell debian exit 7
 check_exit 7
 spawn /bin/bash $launcher ended 255
+expect {
+    -exact "\033\[?1049l" {}
+    timeout {error "POSIX mode reset timed out"}
+    eof {error "POSIX mode skipped the reset"}
+}
 check_exit 255
 unset env(POSIXLY_CORRECT)
 puts "PASS launcher in POSIX mode"
@@ -136,6 +141,7 @@ foreach {shell flags start} {
         "ssh -tt debian '$piped' > \"\$HOME/dropped\"; code=\$?; output=\$(cat \"\$HOME/dropped\"); (exit \$code); $verify" 255 0 \
         "output=\$(ssh -tt debian '$piped'); $verify" 255 0 \
         "(ssh -tt debian '[string map {{read answer} {sleep 1}} $dropped]' & wait \$!)" 255 0 \
+        "ssh -N -p 1 debian & wait \$!" 255 0 \
     ] {
         spawn {*}[list $shell {*}$flags "$start\n$command"]
         set reset 0
