@@ -23,7 +23,7 @@ Open **File → Security Keys…** (no default shortcut). Start with a spare key
 
 | Device policy | Trade-off |
 | --- | --- |
-| PIN Never | **Convenient** with Touch Always. Anyone holding the plugged-in key can use it with a touch. Apple’s CryptoTokenKit provider might still ask for a PIN at PKCS#11 login (`C_Login`). This needs testing on hardware. |
+| PIN Never | **Convenient** with Touch Always. Anyone holding the plugged-in key can use it with a touch. Gastty signs on the card without a PIN. |
 | PIN Once per session | **Recommended** with Touch Always. A new SSH process or jump may need another PIN. |
 | PIN Always | **Strict** with Touch Always. Requires Yubico’s provider for per-signature PIN checks. |
 | Touch Never | No physical approval. With PIN Never, any app running as you can use the key silently while it’s plugged in. |
@@ -32,11 +32,15 @@ Open **File → Security Keys…** (no default shortcut). Start with a spare key
 
 Choose **Custom** to mix policies. The device fixes both at generation. Changing either requires a new key and server installation. Even PIN Never needs your current PIN during setup. PIN Always verifies it again immediately before certificate signing. Touch whenever the key blinks for an expected operation. Stop after a rejection and check attempts. See the [setup walkthrough](yubikey-demo/README.md) for management keys, recovery and installation.
 
+For a **PIN Never** key saved by an earlier version, plug it in and open **File → Security Keys…** or click **Refresh** once before connecting. Gastty records the policy when it reads the matching key and slot. The saved public file and connection stay the same.
+
+For saved logins, jump hosts, key installation and verification, tunnels and uploads, Gastty uses a private agent for that key. It checks the public key and PIN Never on the card before each signature. Agent forwarding and connection sharing are disabled for these routes. Touch the key whenever it blinks for an expected login, including a separate terminal setup connection. If the key is missing, busy or changed, check Security Keys and try again. Gastty won’t retry with a PIN. Plain `ssh` in a shell still uses your SSH configuration and can prompt for a PIN through the PKCS#11 provider.
+
 macOS needs a card identifier (CHUID) to discover the key. Creating, replacing or finishing a key adds and verifies this identifier only when the card confirms it is missing. Gastty preserves any existing CHUID.
 
 If a key created with Gastty 0.8.0 has a certificate but no card identifier, choose **Device → Repair Card ID…**. Enter the PIV PIN and any requested custom management key. The repair leaves keys and certificates intact. Reinsert the YubiKey and click **Refresh**.
 
-After an interruption, refresh and check the slot. **Finish Certificate…** uses the device directly and can complete a matching pending key even if libykcs11 is missing. The SSH provider requirements still apply to login. For a pending key in 9A, **Replace the unfinished key instead** exposes the destructive replacement option.
+After an interruption, refresh and check the slot. **Finish Certificate…** uses the device directly and can complete a matching pending key even if libykcs11 is missing. Keys requiring a PIN still need their SSH provider for login. For a pending key in 9A, **Replace the unfinished key instead** exposes the destructive replacement option.
 
 Choose **Device → Add to Gastty** with the intended provider, then **Servers → Install Key…**. If the saved destination key is gone, the confirmation explains that installation will use the normal SSH login. A missing jump host key or unavailable provider still stops installation.
 
@@ -50,7 +54,7 @@ Gastty writes new public references with mode 0600. Migration preserves read-onl
 
 - Drop files onto a terminal to insert shell-quoted paths at the cursor. Quoting targets POSIX shells. Ghostty may ask before pasting paths that include line breaks.
 - Hold ⌥ while dropping regular files onto a saved SSH pane to upload. Verify the destination host and remote folder in the sheet. Use an absolute path, `~` or `~/folder`. The sheet can suggest an absolute path from OSC 7. The terminal cannot authenticate that path, so check it before sending.
-- Uploads use the launched destination, identity, port and jump route through OpenSSH, with native askpass and reuse of configured control sockets. The server must offer SFTP v3. Each file is written with private permissions under a temporary name in the destination directory. Gastty asks before replacement and uses the OpenSSH POSIX rename extension for that step. A server without that extension can still receive new files.
+- Uploads use the launched destination, identity, port and jump route through OpenSSH, with native askpass and reuse of configured control sockets except on PIN Never routes. The server must offer SFTP v3. Each file is written with private permissions under a temporary name in the destination directory. Gastty asks before replacement and uses the OpenSSH POSIX rename extension for that step. A server without that extension can still receive new files.
 - Cancel stops the transfer. If a hidden tab or another sheet prevents a replacement prompt, Gastty reports the interruption. Return to the tab and retry the remaining files. Already completed files remain. A connection loss or a forced stop can leave a hidden `.gastty-<UUID>` partial file. Directories and symbolic links are unsupported.
 
 ## Port forwards

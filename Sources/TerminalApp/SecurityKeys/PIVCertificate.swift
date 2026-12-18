@@ -4,29 +4,22 @@ import YubiKit
 
 extension SSHPublicKey {
     init?(_ key: PublicKey) {
-        func field(_ data: Data) -> Data {
-            withUnsafeBytes(of: UInt32(data.count).bigEndian) { Data($0) } + data
-        }
-        func integer(_ data: Data) -> Data {
-            let bytes = data.drop(while: { $0 == 0 })
-            return field(((bytes.first ?? 0) >= 128 ? Data([0]) : Data()) + bytes)
-        }
         let name: String
         let body: Data
         switch key {
         case .rsa(let rsa):
             name = "ssh-rsa"
-            body = integer(rsa.e) + integer(rsa.n)
+            body = SSHWire.integer(rsa.e) + SSHWire.integer(rsa.n)
         case .ec(let ec):
             let curve = "nistp\(ec.curve.keySizeInBits)"
             name = "ecdsa-sha2-" + curve
-            body = field(Data(curve.utf8)) + field(ec.x963)
+            body = SSHWire.field(Data(curve.utf8)) + SSHWire.field(ec.x963)
         case .ed25519(let ed):
             name = "ssh-ed25519"
-            body = field(ed.keyData)
+            body = SSHWire.field(ed.keyData)
         default: return nil
         }
-        self.init(name + " " + (field(Data(name.utf8)) + body).base64EncodedString())
+        self.init(name + " " + (SSHWire.field(Data(name.utf8)) + body).base64EncodedString())
     }
 }
 

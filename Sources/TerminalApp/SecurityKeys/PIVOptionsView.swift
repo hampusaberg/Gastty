@@ -106,7 +106,7 @@ struct PIVOptionsView: View {
         if let warning = policy.warning {
             Label(warning, systemImage: "exclamationmark.triangle").fontWeight(.medium)
         }
-        if policy.pin == .never && policy.touch == .never { Text("Apple’s SSH provider may still ask for a PIN.") }
+        if policy.pin == .never { Text("Gastty signs directly on the key without a PIN for saved SSH logins and installation.") }
         if policy.touch == .cached {
             Text("For 15 seconds after a touch, other apps can sign too. Useful for ProxyJump or bursts of Git operations.")
         }

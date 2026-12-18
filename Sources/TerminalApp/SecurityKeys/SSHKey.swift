@@ -73,10 +73,18 @@ struct SSHPublicKey: Hashable {
     }
 }
 
+struct PIVAgent: Equatable {
+    let directory = "/tmp/gastty-piv-\(getpid())-\(UUID().uuidString)"
+    var path: String { directory + "/agent" }
+    let key: SSHPublicKey
+    let slot: String
+}
+
 struct KeyIdentity: Identifiable, Hashable {
     let url: URL
     let key: SSHPublicKey
     var selector: String?
+    var pinNever = false
     var id: String {
         url.deletingLastPathComponent().path == Self.directory.path ? url.lastPathComponent :
             url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent
@@ -101,7 +109,7 @@ struct KeyIdentity: Identifiable, Hashable {
             guard FileManager.default.fileExists(atPath: file) else { return nil }
             return KeyTools.fidoDirectory.map { $0 + "/ssh" }
         }
-        if usesYubicoProvider && KeyTools.yubicoProvider == nil { return nil }
+        if !pinNever && usesYubicoProvider && KeyTools.yubicoProvider == nil { return nil }
         return "/usr/bin/ssh"
     }
     var sshRecovery: String {
@@ -112,10 +120,17 @@ struct KeyIdentity: Identifiable, Hashable {
         }
         return "The Yubico SSH provider is missing. Install libykcs11 or choose another key."
     }
-    var args: [String] {
+    static let isolated = ["-o", "ForwardAgent=no", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"]
+
+    var authentication: (args: [String], agent: PIVAgent?) {
+        if pinNever, let slot = pivSlot {
+            let agent = PIVAgent(key: key, slot: slot)
+            let options = ["-o", "PKCS11Provider=none", "-i", file, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=" + agent.path]
+            return (options + Self.isolated, agent)
+        }
         let library = usesYubicoProvider ? KeyTools.yubicoProvider : KeyTools.appleProvider
         let provider = key.isFIDO ? [] : ["-o", "PKCS11Provider=" + (library ?? "none")]
-        return provider + ["-i", file, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]
+        return (provider + ["-i", file, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"], nil)
     }
 
     var awsArguments: [String] {
@@ -129,16 +144,21 @@ struct KeyIdentity: Identifiable, Hashable {
     }
 
     static func remember(_ key: SSHPublicKey, slot: String, selector: String?, yubico: Bool = false,
-                         in directory: URL = directory) throws {
+                         pinNever: Bool = false, in directory: URL = directory, defaults: UserDefaults = .standard) throws {
         guard ["9a", "9c", "9d", "9e"].contains(slot) else { throw KeyFailure("Invalid PIV slot.") }
         let suffix = key.fingerprint.prefix(12).replacingOccurrences(of: "/", with: "_")
         let prefix = yubico ? "YKCS11" : "PIV"
         let name = "\(prefix)-\(slot)-\(suffix).pub"
         let comment = yubico ? "" : selector.map { " CTK-" + $0 } ?? ""
         try PrivateStorage.writeReference(Data((key.line + comment + "\n").utf8), named: name, in: directory)
+        if pinNever { defaults.set(true, forKey: policyKey(slot, key)) }
     }
 
-    static func load(from directory: URL = directory) -> [KeyIdentity] {
+    static func policyKey(_ slot: String, _ key: SSHPublicKey) -> String {
+        "PIVNever.\(slot).\(key.fingerprint)"
+    }
+
+    static func load(from directory: URL = directory, defaults: UserDefaults = .standard) -> [KeyIdentity] {
         let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         let contents = (files ?? []).flatMap { item -> [URL] in
             guard item.lastPathComponent.hasPrefix("Resident-") else { return [item] }
@@ -155,7 +175,9 @@ struct KeyIdentity: Identifiable, Hashable {
             let last = text.split(whereSeparator: \.isWhitespace).last ?? ""
             let selector = last.hasPrefix("CTK-") && last.count == 44 && last.dropFirst(4).allSatisfy(\.isHexDigit)
                 ? String(last.dropFirst(4)) : nil
-            return KeyIdentity(url: url, key: key, selector: selector)
+            var identity = KeyIdentity(url: url, key: key, selector: selector)
+            if let slot = identity.pivSlot { identity.pinNever = defaults.bool(forKey: policyKey(slot, key)) }
+            return identity
         }.sorted { $0.label < $1.label }
     }
 }

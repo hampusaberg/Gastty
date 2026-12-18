@@ -8,6 +8,7 @@ struct SSHLaunch {
     let command: String
     let result: SSHExitStatus
     let usesPIV: Bool
+    let listeners: [PIVListener]
 
     init(_ connection: SavedConnection, credential: SavedCredential?) throws {
         self.connection = connection
@@ -16,6 +17,7 @@ struct SSHLaunch {
         let identities = KeyIdentity.load()
         transport = try effective.transport(jump: jump, identities: identities)
         usesPIV = KeyIdentity.isPIV(effective.securityKeyID, in: identities) || KeyIdentity.isPIV(jump?.securityKeyID, in: identities)
+        listeners = try transport.agents.map { try PIVListener($0) }
         result = try SSHExitStatus()
         command = try effective.command(using: transport, statusFile: result.path)
     }
@@ -38,6 +40,7 @@ final class PaneOverlayStack: NSStackView {
 
 extension SurfaceHostView {
     func childExited(_ reported: UInt32) {
+        launch?.listeners.forEach { $0.stop() }
         prompts?.close()
         upload?.cancel()
         guard connectionID != nil else { return }
@@ -47,7 +50,7 @@ extension SurfaceHostView {
             closeDisconnected()
         } else {
             if status == 255, let launch, launch.usesPIV {
-                disconnectHint = signingFailureHint(for: launch)
+                disconnectHint = launch.listeners.compactMap(\.failure).first ?? signingFailureHint(for: launch)
             }
             showDisconnected(status: status)
         }

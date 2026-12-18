@@ -11,6 +11,8 @@ struct InstallTarget {
     var hopCount = 1
     var bootstrapSSH = "/usr/bin/ssh"
     var bootstrapArgs = [String]()
+    var bootstrapAgent: PIVAgent?
+    var jumpAgent: PIVAgent?
     var bootstrapCard: String?
     var jumpCard: String?
     var missingSecurityKey = false
@@ -96,7 +98,10 @@ enum KeyInstaller {
         255: "SSH failed or authentication cancelled"
     ]
 
-    enum PIVFailure: String {
+    enum PIVFailure: String, Error {
+        case changed = "PIV key or PIN policy changed"
+        case unavailable = "YubiKey missing or busy"
+        case touch = "YubiKey didn’t sign"
         case blocked = "PIN blocked"
         case rejected = "PIN rejected"
         case signing = "Security key didn’t sign"
@@ -104,6 +109,9 @@ enum KeyInstaller {
 
         var detail: String {
             switch self {
+            case .changed: return "The key or PIN policy doesn’t match. Check the slot and PIN Never in Security Keys."
+            case .unavailable: return "Insert the matching YubiKey, close other smart card sessions and try again."
+            case .touch: return "Check the YubiKey connection and touch the key when it blinks. No PIN was submitted."
             case .blocked: return "The PIV PIN is blocked. Don’t retry. Use your PUK to unblock it with Yubico tools."
             case .rejected: return "The PIV PIN was rejected. Check remaining attempts in Security Keys before trying again."
             case .signing:
@@ -163,7 +171,7 @@ enum KeyInstaller {
             + target.args + identity + ["--", "\(target.user)@\(target.host)", "true"]
     }
 
-    typealias Execute = ([String], String) async throws -> KeyToolResult
+    typealias Execute = ([String], String, [PIVAgent]) async throws -> KeyToolResult
 
     @MainActor static func session(target: InstallTarget, primary: KeyIdentity, backup: KeyIdentity?,
                                    execute: Execute, progress: (String) -> Void) async throws {
@@ -177,7 +185,8 @@ enum KeyInstaller {
             else { throw KeyFailure("Invalid public key or mismatched fingerprint.") }
         }
         let input = keys.map { $0.line + "\n" }.joined()
-        let result = try await execute(installationSSH(target) + [remote], input)
+        let bootstrap = [target.bootstrapAgent, target.jumpAgent].compactMap { $0 }
+        let result = try await execute(installationSSH(target) + [remote], input, bootstrap)
         guard result.status == 0 else {
             let hint = signingFailure(result.error, usesPIV: target.bootstrapUsesPIV || target.jumpUsesPIV)
             throw KeyFailure(hint?.detail ?? failures[result.status] ?? "Install exited \(result.status)")
@@ -188,12 +197,13 @@ enum KeyInstaller {
         default: throw KeyFailure("Missing installer result. Check the server.")
         }
         try Task.checkCancellation()
-        let proof = try await execute(verify(target, ssh: ssh, identity: primary.args), "")
+        let identity = primary.authentication
+        let args = verify(target, ssh: ssh, identity: identity.args)
+        let proof = try await execute(args, "", [identity.agent, target.jumpAgent].compactMap { $0 })
         let hint = signingFailure(proof.error, usesPIV: primary.pivSlot != nil || target.jumpUsesPIV)
         let failure = KeyFailure((hint?.detail ?? "Couldn’t verify this key.") + " Keep your existing login.")
         guard proof.status == 0 else { throw failure }
         if !authenticated(proof.error, primary.key, target: target) {
-            let args = verify(target, ssh: ssh, identity: primary.args)
             let config = try await KeyCommandRunner().run(ssh, ["-G"] + args.dropFirst(2).dropLast())
             guard config.status == 0, let resolved = config.output.split(whereSeparator: \.isNewline)
                 .first(where: { $0.hasPrefix("hostname ") })?.dropFirst("hostname ".count),

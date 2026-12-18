@@ -18,9 +18,12 @@ func execute(_ argv: [String], input: String) async throws -> KeyToolResult {
 }
 do {
     try await KeyInstaller.session(target: target, primary: identities[0], backup: identities.dropFirst().first,
-                                   execute: execute, progress: { print($0) })
+                                   execute: { args, input, agents in
+                                       precondition(agents.isEmpty)
+                                       return try await execute(args, input: input)
+                                   }, progress: { print($0) })
     for identity in identities.dropFirst() {
-        let proof = try await execute(KeyInstaller.verify(target, ssh: "/usr/bin/ssh", identity: identity.args), input: "")
+        let proof = try await execute(KeyInstaller.verify(target, ssh: "/usr/bin/ssh", identity: identity.authentication.args), input: "")
         guard proof.status == 0, KeyInstaller.authenticated(proof.error, identity.key, target: target) else { exit(2) }
     }
 } catch { print(error.localizedDescription); exit(1) }

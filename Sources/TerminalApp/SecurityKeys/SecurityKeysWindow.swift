@@ -103,6 +103,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             self.devices = keys
             self.chosen = keys.count == 1 ? keys[0].id : keys.contains { $0.id == selected } ? selected : ""
             self.message = success
+            let slots = keys.flatMap(\.slots)
+            for index in self.identities.indices { self.identities[index].recordPolicy(from: slots) }
             if let generated, self.device?.slots.first(where: { $0.id == generated })?.available != true {
                 self.message = "Certificate written. SSH hasn’t found the matching key. Reinsert and refresh before continuing."
             }
@@ -164,7 +166,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         guard slot.available, let key = slot.key, sshProvider.library != nil else { return }
         let yubico = sshProvider == .yubico
         attempt {
-            try KeyIdentity.remember(key, slot: slot.id, selector: slot.selector, yubico: yubico)
+            try KeyIdentity.remember(key, slot: slot.id, selector: slot.selector, yubico: yubico, pinNever: slot.policy?.pin == .never)
             reloadLibrary()
             NotificationCenter.default.post(name: KeyIdentity.libraryChanged, object: nil)
             selected = identities.first { $0.key == key && $0.usesYubicoProvider == yubico }?.id ?? ""
@@ -316,14 +318,14 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             let title = servers.count == 1 ? "Install on this server?" : "Install on \(servers.count) servers?"
             let option = ConnectionKeyUpdate.checkbox(count: updates.count, total: servers.count)
             guard confirm(title, detail, button: "Install", accounts: servers.map(\.confirmationLabel), option: option) else { return }
-            if let device, device.pinAttemptsRemaining == 0, device.slots.contains(where: { $0.key == primary.key }) {
+            if !primary.pinNever, let device, device.pinAttemptsRemaining == 0, device.slots.contains(where: { $0.key == primary.key }) {
                 throw KeyFailure("The PIV PIN is blocked. Stop and check recovery options.")
             }
-            let selectedCard = cardSerial(for: primary.key)
+            let selectedCard = primary.pinNever ? nil : cardSerial(for: primary.key)
             installBatch(servers, primary: primary, updates: option?.state == .on ? updates : [:]) { server, progress in
                 try await KeyInstaller.session(target: server, primary: primary, backup: second,
-                    execute: { args, input in
-                        try await self.ssh(args, input: input, server: server, serial: selectedCard)
+                    execute: { args, input, agents in
+                        try await self.ssh(args, input: input, agents: agents, server: server, serial: selectedCard)
                     }, progress: progress)
             }
         }
@@ -375,7 +377,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         })
     }
 
-    private func ssh(_ args: [String], input: String, server: InstallTarget, serial: String?) async throws -> KeyToolResult {
+    private func ssh(_ args: [String], input: String, agents: [PIVAgent],
+                     server: InstallTarget, serial: String?) async throws -> KeyToolResult {
         let verifying = input.isEmpty
         let destination = verifying ? serial : server.bootstrapCard
         let cards = destination == nil && server.jumpCard == nil ? [] : try await provider.listDevices()
@@ -388,6 +391,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         let attempts = try remaining(destination)
         let jumpAttempts = try remaining(server.jumpCard)
         try Task.checkCancellation()
+        let listeners = try agents.map { try PIVListener($0) }
+        defer { listeners.forEach { $0.stop() } }
         let process = SSHTargetProcess()
         guard let session = AskpassSession(target: server.label + server.hop,
                                             accounts: verifying ? [:] : server.accounts,
@@ -399,7 +404,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         promptSession = session
         defer { session.close(); promptSession = nil }
         var environment = session.environment
-        if verifying, server.route.isEmpty, let selector = primary?.selector {
+        if verifying, primary?.pinNever == false, server.route.isEmpty, let selector = primary?.selector {
             environment["KEYCHAIN_CERTIFICATES"] = selector
         }
         let result = try await KeyCommandRunner().run(args[0], Array(args.dropFirst()), input: input,
@@ -407,6 +412,9 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             process.started(pid)
         }
         if session.cancelled { throw CancellationError() }
+        if result.status != 0, let failure = listeners.compactMap(\.failure).first {
+            throw KeyFailure(failure.detail + (verifying ? " Keep your existing login." : ""))
+        }
         return result
     }
 
@@ -434,20 +442,21 @@ extension InstallTarget {
                       bootstrapFile: credential?.identityFile ?? connection.identityFile)
         let jumpRoute = try connection.jumpRoute(jump, identities: identities)
         route = jumpRoute.arguments
+        jumpAgent = jumpRoute.agent
         if let id = connection.securityKeyID {
             if let key = identities.first(where: { $0.id == id }) {
                 guard let tool = ssh(key) else { throw KeyFailure(key.sshRecovery) }
                 bootstrapFile = nil
                 bootstrapSSH = tool
-                bootstrapCard = cardSerial(key.key)
-                bootstrapArgs = key.args
+                bootstrapCard = key.pinNever ? nil : cardSerial(key.key)
+                (bootstrapArgs, bootstrapAgent) = key.authentication
                 bootstrapUsesPIV = key.pivSlot != nil
             } else {
                 missingSecurityKey = true
             }
         }
         if let id = jump?.securityKeyID, let key = identities.first(where: { $0.id == id }) {
-            jumpCard = cardSerial(key.key)
+            jumpCard = key.pinNever ? nil : cardSerial(key.key)
             jumpUsesPIV = key.pivSlot != nil
         }
         name = connection.displayName

@@ -18,6 +18,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     func prepareForClose() {
         guard !closing else { return }
         closing = true
+        launch?.listeners.forEach { $0.stop() }
         outputPicker = nil
         progressBar?.stop()
         upload?.cancel()
