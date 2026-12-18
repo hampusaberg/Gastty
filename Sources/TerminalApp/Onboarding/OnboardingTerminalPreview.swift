@@ -18,6 +18,24 @@ extension OnboardingWindowController {
             }
             front?.applyLayout(layout, density: density)
         }
-        self.init(flow: flow, onFinish: onFinish)
+        var previewing = false
+        self.init(flow: flow, previewBackdrop: { value in
+            let terminals = NSApp.windows.compactMap { $0.windowController as? TerminalWindowController }
+            let saved = SettingsStore.shared.settings
+            if let value {
+                guard terminals.contains(where: { $0.window?.isVisible == true && $0.window?.isMiniaturized == false }) else { return }
+                previewing = true
+                if value.opacity != saved.windowOpacity { GhosttyRuntime.shared.beginOpacityPreview() }
+                for terminal in terminals {
+                    terminal.previewBackdrop(opacity: value.opacity, blurRadius: value.blurRadius)
+                }
+            } else if previewing {
+                previewing = false
+                GhosttyRuntime.shared.cancelOpacityPreview()
+                for terminal in terminals {
+                    terminal.previewBackdrop(opacity: saved.windowOpacity, blurRadius: saved.backgroundBlurRadius)
+                }
+            }
+        }, onFinish: onFinish)
     }
 }

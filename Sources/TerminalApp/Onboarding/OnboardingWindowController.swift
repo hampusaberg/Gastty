@@ -8,6 +8,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private let onFinish: () -> Void
     private let flow: OnboardingFlow
     private let scroll = NSScrollView()
+    private let material = NSVisualEffectView()
+    private let backdrop = TourBackdrop(frame: .zero)
+    private let blur = WindowBlur()
+    private let previewBackdrop: (WindowBackdrop?) -> Void
+    private lazy var scrollBottom = scroll.bottomAnchor.constraint(equalTo: next.topAnchor, constant: -16)
+    private lazy var sampleTop = scroll.bottomAnchor.constraint(equalTo: backdrop.sample.topAnchor, constant: -20)
+    private weak var transparencyHint: NSTextField?
     private let dots = NSStackView()
     private let back = NSButton(title: "Back", target: nil, action: nil)
     private let next = NSButton(title: "Continue", target: nil, action: nil)
@@ -19,7 +26,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private weak var topButton: NSButton?
     private weak var sidebarButton: NSButton?
 
-    init(flow: OnboardingFlow, onFinish: @escaping () -> Void) {
+    init(flow: OnboardingFlow, previewBackdrop: @escaping (WindowBackdrop?) -> Void = { _ in },
+         onFinish: @escaping () -> Void) {
+        self.previewBackdrop = previewBackdrop
         self.flow = flow
         self.onFinish = onFinish
         let window = NSWindow(
@@ -64,6 +73,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         removeObservers()
         illustrations.forEach { $0.stop() }
         if !flow.finished {
+            endBackdropPreview()
             flow.navigate(.cancel)
             onFinish()
         }
@@ -74,6 +84,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     @objc private func accessibilityChanged() {
         illustrations.forEach { $0.refreshColors() }
         themeTiles.forEach { $0.refreshSelection(selectedName: flow.theme) }
+        if !backdrop.isHidden { refreshBackdrop() }
         updateMotion()
     }
 
@@ -97,11 +108,15 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     private func layoutChrome() {
         guard let content = window?.contentView else { return }
-        let material = NSVisualEffectView(frame: content.bounds)
+        for background in [material, backdrop] {
+            background.frame = content.bounds
+            background.autoresizingMask = [.width, .height]
+            content.addSubview(background)
+        }
+        backdrop.isHidden = true
         material.material = .windowBackground
         material.blendingMode = .behindWindow
         material.state = .active
-        window?.contentView = material
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -118,7 +133,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         dots.setAccessibilityRole(.group)
         for view in [scroll, dots, back, skip, next] {
             view.translatesAutoresizingMaskIntoConstraints = false
-            material.addSubview(view)
+            content.addSubview(view)
         }
         for button in [back, skip, next] { button.target = self }
         back.action = #selector(goBack)
@@ -128,18 +143,19 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         skip.keyEquivalent = "\u{1b}"
 
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: material.topAnchor, constant: 36),
-            scroll.leadingAnchor.constraint(equalTo: material.leadingAnchor, constant: 30),
-            scroll.trailingAnchor.constraint(equalTo: material.trailingAnchor, constant: -30),
-            scroll.bottomAnchor.constraint(equalTo: next.topAnchor, constant: -16),
-            dots.centerXAnchor.constraint(equalTo: material.centerXAnchor),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 36),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 30),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -30),
+            scrollBottom,
+            backdrop.sample.bottomAnchor.constraint(equalTo: next.topAnchor, constant: -28),
+            dots.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             dots.centerYAnchor.constraint(equalTo: next.centerYAnchor),
-            skip.leadingAnchor.constraint(equalTo: material.leadingAnchor, constant: 38),
+            skip.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 38),
             skip.centerYAnchor.constraint(equalTo: next.centerYAnchor),
             back.leadingAnchor.constraint(equalTo: skip.trailingAnchor, constant: 12),
             back.centerYAnchor.constraint(equalTo: next.centerYAnchor),
-            next.trailingAnchor.constraint(equalTo: material.trailingAnchor, constant: -38),
-            next.bottomAnchor.constraint(equalTo: material.bottomAnchor, constant: -24),
+            next.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -38),
+            next.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24),
         ])
     }
 
@@ -208,6 +224,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     private func navigate(_ action: OnboardingFlow.Action) {
         guard !flow.finished else { return }
+        endBackdropPreview()
         let previous = flow.step
         flow.navigate(action)
         if flow.finished {
@@ -443,45 +460,18 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         return column([title, subtitle, list], spacing: 24)
     }
 
-    fileprivate struct ThemeOption {
-        let name: String
-        let displayName: String
-        let background: NSColor
-        let accent: NSColor
-        let recommended: Bool
-    }
-
-    fileprivate static let themeOptions: [ThemeOption] = [
-        .init(name: "TokyoNight Storm", displayName: "TokyoNight Storm",
-              background: NSColor(srgbRed: 0.141, green: 0.157, blue: 0.231, alpha: 1),
-              accent:     NSColor(srgbRed: 0.478, green: 0.635, blue: 0.969, alpha: 1),
-              recommended: true),
-        .init(name: "Dracula", displayName: "Dracula",
-              background: NSColor(srgbRed: 0.157, green: 0.165, blue: 0.212, alpha: 1),
-              accent:     NSColor(srgbRed: 0.741, green: 0.576, blue: 0.976, alpha: 1),
-              recommended: false),
-        .init(name: "Nord", displayName: "Nord",
-              background: NSColor(srgbRed: 0.180, green: 0.204, blue: 0.251, alpha: 1),
-              accent:     NSColor(srgbRed: 0.533, green: 0.753, blue: 0.816, alpha: 1),
-              recommended: false),
-        .init(name: "Catppuccin Mocha", displayName: "Catppuccin Mocha",
-              background: NSColor(srgbRed: 0.118, green: 0.118, blue: 0.180, alpha: 1),
-              accent:     NSColor(srgbRed: 0.796, green: 0.651, blue: 0.969, alpha: 1),
-              recommended: false),
-        .init(name: "Gruvbox Dark", displayName: "Gruvbox Dark",
-              background: NSColor(srgbRed: 0.157, green: 0.157, blue: 0.157, alpha: 1),
-              accent:     NSColor(srgbRed: 0.996, green: 0.502, blue: 0.098, alpha: 1),
-              recommended: false),
-        .init(name: "Atom One Dark", displayName: "Atom One Dark",
-              background: NSColor(srgbRed: 0.157, green: 0.173, blue: 0.204, alpha: 1),
-              accent:     NSColor(srgbRed: 0.380, green: 0.686, blue: 0.937, alpha: 1),
-              recommended: false),
+    private static let themeOptions = [
+        "TokyoNight Storm", "Dracula", "Nord", "Catppuccin Mocha", "Gruvbox Dark", "Atom One Dark",
     ]
 
     private var themeTiles: [ThemeTileView] = []
     private weak var customThemeLabel: NSTextField?
 
     private func makeAppearanceStep() -> NSView {
+        material.isHidden = true
+        backdrop.isHidden = false
+        scrollBottom.isActive = false
+        sampleTop.isActive = true
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -503,12 +493,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         grid.columnSpacing = 18
         let cols = 3
         var row: [NSView] = []
-        for option in Self.themeOptions {
-            let tile = ThemeTileView(option: option,
-                                     isSelected: option.name == flow.theme) { [weak self] in
-                self?.flow.theme = option.name
-                self?.refreshCustomThemeLabel()
-                self?.themeTiles.forEach { $0.refreshSelection(selectedName: option.name) }
+        for name in Self.themeOptions {
+            let tile = ThemeTileView(name: name, recommended: name == Self.themeOptions.first,
+                                     isSelected: name == flow.theme) { [weak self] in
+                self?.chooseTheme(name)
             }
             themeTiles.append(tile)
             row.append(tile)
@@ -519,6 +507,12 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
         if !row.isEmpty { grid.addRow(with: row) }
         stack.addArrangedSubview(grid)
+        grid.xPlacement = .fill
+        if let first = themeTiles.first {
+            for tile in themeTiles.dropFirst() {
+                tile.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true
+            }
+        }
         stack.setCustomSpacing(10, after: grid)
 
         let browseRow = makeBrowseRow()
@@ -533,10 +527,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
         controls.addArrangedSubview(makeSliderControl("Background opacity", slider: opacitySlider, value: opacityValueLabel))
         controls.addArrangedSubview(makeSliderControl("Background blur", slider: blurSlider, value: blurValueLabel))
-        refreshBackdrop()
         stack.addArrangedSubview(controls)
+        let hint = label("", size: 12, color: .secondaryLabelColor)
+        transparencyHint = hint
+        stack.addArrangedSubview(hint)
+        refreshBackdrop()
 
-        for view in [subtitle, controls, browseRow] {
+        for view in [subtitle, grid, controls, browseRow, hint] {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         return stack
@@ -568,15 +565,19 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     @objc private func openThemeBrowser(_ sender: Any?) {
         guard let parent = window else { return }
         ThemeBrowserController.present(over: parent, current: flow.theme, allowDefault: flow.themeKey == \.theme) { [weak self] picked in
-            guard let self, let picked else { return }
-            self.flow.theme = picked
-            self.themeTiles.forEach { $0.refreshSelection(selectedName: picked) }
-            self.refreshCustomThemeLabel()
+            if let picked { self?.chooseTheme(picked) }
         }
     }
 
+    func chooseTheme(_ name: String) {
+        flow.theme = name
+        themeTiles.forEach { $0.refreshSelection(selectedName: name) }
+        refreshCustomThemeLabel()
+        refreshBackdrop()
+    }
+
     private func refreshCustomThemeLabel() {
-        let isTile = Self.themeOptions.contains { $0.name == flow.theme }
+        let isTile = Self.themeOptions.contains(flow.theme)
         if isTile {
             customThemeLabel?.stringValue = ""
         } else {
@@ -605,11 +606,36 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         return box
     }
 
-    private func refreshBackdrop() {
+    func refreshBackdrop(reduceTransparency: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+                         increaseContrast: Bool = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast) {
+        guard let window, !backdrop.isHidden else { return }
+        let value = WindowBackdrop(opacity: flow.opacity, blurRadius: flow.blurRadius,
+                                   fullScreen: window.styleMask.contains(.fullScreen),
+                                   reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
+        transparencyHint?.isHidden = !reduceTransparency && !increaseContrast
+        let setting = reduceTransparency ? "Reduce Transparency" : "Increase Contrast"
+        transparencyHint?.stringValue = "\(setting) is on. macOS keeps the window opaque and disables blur."
+        backdrop.update(colors: ThemeRepository.colors(for: flow.theme), opacity: value.opacity)
+        window.isOpaque = !value.translucent
+        window.backgroundColor = value.translucent ? .clear : .windowBackgroundColor
+        blur.sync(window, radius: value.blurRadius)
+        previewBackdrop(value)
         opacitySlider.doubleValue = flow.opacity
         blurSlider.integerValue = flow.blurRadius
         opacityValueLabel.stringValue = BackdropSlider.percent(flow.opacity)
         blurValueLabel.stringValue = flow.blurRadius == 0 ? "Off" : String(flow.blurRadius)
+    }
+
+    private func endBackdropPreview() {
+        guard let window, !backdrop.isHidden else { return }
+        blur.sync(window, radius: 0)
+        window.isOpaque = true
+        window.backgroundColor = .windowBackgroundColor
+        backdrop.isHidden = true
+        material.isHidden = false
+        sampleTop.isActive = false
+        scrollBottom.isActive = true
+        previewBackdrop(nil)
     }
 
     @objc private func chooseTranslucent() {
@@ -629,16 +655,15 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 }
 
 private final class ThemeTileView: NSButton {
-    private let option: OnboardingWindowController.ThemeOption
+    private let themeName: String
     private let onPick: () -> Void
     private let card = NSView()
     private let nameLabel = NSTextField(wrappingLabelWithString: "")
     private let recommendedBadge = NSTextField(wrappingLabelWithString: "Recommended")
 
-    init(option: OnboardingWindowController.ThemeOption,
-         isSelected: Bool,
-         onPick: @escaping () -> Void) {
-        self.option = option
+    init(name: String, recommended: Bool, isSelected: Bool, onPick: @escaping () -> Void) {
+        let colors = ThemeRepository.colors(for: name)
+        themeName = name
         self.onPick = onPick
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -648,7 +673,7 @@ private final class ThemeTileView: NSButton {
         focusRingType = .exterior
         target = self
         action = #selector(pick)
-        setAccessibilityLabel(option.displayName + (option.recommended ? ", recommended" : ""))
+        setAccessibilityLabel(name + (recommended ? ", recommended" : ""))
         wantsLayer = true
 
         card.translatesAutoresizingMaskIntoConstraints = false
@@ -661,26 +686,26 @@ private final class ThemeTileView: NSButton {
         bg.translatesAutoresizingMaskIntoConstraints = false
         bg.wantsLayer = true
         bg.layer?.cornerRadius = 6
-        bg.layer?.backgroundColor = option.background.cgColor
+        bg.layer?.backgroundColor = colors.background.cgColor
         card.addSubview(bg)
 
         let fgBar = NSView()
         fgBar.translatesAutoresizingMaskIntoConstraints = false
         fgBar.wantsLayer = true
         fgBar.layer?.cornerRadius = 1
-        fgBar.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.6).cgColor
+        fgBar.layer?.backgroundColor = colors.foreground.withAlphaComponent(0.6).cgColor
         bg.addSubview(fgBar)
 
         let accentBar = NSView()
         accentBar.translatesAutoresizingMaskIntoConstraints = false
         accentBar.wantsLayer = true
         accentBar.layer?.cornerRadius = 1
-        accentBar.layer?.backgroundColor = option.accent.cgColor
+        accentBar.layer?.backgroundColor = (colors.accent ?? colors.foreground).cgColor
         bg.addSubview(accentBar)
 
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.setAccessibilityElement(false)
-        nameLabel.stringValue = option.displayName
+        nameLabel.stringValue = name
         nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
         nameLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         nameLabel.alignment = .center
@@ -692,16 +717,14 @@ private final class ThemeTileView: NSButton {
         recommendedBadge.textColor = .secondaryLabelColor
         recommendedBadge.setContentCompressionResistancePriority(.required, for: .vertical)
         recommendedBadge.alignment = .center
-        recommendedBadge.isHidden = !option.recommended
+        recommendedBadge.isHidden = !recommended
         addSubview(recommendedBadge)
 
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 202),
-
             card.topAnchor.constraint(equalTo: topAnchor),
             card.leadingAnchor.constraint(equalTo: leadingAnchor),
             card.trailingAnchor.constraint(equalTo: trailingAnchor),
-            card.heightAnchor.constraint(equalToConstant: 80),
+            card.heightAnchor.constraint(equalToConstant: 48),
 
             bg.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
             bg.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 8),
@@ -728,7 +751,7 @@ private final class ThemeTileView: NSButton {
             recommendedBadge.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
-        refreshSelection(selectedName: isSelected ? option.name : "")
+        refreshSelection(selectedName: isSelected ? themeName : "")
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -746,7 +769,7 @@ private final class ThemeTileView: NSButton {
     @objc private func pick() { onPick() }
 
     func refreshSelection(selectedName: String) {
-        state = selectedName == option.name ? .on : .off
+        state = selectedName == themeName ? .on : .off
         updateBorder()
     }
 

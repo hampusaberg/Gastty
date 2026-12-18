@@ -560,7 +560,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let opacityChanged = appliedSettings.windowOpacity != opacity
         appliedSettings.windowOpacity = opacity
         appliedSettings.backgroundBlurRadius = blurRadius
-        if opacityChanged {
+        let showingPreview = surfaceContainer.layer?.backgroundColor != nil
+        if opacityChanged || showingPreview != runtime.previewingOpacity {
             applyBackdrop()
         } else {
             syncBlur()
