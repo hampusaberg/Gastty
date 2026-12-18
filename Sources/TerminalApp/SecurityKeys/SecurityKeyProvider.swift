@@ -58,6 +58,11 @@ struct KeyDevice: Identifiable {
     var fidoPINState = FIDOPINState.unavailable
     var fidoMinimum = 4
     var slots: [CardSlot] = []
+    var missingCHUID = false
+    var repairSlot: CardSlot? {
+        guard missingCHUID, serial != "0", managementKeyState != .factory, managementKeyState != .unknown else { return nil }
+        return slots.first { !$0.unknown && $0.certificate != nil }
+    }
     var canResetPIV: Bool {
         serial != "0" && pinAttemptsRemaining != nil && slots.count == 4 &&
             slots.first(where: { $0.slot == .authentication })?.empty == true
@@ -72,7 +77,7 @@ struct Resident: Identifiable, Equatable {
 }
 
 enum DeviceAction: Equatable {
-    case pin, puk, management, fidoPIN, generate(PIVRequest), resetPIV, resetFIDO, list, delete(Resident)
+    case pin, puk, management, fidoPIN, generate(PIVRequest), repairCHUID, resetPIV, resetFIDO, list, delete(Resident)
 
     var fido: Bool {
         switch self {
@@ -168,7 +173,10 @@ struct YubiKeyProvider: SecurityKeyProvider {
 
     func listDevices() async throws -> [KeyDevice] {
         var devices = try await scan(fido: false) { device, piv, _ in
-            if let piv { try await device.inspect(piv) }
+            if let piv {
+                try await device.inspect(piv)
+                try? await device.inspectCHUID(piv)
+            }
         }
         let hid = try? await scan(fido: true) { device, _, ctap in
             if let ctap { try await device.inspect(ctap) }
@@ -190,7 +198,10 @@ struct YubiKeyProvider: SecurityKeyProvider {
         var residents = [Resident]()
         let matches = try await scan(serial: device.serial, fido: action.fido) { fresh, piv, ctap in
             if let ctap { try await fresh.inspect(ctap) }
-            if let piv { try await fresh.inspect(piv) }
+            if let piv {
+                try await fresh.inspect(piv)
+                if action == .repairCHUID { try await fresh.inspectCHUID(piv) }
+            }
             guard fresh.validSnapshot(device, for: action), action.valid(fresh, current: current, new: new) else {
                 throw Self.changed
             }
@@ -210,6 +221,9 @@ extension KeyDevice {
     func validSnapshot(_ old: KeyDevice, for action: DeviceAction) -> Bool {
         guard serial != "0", serial == old.serial, firmware == old.firmware else { return false }
         if action.fido { return fidoPINState == old.fidoPINState }
+        if action == .repairCHUID {
+            guard let before = old.repairSlot, repairSlot?.matches(before) == true else { return false }
+        }
         if case .generate(let request) = action {
             guard let before = old.slots.first(where: { $0.slot == request.slot }),
                   slots.first(where: { $0.slot == request.slot })?.matches(before) == true else { return false }

@@ -95,6 +95,14 @@ struct SecurityKeysView: View {
                 Text("PIN  \(attempts(device.pinAttemptsRemaining))    ·    PUK  \(attempts(device.pukAttemptsRemaining))")
                     .fontWeight(.medium)
                 providerPicker
+                if device.repairSlot != nil {
+                    HStack {
+                        Text("macOS can’t see this key yet. Its card identifier is missing.")
+                        Spacer()
+                        Button("Repair Card ID…") { prompt = KeyPrompt(device, .repairCHUID) }
+                            .disabled(device.pinAttemptsRemaining == 0)
+                    }
+                }
                 ForEach(device.slots.filter { !$0.empty }) { entry in
                     HStack {
                         Image(systemName: "key.fill")
@@ -108,7 +116,7 @@ struct SecurityKeysView: View {
                     }
                     Text(entry.ownership).foregroundStyle(.secondary)
                     if let policy = entry.policy { Text(policy.summary) }
-                    if !entry.available {
+                    if !entry.available && (device.repairSlot == nil || !model.sshProvider.supports(entry)) {
                         let blocked = entry.publicKey != nil && !model.sshProvider.supports(entry)
                         Label(blocked ? "Non-RSA keys, slot 9C and per-signature PIN checks require the Yubico provider." :
                               "SSH can’t see a matching identity. Reinsert and refresh. Apple’s provider needs RSA.",
@@ -157,7 +165,12 @@ struct SecurityKeysView: View {
                     }
                 }
                 if case .custom = device.managementKeyState {
-                    Text("A custom management key is required. If you don’t have it, stop here. Do not reset the card.")
+                    if device.canResetPIV && device.slots.allSatisfy(\.empty) {
+                        Text("A custom management key is required. All four slots shown are empty. "
+                             + "If you don’t have the key and need no other PIV data, you can choose Reset → Erase PIV.")
+                    } else {
+                        Text("A custom management key is required. If you don’t have it, stop here. Do not reset the card.")
+                    }
                 }
             }
             if device.fidoPINState != .unavailable {

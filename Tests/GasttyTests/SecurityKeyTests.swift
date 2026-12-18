@@ -10,6 +10,9 @@ private final class FakeCard: PIVCommands, FIDOCommands, DiscoverableCredentials
     var objects = [Data: Data]()
     var interrupt = false
     var failAuth = false
+    var unreadableCHUID = false
+    var interruptCHUID = false
+    var corruptCHUID = false
     let signer = P256.Signing.PrivateKey()
     func inspect(_ slot: PIV.Slot) async -> CardSlot {
         log.append("inspect \(slot.rawValue)")
@@ -40,10 +43,15 @@ private final class FakeCard: PIVCommands, FIDOCommands, DiscoverableCredentials
         if failAuth { throw KeyFailure("Denied") }
     }
     func checkPIN(_ pin: String) async throws { log.append("verify \(pin)") }
-    func object(_ id: Data) async throws -> Data? { log.append("read"); return objects[id] }
+    func object(_ id: Data) async throws -> Data? {
+        log.append("read")
+        if id == PIV.ObjectId.chuid && unreadableCHUID { throw KeyFailure("Read failed") }
+        return objects[id]
+    }
     func putObject(_ data: Data, objectId: Data) async throws {
         log.append("write \(objectId.last!) \(data.count)")
-        objects[objectId] = data
+        if objectId == PIV.ObjectId.chuid && interruptCHUID { throw CancellationError() }
+        objects[objectId] = corruptCHUID && objectId == PIV.ObjectId.chuid ? Data([0]) : data
     }
     func managementType() async throws -> PIV.ManagementKeyType { log.append("type"); return .aes192 }
     func setManagementKey(_ data: Data, type: PIV.ManagementKeyType, requiresTouch: Bool) async throws {
@@ -87,8 +95,8 @@ final class SecurityKeyTests: XCTestCase {
         XCTAssertFalse(device.canGenerate(PIVRequest(slot: .signature), in: device.slots[1]))
         XCTAssertTrue(device.canGenerate(PIVRequest(type: .ecc, provider: .yubico), in: device.slots[0]))
         try await device.update(card, .generate(PIVRequest(type: .ecc, provider: .yubico)), "fixture", "", "")
-        XCTAssertEqual(card.log, ["verify fixture", "read", "auth 24", "inspect 154", "create 154 P-256",
-                                  "sign 154", "inspect 154", "store 154", "inspect 154"])
+        XCTAssertEqual(card.log, ["verify fixture", "read", "auth 24", "inspect 154", "read", "create 154 P-256",
+                                  "sign 154", "inspect 154", "read", "write 2 59", "read", "store 154", "inspect 154"])
         let cert = try XCTUnwrap(card.slot.certificate)
         try checkSignature(cert, algorithm: .ecdsaSignatureMessageX962SHA256)
         device.slots[0].certificate = cert
@@ -137,14 +145,15 @@ final class SecurityKeyTests: XCTestCase {
         card.interrupt = true
         do { try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults); XCTFail() }
         catch is CancellationError {}
-        XCTAssertEqual(card.log, ["inspect 154","create 154 P-256","sign 154"])
+        XCTAssertEqual(card.log, ["inspect 154", "read", "create 154 P-256", "sign 154"])
         card.log = []
         card.interrupt = false
         request.operation = .finish
         request.provider = .apple
         XCTAssertTrue(device.canGenerate(request, in: card.slot, defaults: defaults))
         try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
-        XCTAssertEqual(card.log, ["inspect 154","sign 154","inspect 154","store 154","inspect 154"])
+        XCTAssertEqual(card.log, ["inspect 154", "read", "sign 154", "inspect 154", "read", "write 2 59", "read",
+                                  "store 154", "inspect 154"])
         for slot in [card.slot, CardSlot(slot: .signature), CardSlot(slot: .authentication, unknown: true),
                      CardSlot(slot: .authentication, publicKey: card.slot.publicKey)] {
             card.log = []
@@ -426,7 +435,7 @@ extension SecurityKeyTests {
             try await device.provision(old, request: request, card: card, pin: "fixture", defaults: defaults)
             XCTFail()
         } catch is CancellationError {}
-        XCTAssertEqual(card.log, ["inspect 154", "create 154 P-256", "verify fixture", "sign 154"])
+        XCTAssertEqual(card.log, ["inspect 154", "read", "create 154 P-256", "verify fixture", "sign 154"])
         XCTAssertTrue(device.isPending(card.slot, defaults: defaults))
         XCTAssertTrue(device.canGenerate(PIVRequest(operation: .replace), in: card.slot, defaults: defaults))
         var unexpected = card.slot
@@ -439,7 +448,8 @@ extension SecurityKeyTests {
         request.provider = .apple
         XCTAssertTrue(device.canGenerate(request, in: card.slot, defaults: defaults))
         try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
-        XCTAssertEqual(card.log, ["inspect 154", "verify fixture", "sign 154", "inspect 154", "store 154", "inspect 154"])
+        XCTAssertEqual(card.log, ["inspect 154", "read", "verify fixture", "sign 154",
+                                  "inspect 154", "read", "write 2 59", "read", "store 154", "inspect 154"])
         XCTAssertEqual(card.slot.certificate?.publicKey, card.slot.publicKey)
         XCTAssertNotEqual(card.slot.publicKey, old.publicKey)
         let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9a-old.pub"), key: try XCTUnwrap(old.key))
@@ -546,5 +556,106 @@ extension SecurityKeyTests {
         target = try InstallTarget(connection: host, jump: hop, identities: [identity], account: { _ in nil })
         XCTAssertFalse(target.bootstrapUsesPIV)
         XCTAssertTrue(target.jumpUsesPIV)
+    }
+}
+
+extension SecurityKeyTests {
+    func testCHUIDEncoding() throws {
+        let guid = try XCTUnwrap(UUID(uuidString: "00010203-0405-0607-0809-0A0B0C0D0E0F"))
+        let expected = "3019d4e739da739ced39ce739d836858210842108421c84210c3eb3410"
+            + "000102030405060708090a0b0c0d0e0f350832303330303130313e00fe00"
+        XCTAssertEqual(PIVCHUID.encode(guid: guid), KeyDevice.hex(expected, 59))
+        XCTAssertNotEqual(PIVCHUID.encode()[29..<45], PIVCHUID.encode()[29..<45])
+    }
+
+    func testCHUIDReadFailureStopsBeforeGenerationAndExistingObjectIsPreserved() async throws {
+        let card = FakeCard()
+        device.managementKeyState = .protected
+        let request = PIVRequest(type: .ecc, provider: .yubico)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        card.unreadableCHUID = true
+        do {
+            try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+            XCTFail()
+        } catch { XCTAssertEqual(card.log, ["inspect 154", "read"]) }
+        card.unreadableCHUID = false
+        card.objects[PIV.ObjectId.chuid] = Data()
+        try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+        XCTAssertEqual(card.objects[PIV.ObjectId.chuid], Data())
+        XCTAssertFalse(card.log.contains { $0.hasPrefix("write") })
+        XCTAssertNotNil(card.slot.certificate)
+    }
+
+    func testInterruptedCHUIDCanFinishWithoutReplacingKey() async throws {
+        let card = FakeCard()
+        device.managementKeyState = .protected
+        var request = PIVRequest(type: .ecc, provider: .yubico)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        card.interruptCHUID = true
+        do {
+            try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+            XCTFail()
+        } catch is CancellationError {}
+        XCTAssertTrue(device.isPending(card.slot, defaults: defaults))
+        XCTAssertNil(card.slot.certificate)
+        card.interruptCHUID = false
+        request.operation = .finish
+        try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+        XCTAssertEqual(card.log.filter { $0.hasPrefix("create") }.count, 1)
+        XCTAssertEqual(card.objects[PIV.ObjectId.chuid]?.count, 59)
+        XCTAssertEqual(card.slot.certificate?.publicKey, card.slot.publicKey)
+        XCTAssertNil(defaults.string(forKey: device.progressKey(card.slot)))
+    }
+
+    func testRepairRequiresMissingCHUIDAndMatchingCertificate() async throws {
+        let card = FakeCard()
+        device.managementKeyState = .custom(24)
+        try await device.inspectCHUID(card)
+        XCTAssertNil(device.repairSlot)
+        let key = try await card.create(PIVRequest(type: .ecc))
+        card.slot.certificate = try await Enrollment.ecc.certificate(key: key) { try card.signer.signature(for: $0).derRepresentation }
+        device.slots[0] = card.slot
+        try await device.inspectCHUID(card)
+        let before = device
+        XCTAssertTrue(device.validSnapshot(before, for: .repairCHUID))
+        XCTAssertEqual(KeyPrompt(device, .repairCHUID).action, .repairCHUID)
+        device.slots[0].certificate = nil
+        XCTAssertFalse(device.validSnapshot(before, for: .repairCHUID))
+        device = before
+        card.unreadableCHUID = true
+        do { try await device.inspectCHUID(card); XCTFail() } catch { XCTAssertNil(device.repairSlot) }
+        card.unreadableCHUID = false
+        card.log = []
+        let management = String(repeating: "a1", count: 24)
+        try await before.update(card, .repairCHUID, "fixture", "", management)
+        XCTAssertEqual(card.log, ["auth 24", "verify fixture", "inspect 154", "read", "write 2 59", "read"])
+        XCTAssertTrue(card.slot.matches(before.slots[0]))
+        try await device.inspectCHUID(card)
+        XCTAssertNil(device.repairSlot)
+        XCTAssertFalse(device.validSnapshot(before, for: .repairCHUID))
+        do { try await before.update(card, .repairCHUID, "fixture", "", management); XCTFail() }
+        catch { XCTAssertEqual(card.log.filter { $0.hasPrefix("write") }.count, 1) }
+    }
+
+    func testCHUIDReadbackMustMatchBeforeCertificateWrite() async throws {
+        let card = FakeCard()
+        card.corruptCHUID = true
+        device.managementKeyState = .protected
+        let request = PIVRequest(type: .ecc, provider: .yubico)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        do {
+            try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+            XCTFail()
+        } catch {
+            XCTAssertEqual(card.log.suffix(2), ["write 2 59", "read"])
+            XCTAssertTrue(device.isPending(card.slot, defaults: defaults))
+            XCTAssertNil(card.slot.certificate)
+        }
     }
 }

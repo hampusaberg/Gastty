@@ -32,6 +32,10 @@ Open **File → Security Keys…** (no default shortcut). Start with a spare key
 
 Choose **Custom** to mix policies. The device fixes both at generation. Changing either requires a new key and server installation. Even PIN Never needs your current PIN during setup. PIN Always verifies it again immediately before certificate signing. Touch whenever the key blinks for an expected operation. Stop after a rejection and check attempts. See the [setup walkthrough](yubikey-demo/README.md) for management keys, recovery and installation.
 
+macOS needs a card identifier (CHUID) to discover the key. Creating, replacing or finishing a key adds and verifies this identifier only when the card confirms it is missing. Gastty preserves any existing CHUID.
+
+If a key created with Gastty 0.8.0 has a certificate but no card identifier, choose **Device → Repair Card ID…**. Enter the PIV PIN and any requested custom management key. The repair leaves keys and certificates intact. Reinsert the YubiKey and click **Refresh**.
+
 After an interruption, refresh and check the slot. **Finish Certificate…** uses the device directly and can complete a matching pending key even if libykcs11 is missing. The SSH provider requirements still apply to login. For a pending key in 9A, **Replace the unfinished key instead** exposes the destructive replacement option.
 
 Choose **Device → Add to Gastty** with the intended provider, then **Servers → Install Key…**. Wait for **Verified** and select that identity in the saved connection. For a failed signature, check the disconnected header and its tooltip. A rejected PIN means you should check attempts before trying again. For a blocked PIN, stop and use the PUK with Yubico tools. A truncated PKCS#11 token name in a PIN prompt is insufficient to identify a key.

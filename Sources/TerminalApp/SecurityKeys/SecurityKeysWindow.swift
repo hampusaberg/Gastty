@@ -251,6 +251,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         }, done: { entries in
             switch action {
             case .list: self.residents = entries
+            case .repairCHUID:
+                self.refresh(message: "Card ID added. Reinsert your YubiKey, then click Refresh.")
             case .generate(let request):
                 if !self.sshProvider.supports(request.slot, type: request.type, policy: request.policy) {
                     self.refresh(message: "Certificate written. Select Yubico (libykcs11) to use this key for SSH.")
