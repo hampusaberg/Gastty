@@ -4,7 +4,9 @@ final class QuickTerminalOptions: NSStackView {
     private let enabled = NSButton(checkboxWithTitle: "Enable global shortcut", target: nil, action: nil)
     private let autoHide = NSButton(checkboxWithTitle: "Hide when focus moves away", target: nil, action: nil)
     private let height = NSSlider()
-    private let value = NSTextField(labelWithString: "")
+    private let width = NSSlider()
+    private let widthValue = NSTextField(labelWithString: "")
+    private let heightValue = NSTextField(labelWithString: "")
     private let notice = NSTextField(labelWithString: "")
 
     init() {
@@ -16,14 +18,23 @@ final class QuickTerminalOptions: NSStackView {
             button.action = #selector(update)
             addArrangedSubview(button)
         }
-        height.minValue = Double(QuickTerminalGeometry.limits.lowerBound)
-        height.maxValue = Double(QuickTerminalGeometry.limits.upperBound)
-        height.widthAnchor.constraint(equalToConstant: 190).isActive = true
-        height.setAccessibilityLabel("Quick Terminal height in percent")
-        height.target = self
-        height.action = #selector(update)
-        height.isContinuous = false
-        addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "Height"), height, value]))
+        let grid = NSGridView()
+        for (name, slider, value, limits) in [
+            ("Height", height, heightValue, QuickTerminalGeometry.heightLimits),
+            ("Width", width, widthValue, QuickTerminalGeometry.widthLimits),
+        ] {
+            slider.minValue = Double(limits.lowerBound)
+            slider.maxValue = Double(limits.upperBound)
+            slider.widthAnchor.constraint(equalToConstant: 190).isActive = true
+            slider.setAccessibilityLabel("Quick Terminal \(name.lowercased()) in percent")
+            slider.target = self
+            slider.action = #selector(update)
+            slider.isContinuous = false
+            value.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+            grid.addRow(with: [NSTextField(labelWithString: name), slider, value])
+        }
+        grid.yPlacement = .center
+        addArrangedSubview(grid)
         notice.textColor = .systemRed
         notice.font = .systemFont(ofSize: 12)
         addArrangedSubview(notice)
@@ -40,7 +51,9 @@ final class QuickTerminalOptions: NSStackView {
         enabled.state = settings.quickTerminalEnabled ? .on : .off
         autoHide.state = settings.quickTerminalAutoHide ? .on : .off
         height.integerValue = settings.quickTerminalHeight
-        value.stringValue = "\(settings.quickTerminalHeight)%"
+        width.integerValue = settings.quickTerminalWidth
+        widthValue.stringValue = "\(settings.quickTerminalWidth)%"
+        heightValue.stringValue = "\(settings.quickTerminalHeight)%"
         notice.stringValue = QuickTerminalHotKey.shared.notice
         notice.isHidden = notice.stringValue.isEmpty
     }
@@ -50,6 +63,7 @@ final class QuickTerminalOptions: NSStackView {
             $0.quickTerminalEnabled = enabled.state == .on
             $0.quickTerminalAutoHide = autoHide.state == .on
             $0.quickTerminalHeight = height.integerValue
+            $0.quickTerminalWidth = width.integerValue
         }
     }
 }

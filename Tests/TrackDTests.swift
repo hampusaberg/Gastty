@@ -151,11 +151,33 @@ final class QuickTerminalTests: XCTestCase {
     func testFrameAndDrag() {
         let laptop = CGRect(x: 0, y: 80, width: 1440, height: 900)
         let left = CGRect(x: -1920, y: -300, width: 1920, height: 1080)
-        XCTAssertEqual(QuickTerminalGeometry.frame(in: laptop, percent: 40), CGRect(x: 0, y: 620, width: 1440, height: 360))
-        XCTAssertEqual(QuickTerminalGeometry.frame(in: left, percent: 50), CGRect(x: -1920, y: 240, width: 1920, height: 540))
-        XCTAssertEqual(QuickTerminalGeometry.percent(in: left, bottom: 240), 50)
-        XCTAssertEqual(QuickTerminalGeometry.percent(in: laptop, bottom: 1000), 15)
-        XCTAssertEqual(QuickTerminalGeometry.frame(in: left, percent: 130), left)
+        let wide = CGRect(x: 0, y: 0, width: 3008, height: 1600)
+        let small = CGRect(x: 3008, y: 200, width: 800, height: 600)
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: laptop, heightPercent: 40, widthPercent: 60),
+                       CGRect(x: 270, y: 620, width: 900, height: 360))
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: wide, heightPercent: 40, widthPercent: 60),
+                       CGRect(x: 601.5, y: 960, width: 1805, height: 640))
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: left, heightPercent: 50, widthPercent: 75),
+                       CGRect(x: -1680, y: 240, width: 1440, height: 540))
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: small, heightPercent: 100, widthPercent: 30), small)
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: left, heightPercent: 100, widthPercent: 100), left)
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: left, heightPercent: 130, widthPercent: 110), left)
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: wide, heightPercent: 40, widthPercent: -1).width, 902)
+        XCTAssertEqual(QuickTerminalGeometry.heightPercent(in: left, bottom: 240), 50)
+        XCTAssertEqual(QuickTerminalGeometry.heightPercent(in: laptop, bottom: 1000), 15)
+    }
+
+    func testSymmetricWidthDrag() {
+        let area = CGRect(x: -2000, y: -300, width: 2000, height: 1080)
+        let frame = QuickTerminalGeometry.frame(in: area, heightPercent: 40, widthPercent: 60)
+        XCTAssertEqual(QuickTerminalGeometry.widthPercent(in: area, frame: frame, from: -1598, to: -1698), 70)
+        XCTAssertEqual(QuickTerminalGeometry.widthPercent(in: area, frame: frame, from: -402, to: -302), 70)
+        XCTAssertEqual(QuickTerminalGeometry.widthPercent(in: area, frame: frame, from: -402, to: -1200), 30)
+        XCTAssertEqual(QuickTerminalGeometry.widthPercent(in: area, frame: frame, from: -402, to: 200), 100)
+        let laptop = CGRect(x: 0, y: 80, width: 1440, height: 900)
+        let minimum = QuickTerminalGeometry.frame(in: laptop, heightPercent: 40, widthPercent: 60)
+        let unchanged = QuickTerminalGeometry.widthPercent(in: laptop, frame: minimum, from: 275, to: 275)
+        XCTAssertEqual(QuickTerminalGeometry.frame(in: laptop, heightPercent: 40, widthPercent: unchanged), minimum)
     }
 
     func testSettingsMigrationAndClamping() throws {
@@ -163,6 +185,10 @@ final class QuickTerminalTests: XCTestCase {
         let old = try read(#"{"theme":"Dusk"}"#)
         XCTAssertTrue(old.quickTerminalEnabled && old.quickTerminalAutoHide)
         XCTAssertEqual(old.quickTerminalHeight, 40)
+        XCTAssertEqual(old.quickTerminalWidth, 60)
+        XCTAssertEqual(try read(#"{"quickTerminalWidth":-50}"#).quickTerminalWidth, 30)
+        XCTAssertEqual(try read(#"{"quickTerminalWidth":101}"#).quickTerminalWidth, 100)
+        XCTAssertEqual(try read(#"{"quickTerminalWidth":"bad"}"#).quickTerminalWidth, 60)
         XCTAssertEqual(old.theme, "Dusk")
         var new = try read(#"{"quickTerminalHeight":-10,"quickTerminalEnabled":"bad"}"#)
         XCTAssertEqual(new.quickTerminalHeight, 15)
@@ -170,6 +196,7 @@ final class QuickTerminalTests: XCTestCase {
         new.quickTerminalAutoHide = false
         new.quickTerminalEnabled = false
         new.quickTerminalHeight = 62
+        new.quickTerminalWidth = 72
         XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(new)), new)
     }
 

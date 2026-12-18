@@ -53,11 +53,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         root.autoresizingMask = [.width, .height]
         if panel != nil {
             let content = NSView(frame: root.frame)
-            let handle = QuickTerminalGrip(frame: NSRect(x: 0, y: 0, width: content.bounds.width, height: 9))
-            handle.autoresizingMask = [.width, .maxYMargin]
-            root.frame = content.bounds.divided(atDistance: handle.frame.height, from: .minYEdge).remainder
+            content.wantsLayer = true
+            content.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+            content.layer?.masksToBounds = true
             content.addSubview(root)
-            content.addSubview(handle)
+            let handle = QuickTerminalGrip(in: content, edge: .minYEdge)
+            root.frame = content.bounds.divided(atDistance: handle.frame.height, from: .minYEdge).remainder
+            _ = QuickTerminalGrip(in: content, edge: .minXEdge)
+            _ = QuickTerminalGrip(in: content, edge: .maxXEdge)
             window.contentView = content
             grip = handle
         } else {
@@ -565,7 +568,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         appliedSettings.windowOpacity = opacity
         appliedSettings.backgroundBlurRadius = blurRadius
         let showingPreview = surfaceContainer.layer?.backgroundColor != nil
-        if opacityChanged || showingPreview != runtime.previewingOpacity {
+        if grip != nil || opacityChanged || showingPreview != runtime.previewingOpacity {
             applyBackdrop()
         } else {
             syncBlur()
@@ -577,8 +580,16 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let themeBg = themeBg ?? currentThemeBackground()
         let backdrop = backdrop
         chromeColor = themeBg.withAlphaComponent(CGFloat(backdrop.opacity))
-        if window.isOpaque == backdrop.translucent { window.isOpaque = !backdrop.translucent }
-        let background = backdrop.translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
+        let rounded = grip != nil && backdrop.blurRadius == 0
+        let opaque = !rounded && !backdrop.translucent
+        if window.isOpaque != opaque { window.isOpaque = opaque }
+        var background = backdrop.translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
+        if grip != nil {
+            window.contentView?.layer?.cornerRadius = rounded ? 10 : 0
+            window.contentView?.layer?.backgroundColor = rounded ? background.cgColor : nil
+            if rounded { background = .clear }
+            window.invalidateShadow()
+        }
         if window.backgroundColor != background { window.backgroundColor = background }
         window.hasShadow = true
         surfaceContainer.layer?.backgroundColor = runtime.previewingOpacity ? chromeColor.cgColor : nil
