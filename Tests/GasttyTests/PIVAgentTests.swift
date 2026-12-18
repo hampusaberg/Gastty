@@ -216,8 +216,11 @@ extension PIVAgentTests {
         let normal = try host.transport(jump: nil, identities: [identity])
         let keepalive = ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3"]
         let once = ["-o", "PKCS11Provider=/usr/lib/ssh-keychain.dylib", "-i", identity.file, "-o", "IdentitiesOnly=yes",
-                    "-o", "IdentityAgent=none"]
+                    "-o", "IdentityAgent=none"] + KeyIdentity.unshared
         XCTAssertEqual(normal.options, once + keepalive)
+        let shared = try await KeyCommandRunner().run("/usr/bin/ssh", ["-G", "-F", config.path] + normal.options + ["--", normal.destination])
+        XCTAssertTrue(shared.output.contains("controlmaster false"))
+        XCTAssertFalse(shared.output.contains("controlpath"))
         XCTAssertTrue(normal.agents.isEmpty)
         identity.pinNever = true
         let direct = try host.transport(jump: nil, identities: [identity])
@@ -469,7 +472,7 @@ extension PIVAgentTests {
         let credential = SavedCredential(name: "", user: "alex", identityFile: "/keys/credential")
         let hostOptions = ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3", "-p", "2200"]
         let keyOptions = ["-o", "PKCS11Provider=/usr/lib/ssh-keychain.dylib", "-i", identity.file,
-                          "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]
+                          "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"] + KeyIdentity.unshared
         let keyRoute = ["-o", "ProxyCommand=" + KeyTools.command(["/usr/bin/ssh"] + keyOptions + ["-p", "2222"])
                         + " -W '[%h]:%p' -- 'sam@gate.invalid'"]
         for destinationKey in [true, false] {
@@ -489,7 +492,8 @@ extension PIVAgentTests {
                     let keyedHop = jumpKey && presence != .absent
                     XCTAssertEqual(checks, destinationKey || jumpKey ? 1 : 0)
                     let expected = SavedConnection.Transport(binary: keyed ? "/usr/bin/ssh" : nil,
-                        options: keyed ? keyOptions + hostOptions : hostOptions + ["-i", "/keys/credential"],
+                        options: keyed ? keyOptions + hostOptions
+                            : hostOptions + ["-i", "/keys/credential"] + (keyedHop ? KeyIdentity.unshared : []),
                         route: keyedHop ? keyRoute : ["-J", "sam@gate.invalid:2222"], destination: "alex@dest.invalid")
                     XCTAssertEqual(login.transport, expected)
                     XCTAssertEqual(login.transport.forUpload(), expected)
@@ -499,6 +503,29 @@ extension PIVAgentTests {
                     XCTAssertEqual(prompts.accounts, keyed || keyedHop ? [:] : ["alex@dest.invalid": credential.id])
                 }
             }
+        }
+    }
+
+    func testFallbackCommandRunsSSHAfterNotice() async throws {
+        let launcher = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources/gastty-ssh").path
+        let directory = try scratch()
+        let ssh = directory.appendingPathComponent("ssh")
+        try "#!/bin/bash\nprintf 'ran notice=%s args=%s\\n' \"${GASTTY_SSH_NOTICE-}\" \"$*\"\nexit 7\n"
+            .write(to: ssh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
+        let identity = loginIdentity
+        let host = SavedConnection(name: "", host: "dest.invalid", user: "alex", securityKeyID: identity.id)
+        for manual in [false, true] {
+            let login = try SSHLogin(host, jump: nil, credential: nil, identities: [identity], withoutYubiKey: manual) { .absent }
+            let status = directory.appendingPathComponent("status")
+            try Data().write(to: status)
+            let command = "PATH=" + KeyTools.quote(directory.path) + ":$PATH; exec -l " + (try login.command(statusFile: status.path, launcher: launcher))
+            let result = try await KeyCommandRunner().run("/bin/bash", ["--noprofile", "--norc", "-c", command])
+            XCTAssertEqual(result.status, 7)
+            XCTAssertTrue(result.output.contains("ran notice= args="), result.output)
+            XCTAssertTrue(result.output.contains("alex@dest.invalid"))
+            XCTAssertEqual(result.error.trimmingCharacters(in: .newlines), login.notice)
         }
     }
 
@@ -536,21 +563,26 @@ extension PIVAgentTests {
                 identity.pinNever = never
                 let absent = try SSHLogin(host, jump: nil, credential: nil, identities: [identity]) { .absent }
                 XCTAssertEqual(absent.transport, normal)
-                XCTAssertTrue(try absent.command(statusFile: "test").contains("YubiKey not plugged in. Using your normal SSH login."))
+                XCTAssertTrue(try absent.command(statusFile: "test", launcher: "/gastty-ssh")
+                    .hasPrefix("env GASTTY_SSH_NOTICE='YubiKey not plugged in. Using your normal SSH login.' /bin/bash "))
                 XCTAssertFalse(absent.offersNormalLogin(status: 255, hint: nil, output: "Permission denied (publickey)."))
             }
-            for presence in [YubiKeyPresence.present, .unknown, .absent] {
+            for never in [false, true] where never || !identity.usesYubicoProvider {
+              identity.pinNever = never
+              for presence in [YubiKeyPresence.present, .unknown, .absent] {
                 host.allowYubiKeyFallback = presence != .absent
                 let retry = try SSHLogin(host, jump: nil, credential: nil, identities: [identity]) {
                     XCTAssertTrue(host.allowYubiKeyFallback)
                     return presence
                 }
                 XCTAssertNil(retry.notice)
-                let listener = try XCTUnwrap(retry.transport.agents.first)
-                XCTAssertEqual(retry.transport.options, isolatedOptions(identity, listener) + Array(normal.options.prefix(4)))
-                XCTAssertEqual(retry.transport.forUpload().agents.first?.key, identity.key)
+                XCTAssertEqual(retry.transport.agents.count, never ? 1 : 0)
+                let options = retry.transport.agents.first.map { isolatedOptions(identity, $0) } ?? identity.authentication.args
+                XCTAssertEqual(retry.transport.options, options + Array(normal.options.prefix(4)))
+                XCTAssertTrue(retry.transport.options.contains("ControlPath=none"))
                 XCTAssertEqual(host.securityKeyID, identity.id)
                 XCTAssertTrue(retry.offersNormalLogin(status: 255, hint: .changed, output: ""))
+              }
             }
         }
     }
@@ -562,7 +594,9 @@ extension PIVAgentTests {
         let login = try SSHLogin(host, jump: hop, credential: nil, identities: [key]) { .present }
         let denied = "sam@gate.invalid: Permission denied (publickey)."
         let jump = denied + "\nkex_exchange_identification: Connection closed by remote host\nConnection closed by UNKNOWN port 65535"
-        for text in [denied, jump, "C_Login failed: 164", "C_Login failed: 160", "sign_and_send_pubkey: signing failed for RSA"] {
+        for text in [denied, jump, "C_Login failed: 164", "C_Login failed: 160", "sign_and_send_pubkey: signing failed for RSA",
+                     "Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\nDisconnected from 192.0.2.1 port 22",
+                     "Authentication failed.", denied + "\nbanner exchange: Connection to UNKNOWN port 65535: Broken pipe"] {
             XCTAssertTrue(login.offersNormalLogin(status: 255, hint: nil, output: text + String(repeating: "\n     ", count: 1000)))
             XCTAssertFalse(login.offersNormalLogin(status: 1, hint: nil, output: text))
         }
@@ -571,6 +605,12 @@ extension PIVAgentTests {
         }
         for hint in [KeyInstaller.PIVFailure.blocked, .rejected, .touch, .changed, .unavailable] {
             XCTAssertTrue(login.offersNormalLogin(status: 255, hint: hint, output: ""))
+            XCTAssertEqual(login.failure(hint, output: denied), hint)
+            for ended in ["Last login: today\n$ git push\n" + denied, "client_loop: send disconnect: Broken pipe",
+                          "Connection to dest.invalid closed by remote host.", "Timeout, server dest.invalid not responding."] {
+                XCTAssertNil(login.failure(hint, output: ended))
+                XCTAssertFalse(login.offersNormalLogin(status: 255, hint: login.failure(hint, output: ended), output: ended))
+            }
         }
     }
 
@@ -614,6 +654,12 @@ extension PIVAgentTests {
             return .present
         }
         XCTAssertFalse(manual.usesSecurityKey)
+        try Data().write(to: URL(fileURLWithPath: identity.file))
+        guard identity.ssh != nil else { return }
+        let keyed = try SSHLogin(host, jump: nil, credential: nil, identities: [identity]) { .absent }
+        XCTAssertTrue(keyed.usesSecurityKey)
+        XCTAssertTrue(keyed.transport.options.contains("ControlPath=none"))
+        XCTAssertTrue(keyed.offersNormalLogin(status: 255, hint: nil, output: "Permission denied (publickey)."))
     }
 
     func testLegacyAndExplicitFallbackPreference() throws {

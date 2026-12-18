@@ -54,8 +54,7 @@ extension SurfaceHostView {
         } else {
             if status == 255, let launch, launch.login.usesSecurityKey {
                 let output = lastSSHOutput() ?? ""
-                disconnectHint = launch.listeners.compactMap(\.failure).first
-                    ?? KeyInstaller.paneFailure(output, usesPIV: launch.login.usesPIV)
+                disconnectHint = launch.login.failure(launch.listeners.compactMap(\.failure).first, output: output)
                 offersNormalLogin = launch.login.offersNormalLogin(status: status, hint: disconnectHint, output: output)
             }
             showDisconnected(status: status)

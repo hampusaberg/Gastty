@@ -147,20 +147,29 @@ enum KeyInstaller {
         return signingFailure(attempt, usesPIV: true)
     }
 
+    static func endedAfterLogin(_ output: String) -> Bool {
+        if output.contains("Last login:") { return true }
+        let last = output.split(whereSeparator: \.isNewline).last { !$0.allSatisfy(\.isWhitespace) } ?? ""
+        return last.hasPrefix("Connection to ") && last.contains(" closed") || last.hasPrefix("client_loop: ")
+            || last.hasPrefix("Timeout, server ")
+    }
+
     static func failedAuthentication(_ output: String) -> String? {
-        let tail = output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(2048).split(whereSeparator: \.isNewline).suffix(8)
+        guard !endedAfterLogin(output) else { return nil }
+        let tail = output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(2048)
+            .split(whereSeparator: \.isNewline).suffix(8)
         let last = tail.last { line in
             !line.allSatisfy(\.isWhitespace) && !line.hasPrefix("kex_exchange_identification:") &&
-                !line.hasPrefix("Connection closed by UNKNOWN port ") && !line.hasPrefix("Connection reset by UNKNOWN port ")
+                !line.hasPrefix("Connection closed by UNKNOWN port ") && !line.hasPrefix("Connection reset by UNKNOWN port ") &&
+                !line.hasPrefix("banner exchange: Connection to UNKNOWN port ") && !line.hasPrefix("Disconnected from ")
         }
         guard let last,
               last.contains("Permission denied (") || last.contains("C_Login failed:") ||
               last.contains("C_Sign failed:") || last.contains("sign_and_send_pubkey: signing failed") ||
               last.contains("No more authentication methods to try") || last.contains("Too many authentication failures") ||
-              last.contains("authentication failed") || last.contains("Permission denied, please try again") else { return nil }
-        let attempt = tail.reversed().prefix {
-            !$0.contains("Authenticated to ") && !$0.contains("Last login:")
-        }
+              last.lowercased().contains("authentication failed") ||
+              last.contains("Permission denied, please try again") else { return nil }
+        let attempt = tail.reversed().prefix { !$0.contains("Authenticated to ") }
         return attempt.reversed().joined(separator: "\n")
     }
 

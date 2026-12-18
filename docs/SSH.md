@@ -16,6 +16,8 @@ When you select a PIV key under **Use YubiKey**, **Use normal SSH login if the Y
 
 At each login, reconnect or tunnel start, Gastty checks the macOS USB registry once for a Yubico device. This check opens no card session and requests no PIN. If none is present, a message in the pane or tunnel window tells you when Gastty uses the same login as **Use YubiKey → Off**. Your SSH configuration, agent, default keys, identity file and credential apply as usual, including saved password prompts. Uploads keep the pane’s original route. Plug the key back in and reconnect to use it again.
 
+Saved logins that use a key, including through a jump host, don’t share connections with other SSH sessions, even when your SSH configuration sets `ControlMaster`. A key login can’t reuse a connection opened without the key. Normal logins keep your sharing settings.
+
 Any connected Yubico device, even a different key, keeps the saved key path. So does an uncertain check. FIDO handles don’t identify the device vendor, so they skip the automatic switch. Gastty never switches automatically after an authentication failure.
 
 After a security key authentication failure, choose **Connect Without YubiKey** beside **Reconnect** for one normal login to both the destination and jump host. You can use Tab and Space to activate the button. **Reconnect** always checks the saved settings again. Neither action edits the connection. Key installation uses its own login, and verification always requires the new key.

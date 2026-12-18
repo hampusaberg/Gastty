@@ -61,7 +61,6 @@ final class TerminalHeader: NSView {
         }
         needsDisplay = true
         needsLayout = true
-        if fallback != nil { window?.recalculateKeyViewLoop() }
     }
 
     private final class HeaderButton: NSButton {
@@ -100,6 +99,7 @@ final class TerminalHeader: NSView {
         }
         let width = stacked ? bounds.width - 24 : right - 16
         label.frame = NSRect(x: 12, y: stacked ? 32 : 7, width: max(0, width), height: 16)
+        if reconnect != nil { window?.recalculateKeyViewLoop() }
     }
 
     override func draw(_ dirtyRect: NSRect) {

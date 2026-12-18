@@ -226,7 +226,7 @@ final class SecurityKeyTests: XCTestCase {
         target.credentialID = UUID()
         let command = target.command(jump: nil, identities: [identity])
         XCTAssertTrue(command.contains("PKCS11Provider=" + KeyTools.appleProvider))
-        XCTAssertFalse(command.contains("ControlPath=none"))
+        XCTAssertTrue(command.contains("ControlPath=none"))
         XCTAssertFalse(command.contains("PreferredAuthentications=publickey"))
         let verify = KeyInstaller.verify(try InstallTarget(address: "me@alias"), ssh: "ssh", identity: identity.authentication.args)
         XCTAssertTrue(verify.contains("PreferredAuthentications=publickey"))

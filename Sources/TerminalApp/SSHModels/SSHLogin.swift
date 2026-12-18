@@ -54,12 +54,16 @@ struct SSHLogin {
 
     var usesSecurityKey: Bool { connection.securityKeyID != nil || jump?.securityKeyID != nil }
 
+    func failure(_ recorded: KeyInstaller.PIVFailure?, output: String) -> KeyInstaller.PIVFailure? {
+        if let recorded, !KeyInstaller.endedAfterLogin(output) { return recorded }
+        return KeyInstaller.paneFailure(output, usesPIV: usesPIV)
+    }
+
     func offersNormalLogin(status: UInt32?, hint: KeyInstaller.PIVFailure?, output: String) -> Bool {
         status == 255 && usesSecurityKey && (hint != nil || KeyInstaller.failedAuthentication(output) != nil)
     }
 
-    func command(statusFile: String) throws -> String {
-        let prefix = notice.map { "printf '%s\\n' " + KeyTools.quote($0) + "; " } ?? ""
-        return try prefix + connection.command(using: transport, statusFile: statusFile)
+    func command(statusFile: String, launcher: String? = SavedConnection.launcher) throws -> String {
+        try connection.command(using: transport, statusFile: statusFile, notice: notice, launcher: launcher)
     }
 }

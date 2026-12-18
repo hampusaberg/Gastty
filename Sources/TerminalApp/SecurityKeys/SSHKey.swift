@@ -120,7 +120,8 @@ struct KeyIdentity: Identifiable, Hashable {
         }
         return "The Yubico SSH provider is missing. Install libykcs11 or choose another key."
     }
-    static let isolated = ["-o", "ForwardAgent=no", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"]
+    static let unshared = ["-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"]
+    static let isolated = ["-o", "ForwardAgent=no"] + unshared
 
     var authentication: (args: [String], agent: PIVAgent?) {
         if pinNever, let slot = pivSlot {
@@ -130,7 +131,7 @@ struct KeyIdentity: Identifiable, Hashable {
         }
         let library = usesYubicoProvider ? KeyTools.yubicoProvider : KeyTools.appleProvider
         let provider = key.isFIDO ? [] : ["-o", "PKCS11Provider=" + (library ?? "none")]
-        return (provider + ["-i", file, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"], nil)
+        return (provider + ["-i", file, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"] + Self.unshared, nil)
     }
 
     var awsArguments: [String] {
