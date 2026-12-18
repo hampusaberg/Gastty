@@ -42,6 +42,17 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         connections.first { $0.id == id }
     }
 
+    func matchesOpenTunnel(_ original: SavedConnection) -> Bool {
+        guard id == original.id else { return false }
+        var current = self
+        current.securityKeyID = original.securityKeyID
+        return current == original
+    }
+
+    var securityKeySummary: String {
+        "Use YubiKey — " + (securityKeyID.map { ($0 as NSString).deletingPathExtension } ?? "Off")
+    }
+
     var displayName: String {
         name.isEmpty ? "\(user)@\(host)" : name
     }

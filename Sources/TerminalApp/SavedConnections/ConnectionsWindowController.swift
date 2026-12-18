@@ -324,6 +324,7 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
             return v
         }()
 
+        cell.toolTip = nil
         let showIcon = (column.identifier.rawValue == "name")
         cell.imageView?.isHidden = !showIcon
 
@@ -340,8 +341,9 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
                 cell.textField?.stringValue = ""
             }
         case .connection(let connection):
-            cell.imageView?.image = NSImage(systemSymbolName: "terminal",
-                                            accessibilityDescription: nil)
+            let icon = connection.securityKeyID == nil ? "terminal" : "key.fill"
+            cell.imageView?.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+            cell.toolTip = connection.securityKeySummary
             cell.imageView?.contentTintColor = .secondaryLabelColor
             cell.textField?.font = .systemFont(ofSize: 13)
             switch column.identifier.rawValue {
@@ -522,25 +524,12 @@ final class ConnectionEditor: NSObject {
         Self.row(stack, label: "Host", field: hostField, value: existing?.host ?? "")
         Self.row(stack, label: "Port", field: portField, value: String(existing?.port ?? 22))
         Self.row(stack, label: "Identity file", field: identityField, value: existing?.identityFile ?? "")
-        securityKeyPicker.addItem(withTitle: "Off")
-        for identity in KeyIdentity.load() {
-            securityKeyPicker.addItem(withTitle: identity.label)
-            securityKeyPicker.lastItem?.representedObject = identity.id
-        }
-        if let id = existing?.securityKeyID {
-            if let item = securityKeyPicker.itemArray.first(where: { $0.representedObject as? String == id }) {
-                securityKeyPicker.select(item)
-            } else {
-                securityKeyPicker.addItem(withTitle: "Unavailable key")
-                securityKeyPicker.lastItem?.representedObject = id
-                securityKeyPicker.select(securityKeyPicker.lastItem)
-            }
-        }
-        if securityKeyPicker.numberOfItems == 1 {
-            securityKeyPicker.addItem(withTitle: "Add in File → Security Keys")
-            securityKeyPicker.autoenablesItems = false
-            securityKeyPicker.lastItem?.isEnabled = false
-        }
+        savedKeyID = existing.flatMap { ConnectionStore.shared.connection(id: $0.id) }?.securityKeyID
+        configureSecurityKeyPicker(savedKeyID)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshSecurityKey),
+                                               name: ConnectionStore.changedNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshSecurityKey),
+                                               name: KeyIdentity.libraryChanged, object: nil)
         securityKeyPicker.toolTip = "Replaces the identity file and password. SSH config aliases are supported."
         Self.popupRow(stack, label: "Use YubiKey", popup: securityKeyPicker)
         configureCredentialPicker(currentID: existing?.credentialID)
@@ -780,6 +769,44 @@ final class ConnectionEditor: NSObject {
         let isCustom = (jumphostPicker.selectedItem?.representedObject as? String) == "custom"
         jumphostPickerRow?.isHidden = !on
         for row in jumpRows { row.isHidden = !(on && isCustom) }
+    }
+
+    private var savedKeyID: String?
+
+    @objc private func refreshSecurityKey(_ note: Notification) {
+        let current = existing.flatMap { ConnectionStore.shared.connection(id: $0.id) }?.securityKeyID
+        if current != savedKeyID {
+            savedKeyID = current
+            configureSecurityKeyPicker(current)
+        } else if note.name == KeyIdentity.libraryChanged {
+            let keys = KeyIdentity.load()
+            let selected = securityKeyPicker.selectedItem?.representedObject as? String
+            let removed = selected != nil && !keys.contains { $0.id == selected }
+            configureSecurityKeyPicker(removed ? current : selected, keys: keys)
+        }
+    }
+
+    private func configureSecurityKeyPicker(_ id: String?, keys: [KeyIdentity] = KeyIdentity.load()) {
+        securityKeyPicker.removeAllItems()
+        securityKeyPicker.addItem(withTitle: "Off")
+        for identity in keys {
+            securityKeyPicker.addItem(withTitle: identity.label)
+            securityKeyPicker.lastItem?.representedObject = identity.id
+        }
+        if let id {
+            if let item = securityKeyPicker.itemArray.first(where: { $0.representedObject as? String == id }) {
+                securityKeyPicker.select(item)
+            } else {
+                securityKeyPicker.addItem(withTitle: "Unavailable key")
+                securityKeyPicker.lastItem?.representedObject = id
+                securityKeyPicker.select(securityKeyPicker.lastItem)
+            }
+        }
+        if securityKeyPicker.numberOfItems == 1 {
+            securityKeyPicker.addItem(withTitle: "Add in File → Security Keys")
+            securityKeyPicker.autoenablesItems = false
+            securityKeyPicker.lastItem?.isEnabled = false
+        }
     }
 
     private func configureCredentialPicker(currentID: UUID?) {

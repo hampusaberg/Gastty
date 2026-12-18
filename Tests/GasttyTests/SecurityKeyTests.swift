@@ -704,3 +704,155 @@ extension SecurityKeyTests {
         }
     }
 }
+
+extension SecurityKeyTests {
+    private func fixtureIdentity(in directory: URL, name: String = "PIV-9a-primary.pub") throws -> KeyIdentity {
+        let key = try XCTUnwrap(SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 3, count: 32))!)))
+        return KeyIdentity(url: directory.appendingPathComponent(name), key: key)
+    }
+
+    func testRemovingKeyClearsAllReferencesOnlyAfterDeletion() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID(), other = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace, other]) { workspace }
+        let key = try fixtureIdentity(in: directory)
+        let jump = SavedConnection(name: "", host: "jump", user: "me", isJumphost: true, securityKeyID: key.id)
+        let host = SavedConnection(name: "", host: "host", user: "me", jumphostConnectionID: jump.id, securityKeyID: key.id)
+        let keep = SavedConnection(name: "", host: "other", user: "me", securityKeyID: "PIV-9a-other.pub")
+        store.add(jump, toWorkspaces: [other])
+        store.add(host)
+        store.add(keep)
+        XCTAssertThrowsError(try key.removeReference(from: store))
+        XCTAssertEqual(store.allConnections, [jump, host, keep])
+        try Data(key.key.line.utf8).write(to: key.url)
+        let changed = expectation(forNotification: ConnectionStore.changedNotification, object: store)
+        changed.assertForOverFulfill = true
+        XCTAssertTrue(try key.removeReference(from: store))
+        wait(for: [changed], timeout: 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: key.url.path))
+        let reloaded = ConnectionStore(directory: directory, workspaceIDs: [workspace, other]) { workspace }
+        XCTAssertEqual(reloaded.allConnections.map(\.securityKeyID), [nil, nil, keep.securityKeyID])
+        XCTAssertEqual(reloaded.connection(id: host.id)?.jumphostConnectionID, jump.id)
+        XCTAssertEqual(reloaded.connection(id: keep.id), keep)
+        var updated = try XCTUnwrap(reloaded.connection(id: host.id))
+        XCTAssertTrue(updated.matchesOpenTunnel(host))
+        XCTAssertTrue(updated.securityKeySummary.contains("Off"))
+        updated.port = 2222
+        XCTAssertFalse(updated.matchesOpenTunnel(host))
+    }
+
+    func testRemovalReportsFailedConnectionSave() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        let key = try fixtureIdentity(in: directory)
+        try Data(key.key.line.utf8).write(to: key.url)
+        store.add(SavedConnection(name: "", host: "dest", user: "me", securityKeyID: key.id))
+        let global = directory.appendingPathComponent("connections.json")
+        try FileManager.default.removeItem(at: global)
+        try FileManager.default.createDirectory(at: global, withIntermediateDirectories: false)
+        XCTAssertFalse(try key.removeReference(from: store))
+        XCTAssertNil(store.allConnections.first?.securityKeyID)
+        try FileManager.default.removeItem(at: global)
+        store.flushPending()
+        let reloaded = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        XCTAssertNil(try XCTUnwrap(reloaded.allConnections.first).securityKeyID)
+    }
+
+    @MainActor func testInstallUpdatesOnlyVerifiedEligibleConnectionsAndKeepsEdits() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        let key = try fixtureIdentity(in: directory)
+        let other = try fixtureIdentity(in: directory, name: "PIV-9a-other.pub")
+        let keys = [key, other]
+        var hosts = ["off", "missing", "valid", "failed", "cancelled", "edited", "deleted", "switched"].map {
+            SavedConnection(name: "", host: $0, user: "me")
+        }
+        hosts[1].securityKeyID = "PIV-9c-gone.pub"
+        hosts[2].securityKeyID = other.id
+        for host in hosts { store.add(host) }
+        let targets = try hosts.map { try InstallTarget(connection: $0, jump: nil, identities: keys) }
+        let updates = hosts.map { ConnectionKeyUpdate($0, jump: nil) }
+        let model = SecurityKeysModel(provider: FakeProvider([]), availability: { _ in [] })
+        model.installBatch(targets, primary: key, updates: Dictionary(uniqueKeysWithValues: updates.enumerated().map { ($0, $1) }),
+                           store: store, library: { keys }) { target, progress in
+            var latest = try XCTUnwrap(hosts.first { $0.host == target.host })
+            switch target.host {
+            case "off": latest.name = "Renamed"; store.update(latest)
+            case "failed": progress("Added"); throw KeyFailure("Denied")
+            case "cancelled": throw CancellationError()
+            case "edited": latest.port = 2222; store.update(latest)
+            case "deleted": store.removeFromAllWorkspaces(latest)
+            case "switched": latest.securityKeyID = other.id; store.update(latest)
+            default: break
+            }
+            progress("Verified")
+        }
+        while model.busy { try await Task.sleep(nanoseconds: 1_000_000) }
+        let reloaded = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        XCTAssertEqual(reloaded.allConnections.map(\.securityKeyID), [key.id, key.id, other.id, nil, nil, nil, other.id])
+        XCTAssertEqual(reloaded.connection(id: hosts[0].id)?.name, "Renamed")
+        XCTAssertEqual(reloaded.connection(id: hosts[5].id)?.port, 2222)
+        XCTAssertNil(reloaded.connection(id: hosts[6].id))
+        XCTAssertEqual(model.results.filter { $0.contains("Connection now uses") }.count, 2)
+        XCTAssertEqual(model.connections, reloaded.allConnections)
+    }
+
+    @MainActor func testInstallOptOutAndBatchCancellation() async throws {
+        XCTAssertNil(ConnectionKeyUpdate.checkbox(count: 0))
+        XCTAssertEqual(ConnectionKeyUpdate.checkbox(count: 1)?.state, .on)
+        XCTAssertTrue(ConnectionKeyUpdate.checkbox(count: 2)?.title.contains("connections") == true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        let key = try fixtureIdentity(in: directory)
+        let host = SavedConnection(name: "", host: "one", user: "me")
+        store.add(host)
+        let target = try InstallTarget(connection: host, jump: nil, identities: [key])
+        let model = SecurityKeysModel(provider: FakeProvider([]), availability: { _ in [] })
+        model.installBatch([target], primary: key, updates: [:], store: store, library: { [key] }) { _, progress in
+            progress("Verified")
+        }
+        while model.busy { try await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertEqual(store.allConnections, [host])
+        let second = try InstallTarget(address: "me@two")
+        model.installBatch([target, second], primary: key, updates: [0: ConnectionKeyUpdate(host, jump: nil)],
+                           store: store, library: { [key] }) { server, progress in
+            if server.host == "two" { model.cancel() } else { progress("Verified") }
+        }
+        while model.busy { try await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertEqual(store.allConnections, [host])
+    }
+
+    func testConnectionUpdateRejectsChangedLoginOrJump() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        var jump = SavedConnection(name: "", host: "jump", user: "me")
+        let host = SavedConnection(name: "", host: "host", user: "me", jumphostConnectionID: jump.id)
+        store.add(jump)
+        store.add(host)
+        let update = ConnectionKeyUpdate(host, jump: jump)
+        XCTAssertTrue(update.matches(store, keys: []))
+        let edits: [(inout SavedConnection) -> Void] = [
+            { $0.host = "other" }, { $0.user = "other" }, { $0.port = 2222 }, { $0.credentialID = UUID() },
+            { $0.jumphostConnectionID = nil }, { $0.jumpUser = "other" }, { $0.jumpHost = "other" }, { $0.jumpPort = 2222 }
+        ]
+        for edit in edits {
+            var changed = host
+            edit(&changed)
+            store.update(changed)
+            XCTAssertFalse(update.matches(store, keys: []))
+        }
+        store.update(host)
+        jump.host = "replacement"
+        store.update(jump)
+        XCTAssertFalse(update.matches(store, keys: []))
+    }
+}

@@ -368,18 +368,21 @@ final class ConnectionsSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
         switch item.row {
         case .folder(let folder):
+            cell.toolTip = nil
             cell.imageView?.image = NSImage(systemSymbolName: "folder",
                                             accessibilityDescription: nil)
             cell.imageView?.contentTintColor = .secondaryLabelColor
             cell.textField?.stringValue = folder.name.isEmpty ? "Untitled" : folder.name
             cell.textField?.font = .systemFont(ofSize: 12, weight: .medium)
         case .connection(let connection):
+            cell.toolTip = connection.securityKeySummary
             let running = tunnels.isRunning(connection.id)
             if running {
                 cell.imageView?.image = NSImage(systemSymbolName: "network", accessibilityDescription: "Tunnel process running")
                 cell.imageView?.contentTintColor = .systemGreen
             } else {
-                cell.imageView?.image = connection.tabColor?.swatch ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+                let icon = connection.securityKeyID == nil ? "terminal" : "key.fill"
+                cell.imageView?.image = connection.tabColor?.swatch ?? NSImage(systemSymbolName: icon, accessibilityDescription: nil)
                 cell.imageView?.contentTintColor = connection.tabColor == nil ? .secondaryLabelColor : nil
             }
             cell.textField?.stringValue = (running ? "Tunnel · " : "") + connection.displayName

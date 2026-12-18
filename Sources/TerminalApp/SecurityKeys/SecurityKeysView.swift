@@ -68,6 +68,9 @@ struct SecurityKeysView: View {
         .overlay(alignment: .bottomTrailing) {
             if model.busy { Button("Cancel") { model.cancel() }.padding() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: ConnectionStore.changedNotification)) { _ in
+            model.connections = ConnectionStore.shared.allConnections
+        }
         .sheet(item: $prompt) { item in KeyPromptSheet(prompt: item, model: model) }
     }
 
