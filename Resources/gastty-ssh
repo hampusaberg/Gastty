@@ -23,12 +23,12 @@ fi
 
 if [[ $1 == ended ]]; then
     if [[ $2 == 255 && -t 1 && ( -t 0 || ${3-} == detached ) ]] &&
-        read -r group foreground < <(/bin/ps -o pgid=,tpgid= -p "$$") && [[ $group == "$foreground" ]]; then
-        abort=$'\030\033[0$}\033]8;;\a'
+        read -r group foreground <<< "$(/bin/ps -o pgid=,tpgid= -p "$$")" && [[ $group && $group == "$foreground" ]]; then
+        abort=$'\030\033[0$}'
         keyboard=$'\033[<99u\033[>4;0m'
         screen=$'\0337\033[?69l\033[r\0338\033[?1049l'
         input=$'\033[?1;5;9;67;1000;1002;1003;1004;1005;1006;1015;1016;2004;2026;2031;2033;2048;5522l\033>'
-        display=$'\033[?7;25h\033[2;4;20l\033[0m\033(B\017\033[0 q\033]9;4;0\a'
+        display=$'\033[?7;25h\033[2;4;20l\033[0m\033(B\017\033[0 q\033]8;;\a\033]9;4;0\a'
         printf '%s' "$abort$keyboard$screen$keyboard$input$display"
     fi
     exit "$2"

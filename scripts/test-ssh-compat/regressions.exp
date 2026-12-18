@@ -113,8 +113,18 @@ spawn /bin/zsh -fic {
 check_exit 0
 puts "PASS zsh used system ssh without launcher"
 
+set env(POSIXLY_CORRECT) 1
+spawn /bin/bash $launcher shell debian exit 7
+check_exit 7
+spawn /bin/bash $launcher ended 255
+check_exit 255
+unset env(POSIXLY_CORRECT)
+puts "PASS launcher in POSIX mode"
+
 set dropped {printf "\033[?1003h\033[?1006hREADY"; read answer; kill -KILL $PPID; sleep 5}
 set exited {printf "\033[?1003h\033[?1006hREADY"; read answer; exit 7}
+set piped [string map {"read answer" "read answer; sleep 1"} $dropped]
+set verify {code=$?; [[ $output == *READY* && $output != *1049l* ]] && exit $code; exit 1}
 foreach {shell flags start} {
     /bin/bash {--noprofile --norc -ic} {source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"}
     /bin/zsh {-fic} {source "$GHOSTTY_RESOURCES_DIR/shell-integration/zsh/ghostty-integration"; _ghostty_deferred_init}
@@ -123,8 +133,8 @@ foreach {shell flags start} {
         "ssh -t debian '$dropped'" 255 1 \
         "ssh -t debian '$exited'" 7 0 \
         "ssh -tt debian '$dropped' | cat" 0 0 \
-        "ssh -tt debian '$dropped' > \"\$HOME/dropped\"" 255 0 \
-        "output=\$(ssh -tt debian '$dropped')" 255 0 \
+        "ssh -tt debian '$piped' > \"\$HOME/dropped\"; code=\$?; output=\$(cat \"\$HOME/dropped\"); (exit \$code); $verify" 255 0 \
+        "output=\$(ssh -tt debian '$piped'); $verify" 255 0 \
         "(ssh -tt debian '[string map {{read answer} {sleep 1}} $dropped]' & wait \$!)" 255 0 \
     ] {
         spawn {*}[list $shell {*}$flags "$start\n$command"]
