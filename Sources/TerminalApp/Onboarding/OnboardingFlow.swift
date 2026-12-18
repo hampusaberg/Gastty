@@ -35,7 +35,10 @@ final class OnboardingFlow {
             if let draftTheme, draftTheme.key == themeKey { return draftTheme.name }
             return store.settings[keyPath: themeKey]
         }
-        set { draftTheme = newValue == store.settings[keyPath: themeKey] ? nil : (themeKey, newValue) }
+        set {
+            guard !newValue.isEmpty || themeKey == \.theme else { return }
+            draftTheme = newValue == store.settings[keyPath: themeKey] ? nil : (themeKey, newValue)
+        }
     }
 
     var opacity: Double {

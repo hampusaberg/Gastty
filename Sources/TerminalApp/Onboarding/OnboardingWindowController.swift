@@ -603,7 +603,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     func chooseTheme(_ name: String) {
         flow.theme = name
-        themeTiles.forEach { $0.refreshSelection(selectedName: name) }
+        themeTiles.forEach { $0.refreshSelection(selectedName: flow.theme) }
         refreshCustomThemeLabel()
         refreshBackdrop()
     }

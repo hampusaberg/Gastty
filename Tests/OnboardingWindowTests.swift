@@ -274,6 +274,8 @@ final class OnboardingWindowTests: XCTestCase {
         flow.store.update { $0.matchesSystemAppearance = true }
         XCTAssertEqual(flow.theme, "TokyoNight Day")
         XCTAssertTrue(views(NSTextField.self, in: root).contains { $0.stringValue.hasSuffix("Choose your light theme.") })
+        tour.chooseTheme("")
+        XCTAssertEqual(flow.theme, "TokyoNight Day")
         tour.chooseTheme("Dracula")
         var expected = flow.store.settings
         expected.lightTheme = "Dracula"
