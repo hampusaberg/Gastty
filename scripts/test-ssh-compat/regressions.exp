@@ -113,33 +113,43 @@ spawn /bin/zsh -fic {
 check_exit 0
 puts "PASS zsh used system ssh without launcher"
 
-foreach {shell start} {
-    /bin/bash {source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"}
-    /bin/zsh {source "$GHOSTTY_RESOURCES_DIR/shell-integration/zsh/ghostty-integration"; _ghostty_deferred_init}
+set dropped {printf "\033[?1003h\033[?1006hREADY"; read answer; kill -KILL $PPID; sleep 5}
+set exited {printf "\033[?1003h\033[?1006hREADY"; read answer; exit 7}
+foreach {shell flags start} {
+    /bin/bash {--noprofile --norc -ic} {source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"}
+    /bin/zsh {-fic} {source "$GHOSTTY_RESOURCES_DIR/shell-integration/zsh/ghostty-integration"; _ghostty_deferred_init}
 } {
-    set flags [expr {$shell eq "/bin/zsh" ? "-fic" : "-ic"}]
-    foreach {remote status resets} {
-        {printf "\033[?1003h\033[?1006hREADY"; sleep 1; kill -KILL $PPID; sleep 5} 255 1
-        {printf "\033[?1003h\033[?1006hREADY"; exit 7} 7 0
-    } {
-        spawn $shell $flags "$start\nssh -t debian '$remote'"
+    foreach {command status resets} [list \
+        "ssh -t debian '$dropped'" 255 1 \
+        "ssh -t debian '$exited'" 7 0 \
+        "ssh -tt debian '$dropped' | cat" 0 0 \
+        "ssh -tt debian '$dropped' > \"\$HOME/dropped\"" 255 0 \
+        "output=\$(ssh -tt debian '$dropped')" 255 0 \
+        "(ssh -tt debian '[string map {{read answer} {sleep 1}} $dropped]' & wait \$!)" 255 0 \
+    ] {
+        spawn {*}[list $shell {*}$flags "$start\n$command"]
         set reset 0
-        expect {
-            -exact "READY" {}
-            timeout {error "$shell never reached the server"}
-            eof {error "$shell ended before the server answered"}
+        if {[string match "*read answer*" $command]} {
+            if {[string match "ssh -t debian*" $command] || [string match "*| cat" $command]} {
+                expect {
+                    -exact "READY" {}
+                    timeout {error "$shell never reached the server: $command"}
+                    eof {error "$shell ended early: $command"}
+                }
+            }
+            send -- "\r"
         }
         expect {
-            -exact "\033\[?1049l" {set reset 1; exp_continue}
-            timeout {error "$shell did not return"}
+            -re {\033\[\?1049l.*\033\[\?1;[0-9;]*1003;[0-9;]*1006;[0-9;]*l} {set reset 1; exp_continue}
+            timeout {error "$shell did not return: $command"}
             eof {}
         }
         set result [wait]
-        if {[lindex $result 3] != $status || $reset != $resets} {
-            error "$shell expected exit $status and reset $resets, got $result and reset $reset"
+        if {[lindex $result 2] != 0 || [lindex $result 3] != $status || [llength $result] > 4 || $reset != $resets} {
+            error "expected exit $status and reset $resets, got $result and reset $reset: $shell $command"
         }
     }
-    puts "PASS [file tail $shell] reset the terminal only after a dropped connection"
+    puts "PASS [file tail $shell] reset the terminal only after a dropped interactive connection"
 }
 
 # A disconnected helper must reject a negative or ambiguous TTY confirmation.

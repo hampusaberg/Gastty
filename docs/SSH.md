@@ -66,7 +66,7 @@ Gastty writes new public references with mode 0600. Migration preserves read-onl
 
 ## Dropped connections
 
-When a connection drops while a remote program is running, that program cannot turn off the terminal modes it enabled. If you typed `ssh` in a local shell with Gastty's shell integration, Gastty turns off mouse reporting, the alternate screen and other leftover modes before the prompt returns. Background jobs such as `ssh -N host &` are left alone. For other programs, choose **View → Reset Terminal**.
+When a connection drops while a remote program is running, that program cannot turn off the terminal modes it enabled. If you typed `ssh` in a local shell with Gastty's shell integration, Gastty turns off mouse reporting, the alternate screen and other leftover modes before the prompt returns. Background jobs such as `ssh -N host &` and commands with piped or redirected output are left alone. The cleanup does not run if your shell defines its own `ssh` function, or after you suspend `ssh` with `~^Z` and resume it. In those cases, and for other programs, choose **View → Reset Terminal**.
 
 ## Dropping files
 

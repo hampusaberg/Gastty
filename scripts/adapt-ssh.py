@@ -79,7 +79,7 @@ adapt("nushell/vendor/autoload/ghostty.nu",
 let launcher = $resources | path join ".." "gastty-ssh"
 if ($resources | is-not-empty) and ($launcher | path exists) {
   try { ^/bin/bash $launcher shell ...$args } catch {|error|
-    if $env.LAST_EXIT_CODE == 255 { ^/bin/bash $launcher ended 255 } else { $error.raw }
+    if $error.exit_code? == 255 { ^/bin/bash $launcher ended 255 detached } else { $error.raw }
   }
 } else {
   ^ssh ...$args
