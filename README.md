@@ -54,7 +54,9 @@ Press **⇧⌘P** to search commands, tabs, windows, saved connections, snippets
 
 ### Quick Terminal
 
-With Gastty running, press <kbd>⌃</kbd> + <kbd>&#96;</kbd> (Control + backtick) from another app to open a terminal below the menu bar. Press it again to hide the panel and keep the shell running. Drag the bottom edge to adjust its height. The [Quick Terminal guide](docs/COMMAND-PALETTE.md#quick-terminal) covers focus, Spaces and shortcut settings.
+With Gastty running, press **Control + backtick** (the key left of **1** on a US keyboard) to open a terminal below the menu bar from any app. On many European ISO keyboards, press **Control + <** using the key next to left Shift. **Settings → Keyboard** shows the symbol for your current layout.
+
+Press the shortcut again to hide the panel and keep the shell running. Drag either side to adjust the width or the bottom edge to adjust the height. The [Quick Terminal guide](docs/COMMAND-PALETTE.md#quick-terminal) covers focus, Spaces and shortcut settings.
 
 ![Quick Terminal with two panes and a resize handle at the bottom](docs/images/quick-terminal.webp)
 
@@ -110,7 +112,7 @@ Change these [defaults](Sources/TerminalApp/Settings/ShortcutRegistry.swift) in 
 | Action | Shortcut |
 | --- | --- |
 | Command Palette | ⇧⌘P |
-| Quick Terminal | <kbd>⌃</kbd> + <kbd>&#96;</kbd> |
+| [Quick Terminal](#quick-terminal) | <kbd>⌃</kbd> + <kbd>&#96;</kbd> (US) or <kbd>⌃</kbd> + <kbd>&lt;</kbd> (many European ISO keyboards) |
 | New window / tab | ⌘N / ⌘T |
 | Close pane, tab or window | ⌘W |
 | Switch between top tabs and sidebar | ⌥⌘S |
