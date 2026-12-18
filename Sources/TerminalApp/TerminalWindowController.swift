@@ -116,12 +116,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         syncAfterOrdering()
     }
 
-    func openConnection(_ connection: SavedConnection, replacing host: SurfaceHostView? = nil, inSplit: Bool = false) {
-        let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
-        guard connection.canLaunch(with: credential, in: window) else { return }
+    func openConnection(_ connection: SavedConnection, replacing host: SurfaceHostView? = nil, inSplit: Bool = false,
+                        withoutYubiKey: Bool = false) {
         do {
-            let launch = try SSHLaunch(connection, credential: credential)
-            let prompts = CredentialStore.promptSession(for: connection, window: window)
+            let login = try SSHLogin(connection, withoutYubiKey: withoutYubiKey)
+            let launch = try SSHLaunch(login)
+            let prompts = CredentialStore.promptSession(for: login.connection, window: window, lookup: { _ in login.jump })
             if let host, let session = tabBar.activeSession, host.session === session,
                let node = session.rootNode.nodeContaining(host), host.disconnected {
                 session.broadcasting = false
@@ -276,8 +276,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     private func updateWindowLayout() {
         guard let window, !window.isMiniaturized, lastLayout == nil || window.occlusionState.contains(.visible) else { return }
-        let layout = TerminalLayout(size: root.bounds.size, preference: preference, collapsed: railCollapsed,
+        var layout = TerminalLayout(size: root.bounds.size, preference: preference, collapsed: railCollapsed,
                                     density: rowDensity, connections: isSidebarVisible, header: terminalHeader != nil)
+        if let terminalHeader { layout.headerHeight = terminalHeader.height(for: layout.terminal.width) }
         guard layout != lastLayout else { return }
         lastLayout = layout
         let width = root.bounds.width
@@ -340,7 +341,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         tintNavigation()
         window.effectiveAppearance.performAsCurrentDrawingAppearance { tintSeparators() }
         let terminal = layout.terminal
-        terminalHeader?.frame = NSRect(x: terminal.minX, y: terminal.maxY, width: terminal.width, height: 30)
+        terminalHeader?.frame = NSRect(x: terminal.minX, y: terminal.maxY, width: terminal.width, height: layout.headerHeight)
         if surfaceContainer.frame != terminal { surfaceContainer.frame = terminal }
         positionSearchBar()
     }

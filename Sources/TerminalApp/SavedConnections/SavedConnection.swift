@@ -21,6 +21,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     var jumphostConnectionID: UUID?
     var credentialID: UUID?
     var securityKeyID: String?
+    var allowYubiKeyFallback = true
 
     enum Compatibility: String, Codable, CaseIterable {
         case auto, xterm, install
@@ -46,6 +47,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         guard id == original.id else { return false }
         var current = self
         current.securityKeyID = original.securityKeyID
+        current.allowYubiKeyFallback = original.allowYubiKeyFallback
         return current == original
     }
 
@@ -220,14 +222,17 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         return spec
     }
 
-    func launchIssue(with credential: SavedCredential?,
-                     lookup: (UUID) -> SavedConnection? = Self.savedJump) -> String? {
-        let target = applying(credential)
+    var destinationIssue: String? {
         guard SSHFields.validName(host) else {
             return "Enter a host without whitespace or a leading dash."
         }
         guard (1...65535).contains(port) else { return "Use a port between 1 and 65535." }
-        if let issue = SSHFields.accountIssue(user: target.user, identityFile: target.identityFile) { return issue }
+        return SSHFields.accountIssue(user: user, identityFile: identityFile)
+    }
+
+    func launchIssue(with credential: SavedCredential?,
+                     lookup: (UUID) -> SavedConnection? = Self.savedJump) -> String? {
+        if let issue = applying(credential).destinationIssue { return issue }
         let jump = jumphostConnectionID.flatMap(lookup)
         do {
             _ = try PortForward.arguments(forwards)

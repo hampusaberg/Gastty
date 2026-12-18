@@ -3,6 +3,14 @@ import GhosttyKit
 
 extension SurfaceHostView {
     override func keyDown(with event: NSEvent) {
+        if disconnected, event.specialKey == .tab || event.specialKey == .backTab {
+            if event.modifierFlags.contains(.shift) {
+                window?.selectPreviousKeyView(self)
+            } else {
+                window?.selectNextKeyView(self)
+            }
+            return
+        }
         forwardKey(event: event, action: event.ghosttyKeyDownAction)
     }
 

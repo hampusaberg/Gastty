@@ -168,7 +168,7 @@ struct TerminalLayout: Equatable {
     let collapsed: Bool
     let density: SidebarRowDensity
     let connections: Bool
-    let header: Bool
+    var headerHeight: CGFloat
 
     init(size: CGSize, preference: LayoutPreference, collapsed: Bool, density: SidebarRowDensity, connections: Bool, header: Bool) {
         self.size = size
@@ -176,7 +176,7 @@ struct TerminalLayout: Equatable {
         self.collapsed = self.preference == .sidebar && collapsed
         self.density = density
         self.connections = connections
-        self.header = header
+        headerHeight = header ? 30 : 0
     }
 
     var expanded: Bool { preference == .sidebar && !collapsed }
@@ -197,6 +197,6 @@ struct TerminalLayout: Equatable {
     }
     var terminal: CGRect {
         CGRect(x: leadingInset, y: 0, width: size.width - leadingInset,
-               height: size.height - topInset - (header ? 30 : 0))
+               height: size.height - topInset - headerHeight)
     }
 }

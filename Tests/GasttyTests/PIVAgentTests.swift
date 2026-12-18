@@ -458,3 +458,174 @@ extension PIVAgentTests {
         XCTAssertEqual(states, ["Added", "Verified"])
     }
 }
+
+extension PIVAgentTests {
+    private var loginIdentity: KeyIdentity {
+        KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9a-fixture.pub"), key: agent.key)
+    }
+
+    func testFallbackArgumentsPerHopAndPromptAccounts() throws {
+        let identity = loginIdentity
+        let credential = SavedCredential(name: "", user: "alex", identityFile: "/keys/credential")
+        let hostOptions = ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3", "-p", "2200"]
+        let keyOptions = ["-o", "PKCS11Provider=/usr/lib/ssh-keychain.dylib", "-i", identity.file,
+                          "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]
+        let keyRoute = ["-o", "ProxyCommand=" + KeyTools.command(["/usr/bin/ssh"] + keyOptions + ["-p", "2222"])
+                        + " -W '[%h]:%p' -- 'sam@gate.invalid'"]
+        for destinationKey in [true, false] {
+            for jumpKey in [true, false] {
+                let hop = SavedConnection(name: "", host: "gate.invalid", user: "sam", port: 2222,
+                                          securityKeyID: jumpKey ? identity.id : nil)
+                let host = SavedConnection(name: "", host: "dest.invalid", user: "ignored", port: 2200,
+                                           identityFile: "/keys/host", jumphostConnectionID: hop.id,
+                                           credentialID: credential.id, securityKeyID: destinationKey ? identity.id : nil)
+                for presence in [YubiKeyPresence.absent, .present, .unknown] {
+                    var checks = 0
+                    let login = try SSHLogin(host, jump: hop, credential: credential, identities: [identity]) {
+                        checks += 1
+                        return presence
+                    }
+                    let keyed = destinationKey && presence != .absent
+                    let keyedHop = jumpKey && presence != .absent
+                    XCTAssertEqual(checks, destinationKey || jumpKey ? 1 : 0)
+                    let expected = SavedConnection.Transport(binary: keyed ? "/usr/bin/ssh" : nil,
+                        options: keyed ? keyOptions + hostOptions : hostOptions + ["-i", "/keys/credential"],
+                        route: keyedHop ? keyRoute : ["-J", "sam@gate.invalid:2222"], destination: "alex@dest.invalid")
+                    XCTAssertEqual(login.transport, expected)
+                    XCTAssertEqual(login.transport.forUpload(), expected)
+                    XCTAssertEqual(login.notice != nil, checks == 1 && presence == .absent)
+                    let prompts = CredentialStore.promptRoute(for: login.connection, jump: login.jump, account: { _ in "alex" })
+                    XCTAssertEqual(prompts.hopCount, 2)
+                    XCTAssertEqual(prompts.accounts, keyed || keyedHop ? [:] : ["alex@dest.invalid": credential.id])
+                }
+            }
+        }
+    }
+
+    func testIndependentOptOutAndOneTimeOverride() throws {
+        let identity = loginIdentity
+        let keepalive = ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3"]
+        for destinationOptOut in [true, false] {
+            var hop = SavedConnection(name: "", host: "gate.invalid", user: "sam", identityFile: "/keys/jump", securityKeyID: identity.id)
+            var host = SavedConnection(name: "", host: "dest.invalid", user: "alex", jumphostConnectionID: hop.id, securityKeyID: identity.id)
+            host.allowYubiKeyFallback = !destinationOptOut
+            hop.allowYubiKeyFallback = destinationOptOut
+            let login = try SSHLogin(host, jump: hop, credential: nil, identities: [identity]) { .absent }
+            XCTAssertEqual(login.connection.securityKeyID != nil, destinationOptOut)
+            XCTAssertEqual(login.jump?.securityKeyID != nil, !destinationOptOut)
+            XCTAssertTrue(login.notice?.contains(destinationOptOut ? "jump host" : "destination") == true)
+            XCTAssertTrue(login.offersNormalLogin(status: 255, hint: nil, output: "Permission denied (publickey)."))
+            let manual = try SSHLogin(host, jump: hop, credential: nil, identities: [identity], withoutYubiKey: true) {
+                XCTFail()
+                return .present
+            }
+            let route = "ProxyCommand='/usr/bin/ssh' '-o' 'IdentitiesOnly=yes' '-i' '/keys/jump' -W '[%h]:%p' -- 'sam@gate.invalid'"
+            XCTAssertEqual(manual.transport, .init(binary: nil, options: keepalive, route: ["-o", route], destination: "alex@dest.invalid"))
+            XCTAssertFalse(manual.offersNormalLogin(status: 255, hint: nil, output: "Permission denied (publickey)."))
+            XCTAssertEqual(try SSHLogin(host, jump: hop, credential: nil, identities: [identity]) { .present }.connection, host)
+        }
+    }
+
+    func testFallbackThenReconnectAndOptOutForBothProviders() throws {
+        for name in ["PIV-9a-test.pub", "YKCS11-9c-test.pub"] {
+            var identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent(name), key: agent.key)
+            var host = SavedConnection(name: "", host: "dest.invalid", user: "alex", identityFile: "/keys/normal", securityKeyID: identity.id)
+            let normal = SavedConnection.Transport(binary: nil, options: ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3",
+                                                                         "-i", "/keys/normal"], route: [], destination: "alex@dest.invalid")
+            for never in [false, true] {
+                identity.pinNever = never
+                let absent = try SSHLogin(host, jump: nil, credential: nil, identities: [identity]) { .absent }
+                XCTAssertEqual(absent.transport, normal)
+                XCTAssertTrue(try absent.command(statusFile: "test").contains("YubiKey not plugged in. Using your normal SSH login."))
+                XCTAssertFalse(absent.offersNormalLogin(status: 255, hint: nil, output: "Permission denied (publickey)."))
+            }
+            for presence in [YubiKeyPresence.present, .unknown, .absent] {
+                host.allowYubiKeyFallback = presence != .absent
+                let retry = try SSHLogin(host, jump: nil, credential: nil, identities: [identity]) {
+                    XCTAssertTrue(host.allowYubiKeyFallback)
+                    return presence
+                }
+                XCTAssertNil(retry.notice)
+                let listener = try XCTUnwrap(retry.transport.agents.first)
+                XCTAssertEqual(retry.transport.options, isolatedOptions(identity, listener) + Array(normal.options.prefix(4)))
+                XCTAssertEqual(retry.transport.forUpload().agents.first?.key, identity.key)
+                XCTAssertEqual(host.securityKeyID, identity.id)
+                XCTAssertTrue(retry.offersNormalLogin(status: 255, hint: .changed, output: ""))
+            }
+        }
+    }
+
+    func testAuthenticationFailureButtonAndJumpOnly() throws {
+        let key = loginIdentity
+        let hop = SavedConnection(name: "", host: "gate.invalid", user: "sam", securityKeyID: key.id)
+        let host = SavedConnection(name: "", host: "dest.invalid", user: "alex", jumphostConnectionID: hop.id)
+        let login = try SSHLogin(host, jump: hop, credential: nil, identities: [key]) { .present }
+        let denied = "sam@gate.invalid: Permission denied (publickey)."
+        let jump = denied + "\nkex_exchange_identification: Connection closed by remote host\nConnection closed by UNKNOWN port 65535"
+        for text in [denied, jump, "C_Login failed: 164", "C_Login failed: 160", "sign_and_send_pubkey: signing failed for RSA"] {
+            XCTAssertTrue(login.offersNormalLogin(status: 255, hint: nil, output: text + String(repeating: "\n     ", count: 1000)))
+            XCTAssertFalse(login.offersNormalLogin(status: 1, hint: nil, output: text))
+        }
+        for tail in ["Connection to dest.invalid closed.", "Broken pipe", "Host key verification failed.", "Connection refused"] {
+            XCTAssertFalse(login.offersNormalLogin(status: 255, hint: nil, output: denied + "\n" + tail))
+        }
+        for hint in [KeyInstaller.PIVFailure.blocked, .rejected, .touch, .changed, .unavailable] {
+            XCTAssertTrue(login.offersNormalLogin(status: 255, hint: hint, output: ""))
+        }
+    }
+
+    @MainActor func testFailedVerificationDoesNotTryNormalLogin() async throws {
+        var key = loginIdentity
+        key.pinNever = true
+        let host = SavedConnection(name: "", host: "dest.invalid", user: "alex", identityFile: "/keys/normal", securityKeyID: key.id)
+        let login = try SSHLogin(host, jump: nil, credential: nil, identities: [key]) { .absent }
+        XCTAssertFalse(login.usesSecurityKey)
+        let target = try InstallTarget(connection: host, jump: nil, identities: [key], account: { _ in nil })
+        var calls = 0
+        do {
+            try await KeyInstaller.session(target: target, primary: key, backup: nil, execute: { args, input, agents in
+                calls += 1
+                XCTAssertFalse(args.contains("/keys/normal"))
+                let agent = try XCTUnwrap(agents.first)
+                XCTAssertEqual(agent.key, key.key)
+                XCTAssertTrue(args.contains("IdentityAgent=" + agent.path))
+                if !input.isEmpty { return KeyToolResult(status: 0, output: "gastty-added", error: "") }
+                XCTAssertTrue(args.contains("PreferredAuthentications=publickey"))
+                XCTAssertTrue(args.contains("PasswordAuthentication=no"))
+                return KeyToolResult(status: 255, output: "", error: "Permission denied (publickey).")
+            }, progress: { XCTAssertEqual($0, "Added") })
+            XCTFail()
+        } catch { XCTAssertTrue(error.localizedDescription.contains("Keep your existing login.")) }
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testFIDOHandleDoesNotAssumeYubicoHardware() throws {
+        let type = "sk-ssh-ed25519@openssh.com"
+        let blob = SSHWire.field(Data(type.utf8)) + Data(repeating: 1, count: 36)
+        let key = try XCTUnwrap(SSHPublicKey(type + " " + blob.base64EncodedString()))
+        let identity = KeyIdentity(url: try scratch().appendingPathComponent("id_ed25519_sk.pub"), key: key)
+        let host = SavedConnection(name: "", host: "dest.invalid", user: "alex", securityKeyID: identity.id)
+        XCTAssertThrowsError(try SSHLogin(host, jump: nil, credential: nil, identities: [identity]) {
+            XCTFail()
+            return .absent
+        })
+        let manual = try SSHLogin(host, jump: nil, credential: nil, identities: [identity], withoutYubiKey: true) {
+            XCTFail()
+            return .present
+        }
+        XCTAssertFalse(manual.usesSecurityKey)
+    }
+
+    func testLegacyAndExplicitFallbackPreference() throws {
+        let legacy = #"{"id":"00000000-0000-0000-0000-000000000001","host":"gate","name":"","user":"sam","port":22,"securityKeyID":"key"}"#
+        var host = try JSONDecoder().decode(SavedConnection.self, from: Data(legacy.utf8))
+        XCTAssertTrue(host.allowYubiKeyFallback)
+        let running = host
+        for enabled in [false, true] {
+            host.allowYubiKeyFallback = enabled
+            let data = try JSONEncoder().encode(host)
+            XCTAssertEqual(try JSONDecoder().decode(SavedConnection.self, from: data), host)
+            XCTAssertTrue(host.matchesOpenTunnel(running))
+        }
+    }
+}

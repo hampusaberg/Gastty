@@ -441,22 +441,6 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
     }
 }
 
-extension SavedConnection {
-    @MainActor
-    func canLaunch(with credential: SavedCredential?, in window: NSWindow?) -> Bool {
-        guard let issue = launchIssue(with: credential) else { return true }
-        let alert = NSAlert()
-        alert.messageText = "Check your saved SSH connection"
-        alert.informativeText = issue
-        if let window {
-            alert.beginSheetModal(for: window)
-        } else {
-            alert.runModal()
-        }
-        return false
-    }
-}
-
 @MainActor
 final class ConnectionEditor: NSObject {
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
@@ -465,6 +449,8 @@ final class ConnectionEditor: NSObject {
     private let hostField = NSTextField()
     private let portField = NSTextField()
     private let identityField = NSTextField()
+    private let fallback = NSButton(checkboxWithTitle: "Use normal SSH login if the YubiKey isn’t plugged in",
+                                    target: nil, action: nil)
     private let securityKeyPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let folderPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let jumphostCheckbox = NSButton(checkboxWithTitle: "Use jumphost",
@@ -525,6 +511,10 @@ final class ConnectionEditor: NSObject {
         Self.row(stack, label: "Port", field: portField, value: String(existing?.port ?? 22))
         Self.row(stack, label: "Identity file", field: identityField, value: existing?.identityFile ?? "")
         savedKeyID = existing.flatMap { ConnectionStore.shared.connection(id: $0.id) }?.securityKeyID
+        fallback.state = existing?.allowYubiKeyFallback == false ? .off : .on
+        fallback.controlSize = .small
+        securityKeyPicker.target = self
+        securityKeyPicker.action = #selector(updateFallback)
         configureSecurityKeyPicker(savedKeyID)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshSecurityKey),
                                                name: ConnectionStore.changedNotification, object: nil)
@@ -532,6 +522,7 @@ final class ConnectionEditor: NSObject {
                                                name: KeyIdentity.libraryChanged, object: nil)
         securityKeyPicker.toolTip = "Replaces the identity file and password. SSH config aliases are supported."
         Self.popupRow(stack, label: "Use YubiKey", popup: securityKeyPicker)
+        stack.addArrangedSubview(fallback)
         configureCredentialPicker(currentID: existing?.credentialID)
         Self.popupRow(stack, label: "Credential", popup: credentialPicker)
         for mode in SavedConnection.Compatibility.allCases {
@@ -598,7 +589,9 @@ final class ConnectionEditor: NSObject {
         errorLabel.widthAnchor.constraint(equalToConstant: 360).isActive = true
         errorLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
         stack.addArrangedSubview(errorLabel)
+        fallback.isHidden = false
         stack.frame = NSRect(x: 0, y: 0, width: 380, height: stack.fittingSize.height)
+        updateFallback()
         applyJumphostVisibility()
         alert.accessoryView = stack
 
@@ -621,6 +614,7 @@ final class ConnectionEditor: NSObject {
         connection.tabColor = colorPicker.selectedItem?.representedObject as? TabColor
         connection.compatibility = compatibilityPicker.selectedItem?.representedObject as? SavedConnection.Compatibility
         connection.securityKeyID = securityKeyPicker.selectedItem?.representedObject as? String
+        connection.allowYubiKeyFallback = fallback.state == .on
         connection.credentialID = credentialPicker.selectedItem?.representedObject as? UUID
         let folderID = folderPopup.selectedItem?.representedObject as? UUID
         connection.isJumphost = isJumphostCheckbox.state == .on
@@ -772,6 +766,7 @@ final class ConnectionEditor: NSObject {
     }
 
     private var savedKeyID: String?
+    private var pivKeys = Set<String>()
 
     @objc private func refreshSecurityKey(_ note: Notification) {
         let current = existing.flatMap { ConnectionStore.shared.connection(id: $0.id) }?.securityKeyID
@@ -786,7 +781,13 @@ final class ConnectionEditor: NSObject {
         }
     }
 
+    @objc private func updateFallback() {
+        fallback.isHidden = !pivKeys.contains(securityKeyPicker.selectedItem?.representedObject as? String ?? "")
+    }
+
     private func configureSecurityKeyPicker(_ id: String?, keys: [KeyIdentity] = KeyIdentity.load()) {
+        defer { updateFallback() }
+        pivKeys = Set(keys.filter { $0.pivSlot != nil }.map(\.id))
         securityKeyPicker.removeAllItems()
         securityKeyPicker.addItem(withTitle: "Off")
         for identity in keys {
