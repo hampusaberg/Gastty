@@ -581,6 +581,10 @@ extension GhosttyRuntime {
         }
         ghostty_app_update_config(app, config)
         applyInputSettings(config)
+        if previewingOpacity {
+            previewingOpacity = false
+            beginOpacityPreview()
+        }
         return true
     }
 

@@ -12,7 +12,11 @@ To switch later, use **View → Use Tab Sidebar** (⌥⌘S) or **Settings → Ap
 
 ## Choose a look
 
-Pick a theme tile or open **Browse all themes…** to search. Set the background opacity and blur. First launch suggests 20% opacity and Light blur. Reopening starts from your saved choices. With **Match system appearance** on, the tour edits only the light or dark theme indicated on the appearance page. A theme in your [Ghostty config](APPEARANCE.md#themes-and-config) takes priority.
+Pick a theme tile or open **Browse all themes…** to search. With **Match system appearance** on, the tour edits only the light or dark theme indicated on the appearance page. A theme in your [Ghostty config](APPEARANCE.md#themes-and-config) takes priority.
+
+The sample shows the selected theme over whatever is behind the tour. Drag the opacity and blur sliders or choose **Try translucent** for 85% opacity and a blur radius of 20. First launch starts at 100% opacity with blur off. Reduce Transparency and Increase Contrast keep the background opaque.
+
+When you reopen the tour, the sliders start at your saved values. Open terminals also preview opacity and blur. Leaving this page restores their saved backgrounds and keeps your choices in the tour until you finish or dismiss it.
 
 ## Day to day
 

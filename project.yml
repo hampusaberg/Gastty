@@ -124,6 +124,9 @@ targets:
     platform: macOS
     sources:
       - Tests
+      - path: Resources/ghostty
+        buildPhase: resources
+        type: folder
       - Sources/Auth
       - Sources/TerminalApp/SavedConnections/AskpassSession.swift
       - Sources/TerminalApp/Splits/SplitGeometry.swift
@@ -155,6 +158,14 @@ targets:
       - Sources/TerminalApp/Settings/SettingsStore.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
       - Sources/TerminalApp/Onboarding/OnboardingFlow.swift
+      - Sources/TerminalApp/Onboarding/OnboardingBackdropPreview.swift
+      - Sources/TerminalApp/Onboarding/OnboardingWindowController.swift
+      - Sources/TerminalApp/Onboarding/TourIllustration.swift
+      - Sources/TerminalApp/Onboarding/TourBackdrop.swift
+      - Sources/TerminalApp/WindowBlur.swift
+      - Sources/TerminalApp/Settings/BackdropSlider.swift
+      - Sources/TerminalApp/Settings/ThemeBrowserController.swift
+      - Sources/TerminalApp/Settings/ThemeRepository.swift
       - Sources/TerminalApp/Persistence
       - Sources/TerminalApp/Workspaces/Workspace.swift
       - Sources/TerminalApp/Workspaces/WorkspaceStore.swift

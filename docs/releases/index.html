@@ -83,6 +83,53 @@
 </head>
 <body>
   <div class="page-header">Gastty — All Releases</div>
+  <section class="release" id="0-8-0">
+    <div class="release-tag">v0.8.0<span class="pub-date">Fri, 18 Dec 2026</span></div>
+    <h1 class="release-title">v0.8.0</h1>
+    <h2>What's new</h2>
+<p>Gastty 0.8.0 is the biggest update so far: a new layout, hardware security keys for SSH, a command palette and a dropdown terminal. It also starts faster and is more robust over SSH. It runs on Apple Silicon Macs only.</p>
+<h3>A new look</h3>
+<ul>
+<li><strong>Compact top tabs by default, or a sidebar.</strong> The sidebar shows rich rows (directory, status, pins and tags). You can collapse it to a slim strip or switch layouts live under View, and the terminals keep running.</li>
+<li><strong>Welcome tour.</strong> First launch walks you through layout, theme and the most useful shortcuts, with a live preview. Open it again any time from Help → Show Welcome Tour.</li>
+<li><strong>Theme pairs</strong> that follow the system light or dark appearance. You can also tag, colour and pin tabs.</li>
+<li><strong>Clearer split panes.</strong> Inactive panes are dimmed and the active pane gets an outline. The ⌘W menu item says exactly what it will close: pane, tab or window.</li>
+<li><strong>Opacity and blur sliders, Warp-style.</strong> Opacity goes from 20 to 100% and is applied once, so the slider matches what you see. A blur radius slider runs from Off to 64, with a live preview while you drag. It replaces the old Light, Medium and Strong options, which didn't get stronger in order. Text always stays fully opaque. Windows go opaque automatically in full screen and with Reduce Transparency or Increase Contrast. Your saved settings are migrated.</li>
+<li><strong>Font picker</strong> that lists only monospace fonts, with a live preview. It defaults to the built-in JetBrains Mono and its Nerd Font symbols. Half-point sizes and an optional "Thicker text" setting are new.</li>
+</ul>
+<h3>New tools</h3>
+<ul>
+<li><strong>Command Palette (⇧⌘P).</strong> Search commands, tabs, windows and saved connections from one place. Prefix with <code class="notranslate">&gt;</code>, <code class="notranslate">@</code> or <code class="notranslate">#</code> to filter.</li>
+<li><strong>Quick Terminal (⌃`).</strong> A dropdown terminal on a global hotkey that works over full-screen apps and on every Space.</li>
+<li><strong>Pane zoom, prompt navigation, link hover, progress bars and tab attention badges.</strong></li>
+<li><strong>Broadcast input</strong> to several panes, <strong>snippets</strong>, <strong>read-only panes</strong> and <strong>secure keyboard entry</strong>.</li>
+</ul>
+<h3>SSH</h3>
+<ul>
+<li><strong>YubiKey and other PIV security keys.</strong> Set up a slot, choose its PIN and touch policy, and log in with a hardware-backed key, including across ProxyJump. A native askpass helper handles PIN prompts per pane.</li>
+<li><strong>Reconnect</strong> dropped sessions, <strong>drag files in to upload over SFTP</strong>, and manage <strong>port forwards</strong>.</li>
+<li><strong>Better compatibility with old and unusual servers.</strong> Gastty negotiates terminfo for saved connections and integrated shells. It respects your SSH multiplexing and ControlPath settings and recovers stale masters. It falls back to plain SSH in Elvish, Nushell or when resources are missing. Saved passwords are only offered to the exact account prompt. This is tested against a matrix of login shells.</li>
+</ul>
+<h3>Faster and lighter</h3>
+<ul>
+<li><strong>Ghostty 1.4.0</strong> under the hood.</li>
+<li><strong>New windows appear about 16% faster.</strong> Each window uses about 5 MiB less memory, and ten windows use about 38 MiB less.</li>
+<li><strong>The app is a third smaller</strong> (24 MB instead of 36 MB) because Release builds are stripped.</li>
+<li><strong>Hidden and background panes stop rendering</strong>, and the updater now starts after your first window is up.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li>Find stays open when a zoomed-away pane exits.</li>
+<li>Key events are ignored for panes that are closing.</li>
+<li>Connection saves retry safely, follow symlinks correctly and no longer warn on first run.</li>
+<li>Many smaller security and correctness fixes from a full code audit.</li>
+</ul>
+<h3>Installing</h3>
+<p>Download <strong>Gastty-v0.8.0.dmg</strong> below, or use <strong>Gastty → Check for Updates…</strong> if you already have Gastty on an Apple Silicon Mac. Gastty isn't notarized by Apple yet. If macOS blocks the first launch, open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</p>
+<h3>Known issue</h3>
+<p>On a new or freshly reset YubiKey, <strong>Add to Gastty</strong> can stay greyed out after you create a key, because the YubiKey has no card ID (CHUID) and macOS doesn't recognise it. Until this is fixed in the next version, run <code class="notranslate">ykman piv objects generate chuid</code> with <a href="https://developers.yubico.com/yubikey-manager/" rel="nofollow">YubiKey Manager</a>, then unplug the YubiKey, plug it back in and click <strong>Refresh</strong>.</p>
+<p><strong>Full Changelog</strong>: <a class="commit-link" href="https://github.com/hampusaberg/Gastty/compare/v0.7.10...v0.8.0">hampusaberg/Gastty@<tt>v0.7.10...v0.8.0</tt></a></p>
+  </section>
   <section class="release" id="0-7-10">
     <div class="release-tag">v0.7.10<span class="pub-date">Mon, 29 Jun 2026</span></div>
     <h1 class="release-title">v0.7.10</h1>
