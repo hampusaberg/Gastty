@@ -548,12 +548,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         row.alignment = .centerY
         row.spacing = 10
 
-        let button = NSButton()
-        button.title = "Browse all themes…"
-        button.bezelStyle = .inline
+        let button = NSButton(title: "Browse all themes…", target: self, action: #selector(openThemeBrowser(_:)))
         button.controlSize = .small
-        button.target = self
-        button.action = #selector(openThemeBrowser(_:))
 
         let selection = label("", size: 12, color: .secondaryLabelColor)
         customThemeLabel = selection
