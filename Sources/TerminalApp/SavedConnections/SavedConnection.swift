@@ -84,7 +84,9 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         if !launch.route.isEmpty { parts += ["-t"] + launch.route }
         parts += try PortForward.arguments(forwards)
         parts += ["--", launch.destination]
-        return terminalCommand(binary: launch.binary, parts: parts, statusFile: statusFile, notice: notice, launcher: launcher)
+        let privateLogin = launch.agents.isEmpty && forwards.isEmpty && launch.options.contains("ControlPath=none")
+        return (privateLogin ? "env GASTTY_SSH_PRIVATE=1 " : "")
+            + terminalCommand(binary: launch.binary, parts: parts, statusFile: statusFile, notice: notice, launcher: launcher)
     }
 
     struct Transport: Equatable {

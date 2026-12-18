@@ -529,6 +529,24 @@ extension PIVAgentTests {
         }
     }
 
+    func testOnlyUnsharedKeyLoginsRequestPrivateSetupConnection() throws {
+        var identity = loginIdentity
+        var host = SavedConnection(name: "", host: "dest.invalid", user: "alex", identityFile: "/keys/ControlPath=none",
+                                   securityKeyID: identity.id)
+        func requested(_ presence: YubiKeyPresence = .present) throws -> Bool {
+            try SSHLogin(host, jump: nil, credential: nil, identities: [identity]) { presence }
+                .command(statusFile: "test", launcher: "/gastty-ssh").contains("GASTTY_SSH_PRIVATE")
+        }
+        XCTAssertTrue(try requested())
+        XCTAssertFalse(try requested(.absent))
+        host.forwards = [PortForward(kind: .local, port: 8080, host: "localhost", destinationPort: 80)]
+        XCTAssertFalse(try requested())
+        host.forwards = []
+        identity.pinNever = true
+        XCTAssertFalse(try requested())
+        XCTAssertFalse(KeyInstaller.endedAfterLogin("See Last login: on our portal\nPermission denied (publickey)."))
+    }
+
     func testIndependentOptOutAndOneTimeOverride() throws {
         let identity = loginIdentity
         let keepalive = ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3"]

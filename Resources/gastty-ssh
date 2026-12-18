@@ -21,7 +21,8 @@ if [[ $1 == pane ]]; then
     exit "$status"
 fi
 
-unset GASTTY_SSH_BIN
+private_login=${GASTTY_SSH_PRIVATE-}
+unset GASTTY_SSH_BIN GASTTY_SSH_PRIVATE
 mode=$1
 shift
 if [[ $mode == service ]]; then
@@ -210,7 +211,7 @@ trap 'interrupted HUP' HUP
 mux=()
 if [[ ! $socket && $* != *IdentityAgent=/tmp/gastty-piv-* ]]; then
     dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX) || exec "$ssh_bin" "${options[@]}" "$@"
-    if [[ $mode != shell && $* == *ControlPath=none* ]] || default_control_path; then
+    if [[ $private_login ]] || default_control_path; then
         /bin/rm -f "$dir/config"
         socket=$dir/socket
         options+=(-o "ControlPath=$socket")
