@@ -177,6 +177,7 @@ final class QuickTerminalTests: XCTestCase {
         let laptop = CGRect(x: 0, y: 80, width: 1440, height: 900)
         let minimum = QuickTerminalGeometry.frame(in: laptop, heightPercent: 40, widthPercent: 60)
         let unchanged = QuickTerminalGeometry.widthPercent(in: laptop, frame: minimum, from: 275, to: 275)
+        XCTAssertEqual(unchanged, 62)
         XCTAssertEqual(QuickTerminalGeometry.frame(in: laptop, heightPercent: 40, widthPercent: unchanged), minimum)
     }
 

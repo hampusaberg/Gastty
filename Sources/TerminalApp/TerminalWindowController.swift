@@ -644,6 +644,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func windowDidChangeScreen(_ notification: Notification) {
+        grips.forEach { window?.invalidateCursorRects(for: $0) }
         installedSurfaces.forEach { $0.syncDisplay() }
     }
 

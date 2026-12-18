@@ -85,7 +85,7 @@ enum PaletteSources {
                     : registry.binding(for: id)
                 let category = entry?.category ?? (menu.title.isEmpty ? "Gastty" : menu.title)
                 let active = item.state == .on ? " · On" : ""
-                let enabled = id != "quickTerminal" || SettingsStore.shared.settings.quickTerminalEnabled
+                let enabled = id != "quickTerminal" || QuickTerminalHotKey.shared.isActive
                 items.append(PaletteItem(id: "command:\(id)", source: .command, title: item.title,
                                          detail: category + active, symbol: symbol(for: id),
                                          shortcut: enabled ? binding : .unbound) {
