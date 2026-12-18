@@ -659,3 +659,48 @@ extension SecurityKeyTests {
         }
     }
 }
+
+extension SecurityKeyTests {
+    func testInstallerUsesOrdinaryLoginForRemovedDestinationKey() throws {
+        var host = SavedConnection(name: "", host: "destination", user: "me", identityFile: "/keys/ordinary", credentialID: UUID())
+        host.securityKeyID = "PIV-9c-removed.pub"
+        let target = try InstallTarget(connection: host, jump: nil, identities: [], account: { _ in "me" },
+                                       cardSerial: { _ in XCTFail(); return "42" })
+        XCTAssertTrue(target.confirmationLabel.contains("normal login"))
+        XCTAssertEqual(target.bootstrapSSH, "/usr/bin/ssh")
+        XCTAssertTrue(target.bootstrapArgs.isEmpty)
+        XCTAssertNil(target.bootstrapCard)
+        XCTAssertFalse(target.bootstrapUsesPIV)
+        XCTAssertTrue(target.accounts.isEmpty)
+        let args = KeyInstaller.installationSSH(target)
+        XCTAssertFalse(args.contains { $0.contains("PKCS11") })
+        XCTAssertTrue(args.contains("/keys/ordinary"))
+        XCTAssertEqual(host.securityKeyID, "PIV-9c-removed.pub")
+    }
+
+    func testInstallerStopsForMissingProviderOrHandle() throws {
+        let key = try XCTUnwrap(SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)))
+        let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("YKCS11-9c-example.pub"), key: key)
+        var host = SavedConnection(name: "", host: "destination", user: "me", securityKeyID: identity.id)
+        XCTAssertThrowsError(try InstallTarget(connection: host, jump: nil, identities: [identity], ssh: { _ in nil })) {
+            XCTAssertTrue($0.localizedDescription.contains("libykcs11"))
+        }
+        let type = "sk-ssh-ed25519@openssh.com"
+        let blob = Data([0, 0, 0, UInt8(type.utf8.count)]) + Data(type.utf8) + Data(repeating: 1, count: 32)
+        let fido = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent(UUID().uuidString + ".pub"),
+                               key: try XCTUnwrap(SSHPublicKey(type + " " + blob.base64EncodedString())))
+        host.securityKeyID = fido.id
+        XCTAssertThrowsError(try InstallTarget(connection: host, jump: nil, identities: [fido])) {
+            XCTAssertTrue($0.localizedDescription.contains("handle"))
+        }
+    }
+
+    func testInstallerStopsForRemovedJumpKey() {
+        let hop = SavedConnection(name: "", host: "jump", user: "me", securityKeyID: "PIV-9c-removed.pub")
+        let host = SavedConnection(name: "", host: "destination", user: "me", jumphostConnectionID: hop.id)
+        XCTAssertThrowsError(try InstallTarget(connection: host, jump: hop, identities: [])) {
+            XCTAssertTrue($0.localizedDescription.contains("jump host"))
+            XCTAssertTrue($0.localizedDescription.contains("Use YubiKey"))
+        }
+    }
+}

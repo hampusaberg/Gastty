@@ -13,6 +13,10 @@ struct InstallTarget {
     var bootstrapArgs = [String]()
     var bootstrapCard: String?
     var jumpCard: String?
+    var missingSecurityKey = false
+    var confirmationLabel: String {
+        label + hop + (missingSecurityKey ? " — Saved security key is gone. SSH will use the normal login." : "")
+    }
     var bootstrapUsesPIV = false
     var jumpUsesPIV = false
     var route: [String] = []

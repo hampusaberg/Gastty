@@ -137,9 +137,10 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         guard SSHFields.validHop(spec) else { throw KeyFailure("Check the saved jump host and port.") }
         var ssh = "/usr/bin/ssh", options = [String]()
         if let key = effective.securityKeyID {
-            guard let identity = identities.first(where: { $0.id == key }), let tool = identity.ssh else {
-                throw KeyFailure("Missing jump host key.")
+            guard let identity = identities.first(where: { $0.id == key }) else {
+                throw KeyFailure("The jump host’s saved key is missing. Edit the jump host and choose a key under Use YubiKey.")
             }
+            guard let tool = identity.ssh else { throw KeyFailure("Jump host: " + identity.sshRecovery) }
             ssh = tool
             options = identity.args
         } else if let file = effective.identityFile, !file.isEmpty {

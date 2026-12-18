@@ -104,6 +104,14 @@ struct KeyIdentity: Identifiable, Hashable {
         if usesYubicoProvider && KeyTools.yubicoProvider == nil { return nil }
         return "/usr/bin/ssh"
     }
+    var sshRecovery: String {
+        if key.isFIDO {
+            return FileManager.default.fileExists(atPath: file)
+                ? "OpenSSH for FIDO is missing. Install Homebrew OpenSSH or choose another key."
+                : "The FIDO key handle is missing. Restore it or choose another key."
+        }
+        return "The Yubico SSH provider is missing. Install libykcs11 or choose another key."
+    }
     var args: [String] {
         let library = usesYubicoProvider ? KeyTools.yubicoProvider : KeyTools.appleProvider
         let provider = key.isFIDO ? [] : ["-o", "PKCS11Provider=" + (library ?? "none")]

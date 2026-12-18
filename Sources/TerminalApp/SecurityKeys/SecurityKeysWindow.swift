@@ -277,20 +277,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             for connection in targets {
                 do {
                     let jump = connections.first { $0.id == connection.jumphostConnectionID }
-                    var target = try InstallTarget(connection: connection, jump: jump, identities: identities)
-                    if let id = connection.securityKeyID {
-                        guard let key = identities.first(where: { $0.id == id }), let tool = key.ssh else {
-                            throw KeyFailure("Missing bootstrap key.")
-                        }
-                        target.bootstrapFile = nil
-                        target.bootstrapCard = cardSerial(for: key.key)
-                        target.bootstrapArgs = key.args
-                        target.bootstrapSSH = tool
-                    }
-                    if let id = jump?.securityKeyID, let identity = identities.first(where: { $0.id == id }) {
-                        target.jumpCard = cardSerial(for: identity.key)
-                    }
-                    servers.append(target)
+                    servers.append(try InstallTarget(connection: connection, jump: jump, identities: identities,
+                                                     cardSerial: cardSerial(for:)))
                 } catch { results.append(connection.displayName + " — " + error.localizedDescription) }
             }
             if let address { servers = [try InstallTarget(address: address)] }
@@ -301,7 +289,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             let detail = "Add \(names) to authorized_keys for these accounts? SSH will ask for your existing login, "
                 + "then test the primary key. Keep your existing access until you test every key."
             let title = servers.count == 1 ? "Install on this server?" : "Install on \(servers.count) servers?"
-            guard confirm(title, detail, button: "Install", accounts: servers.map({ $0.label + $0.hop })) else { return }
+            guard confirm(title, detail, button: "Install", accounts: servers.map(\.confirmationLabel)) else { return }
             if let device, device.pinAttemptsRemaining == 0, device.slots.contains(where: { $0.key == primary.key }) {
                 throw KeyFailure("The PIV PIN is blocked. Stop and check recovery options.")
             }
@@ -388,14 +376,29 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
 
 extension InstallTarget {
     init(connection: SavedConnection, jump: SavedConnection?, identities: [KeyIdentity],
-         account: (UUID) -> String? = CredentialStore.passwordAccount) throws {
+         account: (UUID) -> String? = CredentialStore.passwordAccount,
+         cardSerial: (SSHPublicKey) -> String? = { _ in nil }, ssh: (KeyIdentity) -> String? = { $0.ssh }) throws {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         try self.init(user: credential?.user ?? connection.user, host: connection.host, port: connection.port,
                       bootstrapFile: credential?.identityFile ?? connection.identityFile)
         let jumpRoute = try connection.jumpRoute(jump, identities: identities)
         route = jumpRoute.arguments
-        bootstrapUsesPIV = KeyIdentity.isPIV(connection.securityKeyID, in: identities)
-        jumpUsesPIV = KeyIdentity.isPIV(jump?.securityKeyID, in: identities)
+        if let id = connection.securityKeyID {
+            if let key = identities.first(where: { $0.id == id }) {
+                guard let tool = ssh(key) else { throw KeyFailure(key.sshRecovery) }
+                bootstrapFile = nil
+                bootstrapSSH = tool
+                bootstrapCard = cardSerial(key.key)
+                bootstrapArgs = key.args
+                bootstrapUsesPIV = key.pivSlot != nil
+            } else {
+                missingSecurityKey = true
+            }
+        }
+        if let id = jump?.securityKeyID, let key = identities.first(where: { $0.id == id }) {
+            jumpCard = cardSerial(key.key)
+            jumpUsesPIV = key.pivSlot != nil
+        }
         name = connection.displayName
         hop = route.isEmpty ? "" : " via " + jumpRoute.label
         let prompts = CredentialStore.promptRoute(for: connection, jump: jump, account: account)
