@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 @MainActor
-enum ThemeRepository {
+final class ThemeRepository {
     struct Colors {
         let background: NSColor
         let foreground: NSColor
@@ -25,6 +25,7 @@ enum ThemeRepository {
     }()
 
     static func colors(for theme: String) -> Colors {
+        guard !theme.isEmpty, !theme.contains("/") else { return .fallback }
         if let cached = cache[theme] { return cached }
         guard let dir = themesDirectoryPath else { return .fallback }
         let path = (dir as NSString).appendingPathComponent(theme)
@@ -77,7 +78,7 @@ enum ThemeRepository {
     private static var cache: [String: Colors] = [:]
 
     private static let themesDirectoryPath: String? = {
-        guard let resPath = Bundle.main.resourcePath else { return nil }
+        guard let resPath = Bundle(for: ThemeRepository.self).resourcePath else { return nil }
         return (resPath as NSString).appendingPathComponent("ghostty/themes")
     }()
 

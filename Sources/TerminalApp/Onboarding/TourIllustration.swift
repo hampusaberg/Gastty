@@ -6,7 +6,7 @@ final class TourIllustration: NSView {
         case connections, transfer, key, palette, split, broadcast, tabs, progress, input
     }
 
-    private let scene: Scene
+    private var scene: Scene
     private struct Motion {
         let drawing: Drawing
         let key: String
@@ -40,6 +40,12 @@ final class TourIllustration: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func updateSidebar(_ density: SidebarRowDensity, description: String) {
+        scene = .sidebar(density)
+        setAccessibilityLabel(description)
+        refreshColors()
+    }
 
     func play() {
         guard !played else { return }
@@ -244,7 +250,8 @@ final class TourIllustration: NSView {
     }
 
     private func drawLayout() {
-        drawPart { [scene] d in
+        drawPart { [weak self] d in
+            guard let scene = self?.scene else { return }
             let chrome = NSColor.windowBackgroundColor
             let tint = NSColor.controlAccentColor.withAlphaComponent(0.2)
             let sidebar: Bool
