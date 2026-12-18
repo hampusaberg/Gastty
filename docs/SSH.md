@@ -40,7 +40,7 @@ macOS needs a card identifier (CHUID) to discover the key. Creating, replacing o
 
 If a key created with Gastty 0.8.0 has a certificate but no card identifier, choose **Device → Repair Card ID…**. Enter the PIV PIN and any requested custom management key. The repair leaves keys and certificates intact. Reinsert the YubiKey and click **Refresh**.
 
-After an interruption, refresh and check the slot. **Finish Certificate…** uses the device directly and can complete a matching pending key even if libykcs11 is missing. Keys requiring a PIN still need their SSH provider for login. For a pending key in 9A, **Replace the unfinished key instead** exposes the destructive replacement option.
+After an interruption, refresh and check the slot. **Finish Certificate…** uses the device directly and can complete a matching pending key even if libykcs11 is missing. Adding a non-RSA key or a key in 9C to Gastty still needs libykcs11. Keys requiring a PIN also need their SSH provider for login. For a pending key in 9A, **Replace the unfinished key instead** exposes the destructive replacement option.
 
 Choose **Device → Add to Gastty** with the intended provider, then **Servers → Install Key…**. If the saved destination key is gone, the confirmation explains that installation will use the normal SSH login. A missing jump host key or unavailable provider still stops installation.
 

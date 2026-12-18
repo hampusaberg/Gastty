@@ -109,11 +109,16 @@ extension KeyDevice {
 
 extension KeyIdentity {
     mutating func recordPolicy(from slots: [CardSlot], defaults: UserDefaults = .standard) {
-        guard !pinNever, let pivSlot, slots.contains(where: {
-            !$0.unknown && $0.id == pivSlot && $0.key == key && $0.policy?.pin == .never
-        }) else { return }
-        defaults.set(true, forKey: Self.policyKey(pivSlot, key))
-        pinNever = true
+        guard let pivSlot, let policy = slots.first(where: {
+            !$0.unknown && $0.id == pivSlot && $0.key == key
+        })?.policy else { return }
+        pinNever = policy.pin == .never
+        Self.store(pinNever: pinNever, slot: pivSlot, key: key, defaults: defaults)
+    }
+
+    static func store(pinNever: Bool, slot: String, key: SSHPublicKey, defaults: UserDefaults) {
+        let name = policyKey(slot, key)
+        if pinNever { defaults.set(true, forKey: name) } else { defaults.removeObject(forKey: name) }
     }
 
     func missing(on device: KeyDevice?) -> Bool {

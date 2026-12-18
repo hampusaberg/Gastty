@@ -28,7 +28,9 @@ final class SSHTunnel {
         do {
             try service.start { [weak self, prompts] in
                 prompts.close()
-                if let self { onExit(self) }
+                guard let self else { return }
+                onExit(self)
+                listeners.forEach { $0.stop() }
             }
         } catch { prompts.close(); throw error }
         if !listeners.isEmpty, let view = window.contentView {

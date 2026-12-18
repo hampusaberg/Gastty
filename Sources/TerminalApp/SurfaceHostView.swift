@@ -185,6 +185,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
             return ghostty_surface_new(app, &cfg)
         }
         guard surface != nil else {
+            launch?.listeners.forEach { $0.stop() }
             prompts?.close()
             if connectionID != nil { showDisconnected(status: nil) }
             return

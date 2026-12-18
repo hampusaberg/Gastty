@@ -104,7 +104,11 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             self.chosen = keys.count == 1 ? keys[0].id : keys.contains { $0.id == selected } ? selected : ""
             self.message = success
             let slots = keys.flatMap(\.slots)
+            let known = self.identities.filter(\.pinNever).count
             for index in self.identities.indices { self.identities[index].recordPolicy(from: slots) }
+            if success.isEmpty, self.identities.filter(\.pinNever).count > known {
+                self.message = "Saved key updated. Gastty now signs in with it without a PIN."
+            }
             if let generated, self.device?.slots.first(where: { $0.id == generated })?.available != true {
                 self.message = "Certificate written. SSH hasn’t found the matching key. Reinsert and refresh before continuing."
             }
@@ -412,7 +416,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             process.started(pid)
         }
         if session.cancelled { throw CancellationError() }
-        if result.status != 0, let failure = listeners.compactMap(\.failure).first {
+        if result.status == 255, let failure = listeners.compactMap(\.failure).first {
             throw KeyFailure(failure.detail + (verifying ? " Keep your existing login." : ""))
         }
         return result

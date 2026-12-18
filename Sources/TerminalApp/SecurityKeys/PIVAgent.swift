@@ -110,7 +110,11 @@ struct PIVSignRequest {
             let card = try await USBSmartCardConnection(slot: device)
             do {
                 let session = try await PIVSession.makeSession(connection: card)
-                let metadata = try await session.getMetadata(in: slot)
+                let metadata: PIV.SlotMetadata
+                do { metadata = try await session.getMetadata(in: slot) } catch {
+                    let empty = (error as? PIVSessionError)?.responseStatus?.status == .referencedDataNotFound
+                    throw empty ? KeyInstaller.PIVFailure.changed : error
+                }
                 let entry = CardSlot(slot: slot, publicKey: metadata.publicKey,
                                      policy: PIVPolicy(pin: metadata.pinPolicy, touch: metadata.touchPolicy))
                 return Card(metadata: entry, sign: { try await sign(session, key: $0) }, close: { await card.close(error: nil) })
@@ -123,13 +127,20 @@ struct PIVSignRequest {
 
     func findCard<Device>(devices: () async throws -> [Device], open: (Device) async throws -> Card) async throws -> Data {
         var failure = KeyInstaller.PIVFailure.unavailable
+        var busy = false
         for attempt in 0..<4 {
             try Task.checkCancellation()
-            var busy = false
+            busy = false
             for device in try await devices() {
                 try Task.checkCancellation()
                 let card: Card
-                do { card = try await open(device) } catch { busy = true; continue }
+                do { card = try await open(device) } catch let error as KeyInstaller.PIVFailure {
+                    failure = error
+                    continue
+                } catch {
+                    busy = true
+                    continue
+                }
                 guard card.metadata.key == key else {
                     await card.close()
                     failure = .changed
@@ -149,7 +160,7 @@ struct PIVSignRequest {
             if !busy || attempt == 3 { break }
             try await Task.sleep(for: .milliseconds(200 * (attempt + 1)))
         }
-        throw failure
+        throw busy ? .unavailable : failure
     }
 }
 

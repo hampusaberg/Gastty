@@ -163,6 +163,15 @@ final class PIVAgentTests: XCTestCase {
         XCTAssertEqual(updated.selector, selector)
         XCTAssertEqual(updated.id, saved.id)
         XCTAssertEqual(try Data(contentsOf: updated.url), bytes)
+        saved.recordPolicy(from: [CardSlot(slot: .authentication, unknown: true)], defaults: defaults)
+        XCTAssertTrue(saved.pinNever)
+        saved.recordPolicy(from: [CardSlot(slot: .authentication, publicKey: publicKey, policy: PIVPolicy())], defaults: defaults)
+        XCTAssertFalse(saved.pinNever)
+        XCTAssertFalse(try XCTUnwrap(KeyIdentity.load(from: directory, defaults: defaults).first).pinNever)
+        for never in [true, false] {
+            try KeyIdentity.remember(key, slot: "9a", selector: selector, pinNever: never, in: directory, defaults: defaults)
+            XCTAssertEqual(KeyIdentity.load(from: directory, defaults: defaults).first?.pinNever, never)
+        }
         try KeyIdentity.remember(key, slot: "9c", selector: nil, yubico: true, pinNever: true, in: directory, defaults: defaults)
         let yubico = try XCTUnwrap(KeyIdentity.load(from: directory, defaults: defaults).first(where: \.usesYubicoProvider))
         XCTAssertTrue(yubico.pinNever)
@@ -299,6 +308,37 @@ extension PIVAgentTests {
         } catch { XCTAssertEqual(error as? KeyInstaller.PIVFailure, .unavailable) }
     }
 
+    func testBusyAndEmptyCardsReportTheRightProblem() async throws {
+        let request = PIVSignRequest(key: agent.key, slot: .authentication, algorithm: .ed, data: message)
+        let other = PublicKey.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)
+        let mismatch = PIVSignRequest.Card(metadata: CardSlot(slot: .authentication, publicKey: other, policy: PIVPolicy(pin: .never)),
+                                           sign: { _ in XCTFail(); return Data() }, close: {})
+        var opened = 0
+        do {
+            _ = try await request.findCard(devices: { [1, 2] }) { card in
+                opened += 1
+                if card == 2 { throw POSIXError(.EBUSY) }
+                return mismatch
+            }
+            XCTFail()
+        } catch { XCTAssertEqual(error as? KeyInstaller.PIVFailure, .unavailable) }
+        XCTAssertEqual(opened, 8)
+        opened = 0
+        do {
+            _ = try await request.findCard(devices: { [1] }) { _ in
+                opened += 1
+                throw KeyInstaller.PIVFailure.changed
+            }
+            XCTFail()
+        } catch { XCTAssertEqual(error as? KeyInstaller.PIVFailure, .changed) }
+        XCTAssertEqual(opened, 1)
+    }
+
+    func testIntegerPadding() {
+        XCTAssertEqual(SSHWire.integer(Data([0, 0, 0x80])), Data([0, 0, 0, 2, 0, 0x80]))
+        XCTAssertEqual(SSHWire.integer(Data([0, 0x7f])), Data([0, 0, 0, 1, 0x7f]))
+    }
+
     func testConcurrentSignaturesWaitForRelease() async throws {
         let events = Events()
         let queue = PIVSigningQueue()
@@ -377,6 +417,10 @@ extension PIVAgentTests {
         let attempts = local + SSHWire.field(Data([17])) + forwarded + SSHWire.field(request(agent.key))
         let failure = SSHWire.field(Data([5]))
         XCTAssertEqual(try exchange(attempts, with: agent), failure + failure + failure)
+        for invalid in [ext + fields + Data([2]), ext + fields + Data([0, 0]), ext + Data([0]), ext] {
+            let packets = SSHWire.field(invalid) + SSHWire.field(request(agent.key))
+            XCTAssertEqual(try exchange(packets, with: agent), failure)
+        }
     }
 
     @MainActor func testInstallerSelectsOnlyTheCurrentIdentityAndJump() async throws {

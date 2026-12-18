@@ -156,7 +156,7 @@ private final class PIVClient: @unchecked Sendable {
         guard input.count >= size else { return }
         let message = Data(input.prefix(size))
         buffer.removeFirst(4 + size)
-        if message.starts(with: Self.sessionBind), message.last == 1 {
+        if message.starts(with: Self.sessionBind), !Self.isDirect(message) {
             buffer.removeAll()
             send(SSHWire.field(PIVAgent.failure))
             stop()
@@ -166,6 +166,12 @@ private final class PIVClient: @unchecked Sendable {
             let response = SSHWire.field(await reply(message))
             PIVListener.queue.async { [weak self] in self?.send(response) }
         }
+    }
+
+    private static func isDirect(_ message: Data) -> Bool {
+        var fields = Data(message.dropFirst(sessionBind.count))
+        for _ in 0..<3 where SSHWire.readField(&fields) == nil { return false }
+        return fields == Data([0])
     }
 
     private func send(_ response: Data) {

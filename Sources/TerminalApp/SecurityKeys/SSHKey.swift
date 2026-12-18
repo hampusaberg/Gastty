@@ -151,7 +151,7 @@ struct KeyIdentity: Identifiable, Hashable {
         let name = "\(prefix)-\(slot)-\(suffix).pub"
         let comment = yubico ? "" : selector.map { " CTK-" + $0 } ?? ""
         try PrivateStorage.writeReference(Data((key.line + comment + "\n").utf8), named: name, in: directory)
-        if pinNever { defaults.set(true, forKey: policyKey(slot, key)) }
+        store(pinNever: pinNever, slot: slot, key: key, defaults: defaults)
     }
 
     static func policyKey(_ slot: String, _ key: SSHPublicKey) -> String {

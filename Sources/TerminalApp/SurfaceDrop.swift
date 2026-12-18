@@ -54,6 +54,7 @@ final class UploadIndicator: NSObject {
     var height: CGFloat { ceil(stack.fittingSize.height) }
     private let label = NSTextField(labelWithString: "Connecting…")
     private var cancelled = false
+    private var connected = false
     private var overwrite: (alert: NSAlert, reply: OverwriteReply)?
 
     private final class OverwriteReply {
@@ -114,6 +115,7 @@ final class UploadIndicator: NSObject {
                     return reply.wait()
                 } progress: { index in
                     DispatchQueue.main.async { [weak self] in
+                        self?.connected = true
                         self?.label.stringValue = "Uploading \(index + 1) of \(files.count)…"
                     }
                 }
@@ -168,7 +170,8 @@ final class UploadIndicator: NSObject {
               let window = host?.session?.owner?.window else { return }
         let alert = NSAlert()
         alert.messageText = "Upload failed"
-        alert.informativeText = listeners.compactMap(\.failure).first?.detail ?? error.localizedDescription
+        let failure = connected ? nil : listeners.compactMap(\.failure).first
+        alert.informativeText = failure?.detail ?? error.localizedDescription
         alert.beginSheetModal(for: window)
     }
 }
