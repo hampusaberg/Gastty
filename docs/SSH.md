@@ -32,11 +32,19 @@ Open **File → Security Keys…** (no default shortcut). Start with a spare key
 
 Choose **Custom** to mix policies. The device fixes both at generation. Changing either requires a new key and server installation. Even PIN Never needs your current PIN during setup. PIN Always verifies it again immediately before certificate signing. Touch whenever the key blinks for an expected operation. Stop after a rejection and check attempts. See the [setup walkthrough](yubikey-demo/README.md) for management keys, recovery and installation.
 
+macOS needs a card identifier (CHUID) to discover the key. Creating, replacing or finishing a key adds and verifies this identifier only when the card confirms it is missing. Gastty preserves any existing CHUID.
+
+If a key created with Gastty 0.8.0 has a certificate but no card identifier, choose **Device → Repair Card ID…**. Enter the PIV PIN and any requested custom management key. The repair leaves keys and certificates intact. Reinsert the YubiKey and click **Refresh**.
+
 After an interruption, refresh and check the slot. **Finish Certificate…** uses the device directly and can complete a matching pending key even if libykcs11 is missing. The SSH provider requirements still apply to login. For a pending key in 9A, **Replace the unfinished key instead** exposes the destructive replacement option.
 
-Choose **Device → Add to Gastty** with the intended provider, then **Servers → Install Key…**. Wait for **Verified** and select that identity in the saved connection. For a failed signature, check the disconnected header and its tooltip. A rejected PIN means you should check attempts before trying again. For a blocked PIN, stop and use the PUK with Yubico tools. A truncated PKCS#11 token name in a PIN prompt is insufficient to identify a key.
+Choose **Device → Add to Gastty** with the intended provider, then **Servers → Install Key…**. If the saved destination key is gone, the confirmation explains that installation will use the normal SSH login. A missing jump host key or unavailable provider still stops installation.
 
-Gastty writes new public references with mode 0600. Migration preserves read-only permissions. Opening or refreshing Security Keys compares them with the selected device. **Not on this key** in Servers or Export can mean a reset, a replacement or a different device. **Remove…** only deletes the local reference. Update connections that use it and revoke server access separately.
+For saved connections with **Use YubiKey** off or a missing key, the confirmation offers to select the primary key after **Verified**. Clear the checkbox to keep the current setting. Gastty skips failed installs, existing keys and connections whose login or jump host changed during installation. Cancelling the batch leaves all settings unchanged. Entering an address never updates a saved connection.
+
+For a failed signature, check the disconnected header and its tooltip. A rejected PIN means you should check attempts before trying again. For a blocked PIN, stop and use the PUK with Yubico tools. A truncated PKCS#11 token name in a PIN prompt is insufficient to identify a key.
+
+Gastty writes new public references with mode 0600. Migration preserves read-only permissions. Opening or refreshing Security Keys compares them with the selected device. **Not on this key** in Servers or Export can mean a reset, a replacement or a different device. **Remove…** deletes the local reference and sets **Use YubiKey** to **Off** for all saved connections that use it, including jump hosts. Their next login uses ordinary SSH. Open sessions stay connected. Revoke server access separately.
 
 ## Dropping files
 
@@ -59,7 +67,7 @@ The default bind address is `127.0.0.1`. Other computers may reach a service bou
 
 Opening a connection applies its forwards. A failed listener setup fails the login. To tie listener lifetime to the pane, Gastty requests a dedicated foreground SSH connection for saved forwards. These logins bypass shared control sockets, so the first terminfo setup can require separate authentication. The setup probe never opens the saved listeners.
 
-For a tunnel without a shell, use **Start Tunnel Only** in the sidebar contextual menu. A green network icon and **Tunnel** label indicate that the SSH process is running, including while it connects. Every window shows the same running tunnels. Closing the last window leaves Gastty running while a tunnel is active. Click the Dock icon to open a terminal. If several tunnels stop unexpectedly, Gastty shows one alert at a time. After the last tunnel stops, automatic quit waits until you dismiss all alerts and close any remaining windows, including Connections, Settings and Security Keys. Choose **Stop Tunnel** in any sidebar to stop it. Editing or removing the connection or switching workspaces also stops the tunnel. Gastty asks before quitting with active tunnels. Stop it before opening a login that would need the same ports.
+For a tunnel without a shell, use **Start Tunnel Only** in the sidebar contextual menu. A green network icon and **Tunnel** label indicate that the SSH process is running, including while it connects. Every window shows the same running tunnels. Closing the last window leaves Gastty running while a tunnel is active. Click the Dock icon to open a terminal. If several tunnels stop unexpectedly, Gastty shows one alert at a time. After the last tunnel stops, automatic quit waits until you dismiss all alerts and close any remaining windows, including Connections, Settings and Security Keys. Choose **Stop Tunnel** in any sidebar to stop it. Changing only **Use YubiKey** leaves an open tunnel running. Other connection edits, removal or switching workspaces stop the tunnel. Gastty asks before quitting with active tunnels. Stop it before opening a login that would need the same ports.
 
 ## Snippets
 

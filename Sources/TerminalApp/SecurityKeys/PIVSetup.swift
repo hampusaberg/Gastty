@@ -56,6 +56,13 @@ extension KeyDevice {
         }
     }
 
+    mutating func inspectCHUID(_ card: PIVCommands) async throws {
+        missingCHUID = false
+        if slots.contains(where: { $0.certificate != nil }) {
+            missingCHUID = try await card.object(PIV.ObjectId.chuid) == nil
+        }
+    }
+
     private static func value(_ data: Data, outer: TKTLVTag, tag: TKTLVTag) -> Data? {
         guard let record = TKBERTLVRecord.sequenceOfRecords(from: data)?.first, record.tag == outer else { return nil }
         return TKBERTLVRecord.sequenceOfRecords(from: record.value)?.first(where: { $0.tag == tag })?.value
@@ -87,19 +94,28 @@ extension KeyDevice {
             guard let target = slots.first(where: { $0.slot == request.slot }), canGenerate(request, in: target) else {
                 throw YubiKeyProvider.changed
             }
-            switch managementKeyState {
-            case .custom(let count):
-                guard let key = Self.hex(management, count) else { throw KeyFailure("Invalid management key length.") }
-                try await session.authenticate(with: key)
-                try await session.checkPIN(current)
-            case .protected:
-                try await session.checkPIN(current)
-                guard let data = try await session.object(PIV.ObjectId.pivmanProtected),
-                      let key = Self.value(data, outer: 0x88, tag: 0x89) else { throw YubiKeyProvider.changed }
-                try await session.authenticate(with: key)
-            default: throw YubiKeyProvider.changed
-            }
+            try await authenticate(session, current, management)
             try await provision(target, request: request, card: session, pin: current, defaults: .standard)
+        case .repairCHUID:
+            guard let target = repairSlot else { throw YubiKeyProvider.changed }
+            try await authenticate(session, current, management)
+            guard await session.inspect(target.slot).matches(target) else { throw YubiKeyProvider.changed }
+            try await session.writeMissingCHUID()
+        default: throw YubiKeyProvider.changed
+        }
+    }
+
+    private func authenticate(_ session: PIVCommands, _ current: String, _ management: String) async throws {
+        switch managementKeyState {
+        case .custom(let count):
+            guard let key = Self.hex(management, count) else { throw KeyFailure("Invalid management key length.") }
+            try await session.authenticate(with: key)
+            try await session.checkPIN(current)
+        case .protected:
+            try await session.checkPIN(current)
+            guard let data = try await session.object(PIV.ObjectId.pivmanProtected),
+                  let key = Self.value(data, outer: 0x88, tag: 0x89) else { throw YubiKeyProvider.changed }
+            try await session.authenticate(with: key)
         default: throw YubiKeyProvider.changed
         }
     }
@@ -119,6 +135,7 @@ extension KeyDevice {
         guard fresh.matches(target), canGenerate(request, in: fresh, defaults: defaults) else {
             throw YubiKeyProvider.changed
         }
+        let needsCHUID = try await card.object(PIV.ObjectId.chuid) == nil
         try Task.checkCancellation()
         let key: PublicKey
         if request.operation == .finish {
@@ -138,6 +155,7 @@ extension KeyDevice {
         let check = await card.inspect(slot)
         guard !check.unknown, check.publicKey == key, check.policy == request.policy,
               check.certificate?.der == fresh.certificate?.der else { throw YubiKeyProvider.changed }
+        if needsCHUID { try await card.writeMissingCHUID() }
         try Task.checkCancellation()
         try await card.store(certificate, slot)
         guard await card.inspect(slot).certificate?.der == certificate.der else { throw YubiKeyProvider.changed }
@@ -200,4 +218,28 @@ protocol PIVCommands: ProvisioningCard {
 
 extension PIVSession: PIVCommands {
     func managementType() async throws -> PIV.ManagementKeyType { try await getManagementKeyMetadata().keyType }
+}
+
+extension PIVCommands {
+    func writeMissingCHUID() async throws {
+        guard try await object(PIV.ObjectId.chuid) == nil else { throw YubiKeyProvider.changed }
+        let data = PIVCHUID.encode()
+        try Task.checkCancellation()
+        try await putObject(data, objectId: PIV.ObjectId.chuid)
+        guard try await object(PIV.ObjectId.chuid) == data else {
+            throw KeyFailure("Couldn’t verify the card identifier. Refresh and check the key before continuing.")
+        }
+    }
+}
+
+enum PIVCHUID {
+    static func encode(guid: UUID = UUID()) -> Data {
+        let fascN = Data([0xd4, 0xe7, 0x39, 0xda, 0x73, 0x9c, 0xed, 0x39, 0xce, 0x73, 0x9d, 0x83, 0x68,
+                          0x58, 0x21, 0x08, 0x42, 0x10, 0x84, 0x21, 0xc8, 0x42, 0x10, 0xc3, 0xeb])
+        var data = TKBERTLVRecord(tag: 0x30, value: fascN).data
+        data.append(TKBERTLVRecord(tag: 0x34, value: withUnsafeBytes(of: guid.uuid) { Data($0) }).data)
+        data.append(TKBERTLVRecord(tag: 0x35, value: Data("20300101".utf8)).data)
+        data.append(contentsOf: [0x3e, 0, 0xfe, 0])
+        return data
+    }
 }

@@ -10,6 +10,9 @@ private final class FakeCard: PIVCommands, FIDOCommands, DiscoverableCredentials
     var objects = [Data: Data]()
     var interrupt = false
     var failAuth = false
+    var unreadableCHUID = false
+    var interruptCHUID = false
+    var corruptCHUID = false
     let signer = P256.Signing.PrivateKey()
     func inspect(_ slot: PIV.Slot) async -> CardSlot {
         log.append("inspect \(slot.rawValue)")
@@ -40,10 +43,15 @@ private final class FakeCard: PIVCommands, FIDOCommands, DiscoverableCredentials
         if failAuth { throw KeyFailure("Denied") }
     }
     func checkPIN(_ pin: String) async throws { log.append("verify \(pin)") }
-    func object(_ id: Data) async throws -> Data? { log.append("read"); return objects[id] }
+    func object(_ id: Data) async throws -> Data? {
+        log.append("read")
+        if id == PIV.ObjectId.chuid && unreadableCHUID { throw KeyFailure("Read failed") }
+        return objects[id]
+    }
     func putObject(_ data: Data, objectId: Data) async throws {
         log.append("write \(objectId.last!) \(data.count)")
-        objects[objectId] = data
+        if objectId == PIV.ObjectId.chuid && interruptCHUID { throw CancellationError() }
+        objects[objectId] = corruptCHUID && objectId == PIV.ObjectId.chuid ? Data([0]) : data
     }
     func managementType() async throws -> PIV.ManagementKeyType { log.append("type"); return .aes192 }
     func setManagementKey(_ data: Data, type: PIV.ManagementKeyType, requiresTouch: Bool) async throws {
@@ -87,8 +95,8 @@ final class SecurityKeyTests: XCTestCase {
         XCTAssertFalse(device.canGenerate(PIVRequest(slot: .signature), in: device.slots[1]))
         XCTAssertTrue(device.canGenerate(PIVRequest(type: .ecc, provider: .yubico), in: device.slots[0]))
         try await device.update(card, .generate(PIVRequest(type: .ecc, provider: .yubico)), "fixture", "", "")
-        XCTAssertEqual(card.log, ["verify fixture", "read", "auth 24", "inspect 154", "create 154 P-256",
-                                  "sign 154", "inspect 154", "store 154", "inspect 154"])
+        XCTAssertEqual(card.log, ["verify fixture", "read", "auth 24", "inspect 154", "read", "create 154 P-256",
+                                  "sign 154", "inspect 154", "read", "write 2 59", "read", "store 154", "inspect 154"])
         let cert = try XCTUnwrap(card.slot.certificate)
         try checkSignature(cert, algorithm: .ecdsaSignatureMessageX962SHA256)
         device.slots[0].certificate = cert
@@ -137,14 +145,15 @@ final class SecurityKeyTests: XCTestCase {
         card.interrupt = true
         do { try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults); XCTFail() }
         catch is CancellationError {}
-        XCTAssertEqual(card.log, ["inspect 154","create 154 P-256","sign 154"])
+        XCTAssertEqual(card.log, ["inspect 154", "read", "create 154 P-256", "sign 154"])
         card.log = []
         card.interrupt = false
         request.operation = .finish
         request.provider = .apple
         XCTAssertTrue(device.canGenerate(request, in: card.slot, defaults: defaults))
         try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
-        XCTAssertEqual(card.log, ["inspect 154","sign 154","inspect 154","store 154","inspect 154"])
+        XCTAssertEqual(card.log, ["inspect 154", "read", "sign 154", "inspect 154", "read", "write 2 59", "read",
+                                  "store 154", "inspect 154"])
         for slot in [card.slot, CardSlot(slot: .signature), CardSlot(slot: .authentication, unknown: true),
                      CardSlot(slot: .authentication, publicKey: card.slot.publicKey)] {
             card.log = []
@@ -426,7 +435,7 @@ extension SecurityKeyTests {
             try await device.provision(old, request: request, card: card, pin: "fixture", defaults: defaults)
             XCTFail()
         } catch is CancellationError {}
-        XCTAssertEqual(card.log, ["inspect 154", "create 154 P-256", "verify fixture", "sign 154"])
+        XCTAssertEqual(card.log, ["inspect 154", "read", "create 154 P-256", "verify fixture", "sign 154"])
         XCTAssertTrue(device.isPending(card.slot, defaults: defaults))
         XCTAssertTrue(device.canGenerate(PIVRequest(operation: .replace), in: card.slot, defaults: defaults))
         var unexpected = card.slot
@@ -439,7 +448,8 @@ extension SecurityKeyTests {
         request.provider = .apple
         XCTAssertTrue(device.canGenerate(request, in: card.slot, defaults: defaults))
         try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
-        XCTAssertEqual(card.log, ["inspect 154", "verify fixture", "sign 154", "inspect 154", "store 154", "inspect 154"])
+        XCTAssertEqual(card.log, ["inspect 154", "read", "verify fixture", "sign 154",
+                                  "inspect 154", "read", "write 2 59", "read", "store 154", "inspect 154"])
         XCTAssertEqual(card.slot.certificate?.publicKey, card.slot.publicKey)
         XCTAssertNotEqual(card.slot.publicKey, old.publicKey)
         let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9a-old.pub"), key: try XCTUnwrap(old.key))
@@ -546,5 +556,304 @@ extension SecurityKeyTests {
         target = try InstallTarget(connection: host, jump: hop, identities: [identity], account: { _ in nil })
         XCTAssertFalse(target.bootstrapUsesPIV)
         XCTAssertTrue(target.jumpUsesPIV)
+    }
+}
+
+extension SecurityKeyTests {
+    func testCHUIDEncoding() throws {
+        let guid = try XCTUnwrap(UUID(uuidString: "00010203-0405-0607-0809-0A0B0C0D0E0F"))
+        let expected = "3019d4e739da739ced39ce739d836858210842108421c84210c3eb3410"
+            + "000102030405060708090a0b0c0d0e0f350832303330303130313e00fe00"
+        XCTAssertEqual(PIVCHUID.encode(guid: guid), KeyDevice.hex(expected, 59))
+        XCTAssertNotEqual(PIVCHUID.encode()[29..<45], PIVCHUID.encode()[29..<45])
+    }
+
+    func testCHUIDReadFailureStopsBeforeGenerationAndExistingObjectIsPreserved() async throws {
+        let card = FakeCard()
+        device.managementKeyState = .protected
+        let request = PIVRequest(type: .ecc, provider: .yubico)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        card.unreadableCHUID = true
+        do {
+            try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+            XCTFail()
+        } catch { XCTAssertEqual(card.log, ["inspect 154", "read"]) }
+        card.unreadableCHUID = false
+        card.objects[PIV.ObjectId.chuid] = Data()
+        try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+        XCTAssertEqual(card.objects[PIV.ObjectId.chuid], Data())
+        XCTAssertFalse(card.log.contains { $0.hasPrefix("write") })
+        XCTAssertNotNil(card.slot.certificate)
+    }
+
+    func testInterruptedCHUIDCanFinishWithoutReplacingKey() async throws {
+        let card = FakeCard()
+        device.managementKeyState = .protected
+        var request = PIVRequest(type: .ecc, provider: .yubico)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        card.interruptCHUID = true
+        do {
+            try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+            XCTFail()
+        } catch is CancellationError {}
+        XCTAssertTrue(device.isPending(card.slot, defaults: defaults))
+        XCTAssertNil(card.slot.certificate)
+        card.interruptCHUID = false
+        request.operation = .finish
+        try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+        XCTAssertEqual(card.log.filter { $0.hasPrefix("create") }.count, 1)
+        XCTAssertEqual(card.objects[PIV.ObjectId.chuid]?.count, 59)
+        XCTAssertEqual(card.slot.certificate?.publicKey, card.slot.publicKey)
+        XCTAssertNil(defaults.string(forKey: device.progressKey(card.slot)))
+    }
+
+    func testRepairRequiresMissingCHUIDAndMatchingCertificate() async throws {
+        let card = FakeCard()
+        device.managementKeyState = .custom(24)
+        try await device.inspectCHUID(card)
+        XCTAssertNil(device.repairSlot)
+        let key = try await card.create(PIVRequest(type: .ecc))
+        card.slot.certificate = try await Enrollment.ecc.certificate(key: key) { try card.signer.signature(for: $0).derRepresentation }
+        device.slots[0] = card.slot
+        try await device.inspectCHUID(card)
+        let before = device
+        XCTAssertTrue(device.validSnapshot(before, for: .repairCHUID))
+        XCTAssertEqual(KeyPrompt(device, .repairCHUID).action, .repairCHUID)
+        device.slots[0].certificate = nil
+        XCTAssertFalse(device.validSnapshot(before, for: .repairCHUID))
+        device = before
+        card.unreadableCHUID = true
+        do { try await device.inspectCHUID(card); XCTFail() } catch { XCTAssertNil(device.repairSlot) }
+        card.unreadableCHUID = false
+        card.log = []
+        let management = String(repeating: "a1", count: 24)
+        try await before.update(card, .repairCHUID, "fixture", "", management)
+        XCTAssertEqual(card.log, ["auth 24", "verify fixture", "inspect 154", "read", "write 2 59", "read"])
+        XCTAssertTrue(card.slot.matches(before.slots[0]))
+        try await device.inspectCHUID(card)
+        XCTAssertNil(device.repairSlot)
+        XCTAssertFalse(device.validSnapshot(before, for: .repairCHUID))
+        do { try await before.update(card, .repairCHUID, "fixture", "", management); XCTFail() }
+        catch { XCTAssertEqual(card.log.filter { $0.hasPrefix("write") }.count, 1) }
+    }
+
+    func testCHUIDReadbackMustMatchBeforeCertificateWrite() async throws {
+        let card = FakeCard()
+        card.corruptCHUID = true
+        device.managementKeyState = .protected
+        let request = PIVRequest(type: .ecc, provider: .yubico)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        do {
+            try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+            XCTFail()
+        } catch {
+            XCTAssertEqual(card.log.suffix(2), ["write 2 59", "read"])
+            XCTAssertTrue(device.isPending(card.slot, defaults: defaults))
+            XCTAssertNil(card.slot.certificate)
+        }
+    }
+}
+
+extension SecurityKeyTests {
+    func testInstallerUsesOrdinaryLoginForRemovedDestinationKey() throws {
+        var host = SavedConnection(name: "", host: "destination", user: "me", identityFile: "/keys/ordinary", credentialID: UUID())
+        host.securityKeyID = "PIV-9c-removed.pub"
+        let target = try InstallTarget(connection: host, jump: nil, identities: [], account: { _ in "me" },
+                                       cardSerial: { _ in XCTFail(); return "42" })
+        XCTAssertTrue(target.confirmationLabel.contains("normal login"))
+        XCTAssertEqual(target.bootstrapSSH, "/usr/bin/ssh")
+        XCTAssertTrue(target.bootstrapArgs.isEmpty)
+        XCTAssertNil(target.bootstrapCard)
+        XCTAssertFalse(target.bootstrapUsesPIV)
+        XCTAssertTrue(target.accounts.isEmpty)
+        let args = KeyInstaller.installationSSH(target)
+        XCTAssertFalse(args.contains { $0.contains("PKCS11") })
+        XCTAssertTrue(args.contains("/keys/ordinary"))
+        XCTAssertEqual(host.securityKeyID, "PIV-9c-removed.pub")
+    }
+
+    func testInstallerStopsForMissingProviderOrHandle() throws {
+        let key = try XCTUnwrap(SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)))
+        let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("YKCS11-9c-example.pub"), key: key)
+        var host = SavedConnection(name: "", host: "destination", user: "me", securityKeyID: identity.id)
+        XCTAssertThrowsError(try InstallTarget(connection: host, jump: nil, identities: [identity], ssh: { _ in nil })) {
+            XCTAssertTrue($0.localizedDescription.contains("libykcs11"))
+        }
+        let type = "sk-ssh-ed25519@openssh.com"
+        let blob = Data([0, 0, 0, UInt8(type.utf8.count)]) + Data(type.utf8) + Data(repeating: 1, count: 32)
+        let fido = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent(UUID().uuidString + ".pub"),
+                               key: try XCTUnwrap(SSHPublicKey(type + " " + blob.base64EncodedString())))
+        host.securityKeyID = fido.id
+        XCTAssertThrowsError(try InstallTarget(connection: host, jump: nil, identities: [fido])) {
+            XCTAssertTrue($0.localizedDescription.contains("handle"))
+        }
+    }
+
+    func testInstallerStopsForRemovedJumpKey() {
+        let hop = SavedConnection(name: "", host: "jump", user: "me", securityKeyID: "PIV-9c-removed.pub")
+        let host = SavedConnection(name: "", host: "destination", user: "me", jumphostConnectionID: hop.id)
+        XCTAssertThrowsError(try InstallTarget(connection: host, jump: hop, identities: [])) {
+            XCTAssertTrue($0.localizedDescription.contains("jump host"))
+            XCTAssertTrue($0.localizedDescription.contains("Use YubiKey"))
+        }
+    }
+}
+
+extension SecurityKeyTests {
+    private func fixtureIdentity(in directory: URL, name: String = "PIV-9a-primary.pub") throws -> KeyIdentity {
+        let key = try XCTUnwrap(SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 3, count: 32))!)))
+        return KeyIdentity(url: directory.appendingPathComponent(name), key: key)
+    }
+
+    func testRemovingKeyClearsAllReferencesOnlyAfterDeletion() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID(), other = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace, other]) { workspace }
+        let key = try fixtureIdentity(in: directory)
+        let jump = SavedConnection(name: "", host: "jump", user: "me", isJumphost: true, securityKeyID: key.id)
+        let host = SavedConnection(name: "", host: "host", user: "me", jumphostConnectionID: jump.id, securityKeyID: key.id)
+        let keep = SavedConnection(name: "", host: "other", user: "me", securityKeyID: "PIV-9a-other.pub")
+        store.add(jump, toWorkspaces: [other])
+        store.add(host)
+        store.add(keep)
+        XCTAssertThrowsError(try key.removeReference(from: store))
+        XCTAssertEqual(store.allConnections, [jump, host, keep])
+        try Data(key.key.line.utf8).write(to: key.url)
+        let changed = expectation(forNotification: ConnectionStore.changedNotification, object: store)
+        changed.assertForOverFulfill = true
+        XCTAssertTrue(try key.removeReference(from: store))
+        wait(for: [changed], timeout: 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: key.url.path))
+        let reloaded = ConnectionStore(directory: directory, workspaceIDs: [workspace, other]) { workspace }
+        XCTAssertEqual(reloaded.allConnections.map(\.securityKeyID), [nil, nil, keep.securityKeyID])
+        XCTAssertEqual(reloaded.connection(id: host.id)?.jumphostConnectionID, jump.id)
+        XCTAssertEqual(reloaded.connection(id: keep.id), keep)
+        var updated = try XCTUnwrap(reloaded.connection(id: host.id))
+        XCTAssertTrue(updated.matchesOpenTunnel(host))
+        XCTAssertTrue(updated.securityKeySummary.contains("Off"))
+        updated.port = 2222
+        XCTAssertFalse(updated.matchesOpenTunnel(host))
+    }
+
+    func testRemovalReportsFailedConnectionSave() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        let key = try fixtureIdentity(in: directory)
+        try Data(key.key.line.utf8).write(to: key.url)
+        store.add(SavedConnection(name: "", host: "dest", user: "me", securityKeyID: key.id))
+        let global = directory.appendingPathComponent("connections.json")
+        try FileManager.default.removeItem(at: global)
+        try FileManager.default.createDirectory(at: global, withIntermediateDirectories: false)
+        XCTAssertFalse(try key.removeReference(from: store))
+        XCTAssertNil(store.allConnections.first?.securityKeyID)
+        try FileManager.default.removeItem(at: global)
+        store.flushPending()
+        let reloaded = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        XCTAssertNil(try XCTUnwrap(reloaded.allConnections.first).securityKeyID)
+    }
+
+    @MainActor func testInstallUpdatesOnlyVerifiedEligibleConnectionsAndKeepsEdits() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        let key = try fixtureIdentity(in: directory)
+        let other = try fixtureIdentity(in: directory, name: "PIV-9a-other.pub")
+        let keys = [key, other]
+        var hosts = ["off", "missing", "valid", "failed", "cancelled", "edited", "deleted", "switched"].map {
+            SavedConnection(name: "", host: $0, user: "me")
+        }
+        hosts[1].securityKeyID = "PIV-9c-gone.pub"
+        hosts[2].securityKeyID = other.id
+        for host in hosts { store.add(host) }
+        let targets = try hosts.map { try InstallTarget(connection: $0, jump: nil, identities: keys) }
+        let updates = hosts.map { ConnectionKeyUpdate($0, jump: nil) }
+        let model = SecurityKeysModel(provider: FakeProvider([]), availability: { _ in [] })
+        model.installBatch(targets, primary: key, updates: Dictionary(uniqueKeysWithValues: updates.enumerated().map { ($0, $1) }),
+                           store: store, library: { keys }) { target, progress in
+            var latest = try XCTUnwrap(hosts.first { $0.host == target.host })
+            switch target.host {
+            case "off": latest.name = "Renamed"; store.update(latest)
+            case "failed": progress("Added"); throw KeyFailure("Denied")
+            case "cancelled": throw CancellationError()
+            case "edited": latest.port = 2222; store.update(latest)
+            case "deleted": store.removeFromAllWorkspaces(latest)
+            case "switched": latest.securityKeyID = other.id; store.update(latest)
+            default: break
+            }
+            progress("Verified")
+        }
+        while model.busy { try await Task.sleep(nanoseconds: 1_000_000) }
+        let reloaded = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        XCTAssertEqual(reloaded.allConnections.map(\.securityKeyID), [key.id, key.id, other.id, nil, nil, nil, other.id])
+        XCTAssertEqual(reloaded.connection(id: hosts[0].id)?.name, "Renamed")
+        XCTAssertEqual(reloaded.connection(id: hosts[5].id)?.port, 2222)
+        XCTAssertNil(reloaded.connection(id: hosts[6].id))
+        XCTAssertEqual(model.results.filter { $0.contains("Connection now uses") }.count, 2)
+        XCTAssertEqual(model.connections, reloaded.allConnections)
+    }
+
+    @MainActor func testInstallOptOutAndBatchCancellation() async throws {
+        XCTAssertNil(ConnectionKeyUpdate.checkbox(count: 0, total: 1))
+        XCTAssertEqual(ConnectionKeyUpdate.checkbox(count: 1, total: 1)?.state, .on)
+        XCTAssertTrue(ConnectionKeyUpdate.checkbox(count: 2, total: 2)?.title.contains("these connections") == true)
+        XCTAssertTrue(ConnectionKeyUpdate.checkbox(count: 1, total: 3)?.title.contains("1 of 3") == true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        let key = try fixtureIdentity(in: directory)
+        let host = SavedConnection(name: "", host: "one", user: "me")
+        store.add(host)
+        let target = try InstallTarget(connection: host, jump: nil, identities: [key])
+        let model = SecurityKeysModel(provider: FakeProvider([]), availability: { _ in [] })
+        model.installBatch([target], primary: key, updates: [:], store: store, library: { [key] }) { _, progress in
+            progress("Verified")
+        }
+        while model.busy { try await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertEqual(store.allConnections, [host])
+        let second = try InstallTarget(address: "me@two")
+        model.installBatch([target, second], primary: key, updates: [0: ConnectionKeyUpdate(host, jump: nil)],
+                           store: store, library: { [key] }) { server, progress in
+            if server.host == "two" { model.cancel() } else { progress("Verified") }
+        }
+        while model.busy { try await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertEqual(store.allConnections, [host])
+    }
+
+    func testConnectionUpdateRejectsChangedLoginOrJump() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = UUID()
+        let store = ConnectionStore(directory: directory, workspaceIDs: [workspace]) { workspace }
+        var jump = SavedConnection(name: "", host: "jump", user: "me")
+        let host = SavedConnection(name: "", host: "host", user: "me", jumphostConnectionID: jump.id)
+        store.add(jump)
+        store.add(host)
+        let update = ConnectionKeyUpdate(host, jump: jump)
+        XCTAssertTrue(update.matches(store, keys: []))
+        let edits: [(inout SavedConnection) -> Void] = [
+            { $0.host = "other" }, { $0.user = "other" }, { $0.port = 2222 }, { $0.credentialID = UUID() },
+            { $0.jumphostConnectionID = nil }, { $0.jumpUser = "other" }, { $0.jumpHost = "other" }, { $0.jumpPort = 2222 }
+        ]
+        for edit in edits {
+            var changed = host
+            edit(&changed)
+            store.update(changed)
+            XCTAssertFalse(update.matches(store, keys: []))
+        }
+        store.update(host)
+        jump.host = "replacement"
+        store.update(jump)
+        XCTAssertFalse(update.matches(store, keys: []))
     }
 }

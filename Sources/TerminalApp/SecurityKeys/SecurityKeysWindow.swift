@@ -166,18 +166,23 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         attempt {
             try KeyIdentity.remember(key, slot: slot.id, selector: slot.selector, yubico: yubico)
             reloadLibrary()
+            NotificationCenter.default.post(name: KeyIdentity.libraryChanged, object: nil)
             selected = identities.first { $0.key == key && $0.usesYubicoProvider == yubico }?.id ?? ""
             message = "Public key saved. Select it in Use YubiKey when editing a connection."
         }
     }
 
     func remove(_ identity: KeyIdentity) {
-        let detail = "Remove only the saved public file. Existing connections that use it will stop opening. "
-            + "The card and server are unchanged."
+        let count = ConnectionStore.shared.allConnections.filter { $0.securityKeyID == identity.id }.count
+        let change = count == 0 ? "No saved connections use it."
+            : count == 1 ? "1 saved connection will use its normal SSH login."
+            : "\(count) saved connections will use their normal SSH login."
+        let detail = "Remove the saved public file? " + change + " The card, servers and open sessions stay unchanged."
         guard confirm("Remove \(TerminalContent.pastePreview(identity.label, limit: .max))?", detail, button: "Remove") else { return }
         attempt {
-            try FileManager.default.removeItem(at: identity.url)
+            let saved = try identity.removeReference(from: .shared)
             reloadLibrary()
+            message = saved ? "Public key removed." : "Public key removed, but the connection changes couldn’t be saved to disk."
         }
     }
 
@@ -194,7 +199,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         attempt { try (identity.key.line + "\n").write(to: url, atomically: true, encoding: .utf8) }
     }
 
-    func confirm(_ title: String, _ detail: String, button: String, typed: String? = nil, accounts: [String] = []) -> Bool {
+    func confirm(_ title: String, _ detail: String, button: String, typed: String? = nil,
+                 accounts: [String] = [], option: NSButton? = nil) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = detail
@@ -207,13 +213,19 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         }
         if !accounts.isEmpty {
             let scroll = NSTextView.scrollableTextView()
-            scroll.frame = NSRect(x: 0, y: 0, width: 340, height: min(160, 24 * accounts.count + 8))
+            scroll.widthAnchor.constraint(equalToConstant: 390).isActive = true
+            scroll.heightAnchor.constraint(equalToConstant: CGFloat(min(160, 48 * accounts.count + 12))).isActive = true
             if let text = scroll.documentView as? NSTextView {
                 text.isEditable = false
                 text.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
                 text.string = accounts.joined(separator: "\n")
             }
-            alert.accessoryView = scroll
+            let stack = NSStackView(views: [scroll])
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            if let option { stack.addArrangedSubview(option) }
+            stack.setFrameSize(stack.fittingSize)
+            alert.accessoryView = stack
         }
         let cancel = alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: button).hasDestructiveAction = typed != nil
@@ -251,6 +263,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         }, done: { entries in
             switch action {
             case .list: self.residents = entries
+            case .repairCHUID:
+                self.refresh(message: "Card ID added. Reinsert your YubiKey, then click Refresh.")
             case .generate(let request):
                 if !self.sshProvider.supports(request.slot, type: request.type, policy: request.policy) {
                     self.refresh(message: "Certificate written. Select Yubico (libykcs11) to use this key for SSH.")
@@ -271,27 +285,28 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         guard let primary else { return }
         attempt {
             results = []
+            identities = KeyIdentity.load()
+            guard identities.contains(primary), backup.isEmpty || identities.contains(where: { $0.id == backup }) else {
+                reloadLibrary()
+                throw KeyFailure("The selected key’s saved file is gone. Choose another key or add it again in Device.")
+            }
             var servers = [InstallTarget]()
+            var updates = [Int: ConnectionKeyUpdate]()
             for connection in targets {
                 do {
                     let jump = connections.first { $0.id == connection.jumphostConnectionID }
-                    var target = try InstallTarget(connection: connection, jump: jump, identities: identities)
-                    if let id = connection.securityKeyID {
-                        guard let key = identities.first(where: { $0.id == id }), let tool = key.ssh else {
-                            throw KeyFailure("Missing bootstrap key.")
-                        }
-                        target.bootstrapFile = nil
-                        target.bootstrapCard = cardSerial(for: key.key)
-                        target.bootstrapArgs = key.args
-                        target.bootstrapSSH = tool
-                    }
-                    if let id = jump?.securityKeyID, let identity = identities.first(where: { $0.id == id }) {
-                        target.jumpCard = cardSerial(for: identity.key)
+                    let target = try InstallTarget(connection: connection, jump: jump, identities: identities,
+                                                   cardSerial: cardSerial(for:))
+                    if connection.securityKeyID == nil || target.missingSecurityKey {
+                        updates[servers.count] = ConnectionKeyUpdate(connection, jump: jump)
                     }
                     servers.append(target)
                 } catch { results.append(connection.displayName + " — " + error.localizedDescription) }
             }
-            if let address { servers = [try InstallTarget(address: address)] }
+            if let address {
+                servers = [try InstallTarget(address: address)]
+                updates = [:]
+            }
             guard !servers.isEmpty else { return }
             let second = identities.first { $0.id == backup && $0.key != primary.key }
             let names = [primary.label, second?.label].compactMap { $0 }
@@ -299,39 +314,65 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             let detail = "Add \(names) to authorized_keys for these accounts? SSH will ask for your existing login, "
                 + "then test the primary key. Keep your existing access until you test every key."
             let title = servers.count == 1 ? "Install on this server?" : "Install on \(servers.count) servers?"
-            guard confirm(title, detail, button: "Install", accounts: servers.map({ $0.label + $0.hop })) else { return }
+            let option = ConnectionKeyUpdate.checkbox(count: updates.count, total: servers.count)
+            guard confirm(title, detail, button: "Install", accounts: servers.map(\.confirmationLabel), option: option) else { return }
             if let device, device.pinAttemptsRemaining == 0, device.slots.contains(where: { $0.key == primary.key }) {
                 throw KeyFailure("The PIV PIN is blocked. Stop and check recovery options.")
             }
-            let start = results.count
-            let labels = servers.map { $0.name.isEmpty ? $0.label : $0.name + " (" + $0.label + ")" }
-            results += labels.map { $0 + " — Waiting" }
-            pendingRows = Set(start..<results.count)
             let selectedCard = cardSerial(for: primary.key)
-            work("Installing. Touch your YubiKey when it flashes.", timeout: UInt64(servers.count) * 240, run: { @MainActor in
-                for (offset, server) in servers.enumerated() {
-                    try Task.checkCancellation()
-                    let row = start + offset
-                    let label = labels[offset]
-                    self.results[row] = label + " — Connecting"
-                    do {
-                        try await KeyInstaller.session(target: server, primary: primary, backup: second,
-                            execute: { args, input in
-                                try await self.ssh(args, input: input, server: server, serial: selectedCard)
-                            }, progress: { state in
-                                self.results[row] = label + " — " + state
-                            })
-                    } catch is CancellationError {
-                        try Task.checkCancellation()
-                        self.results[row] += " — Cancelled"
-                    } catch {
-                        try Task.checkCancellation()
-                        self.results[row] += " — Needs attention. " + error.localizedDescription
-                    }
-                    self.pendingRows.remove(row)
-                }
-            }, done: { self.message = "Finished. Keep recovery access until every server is verified." })
+            installBatch(servers, primary: primary, updates: option?.state == .on ? updates : [:]) { server, progress in
+                try await KeyInstaller.session(target: server, primary: primary, backup: second,
+                    execute: { args, input in
+                        try await self.ssh(args, input: input, server: server, serial: selectedCard)
+                    }, progress: progress)
+            }
         }
+    }
+
+    func installBatch(_ servers: [InstallTarget], primary: KeyIdentity, updates: [Int: ConnectionKeyUpdate],
+                      store: ConnectionStore = .shared, library: @escaping () -> [KeyIdentity] = { KeyIdentity.load() },
+                      verify: @escaping (InstallTarget, (String) -> Void) async throws -> Void) {
+        let start = results.count
+        let labels = servers.map { $0.name.isEmpty ? $0.label : $0.name + " (" + $0.label + ")" }
+        results += labels.map { $0 + " — Waiting" }
+        pendingRows = Set(start..<results.count)
+        work("Installing. Touch your YubiKey when it flashes.", timeout: UInt64(servers.count) * 240, run: { @MainActor in
+            var verified = [Int: ConnectionKeyUpdate]()
+            for (offset, server) in servers.enumerated() {
+                try Task.checkCancellation()
+                let row = start + offset
+                let label = labels[offset]
+                self.results[row] = label + " — Connecting"
+                do {
+                    try await verify(server) { state in self.results[row] = label + " — " + state }
+                    try Task.checkCancellation()
+                    verified[row] = updates[offset]
+                } catch is CancellationError {
+                    try Task.checkCancellation()
+                    self.results[row] += " — Cancelled"
+                } catch {
+                    try Task.checkCancellation()
+                    self.results[row] += " — Needs attention. " + error.localizedDescription
+                }
+                self.pendingRows.remove(row)
+            }
+            return verified
+        }, done: { verified in
+            self.message = "Finished. Keep recovery access until every server is verified."
+            guard !verified.isEmpty else { return }
+            let keys = library()
+            let eligible = keys.contains(primary) ? verified.filter { $0.value.matches(store, keys: keys) } : [:]
+            let saved = store.setSecurityKey(primary.id, for: Set(eligible.values.map { $0.connection.id }))
+            for row in verified.keys {
+                if eligible[row] == nil {
+                    self.results[row] += " — Connection or key changed. Settings left unchanged."
+                } else {
+                    self.results[row] += saved ? " — Connection now uses " + primary.label
+                        : " — Couldn’t save the connection to disk."
+                }
+            }
+            self.connections = store.allConnections
+        })
     }
 
     private func ssh(_ args: [String], input: String, server: InstallTarget, serial: String?) async throws -> KeyToolResult {
@@ -386,18 +427,82 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
 
 extension InstallTarget {
     init(connection: SavedConnection, jump: SavedConnection?, identities: [KeyIdentity],
-         account: (UUID) -> String? = CredentialStore.passwordAccount) throws {
+         account: (UUID) -> String? = CredentialStore.passwordAccount,
+         cardSerial: (SSHPublicKey) -> String? = { _ in nil }, ssh: (KeyIdentity) -> String? = { $0.ssh }) throws {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         try self.init(user: credential?.user ?? connection.user, host: connection.host, port: connection.port,
                       bootstrapFile: credential?.identityFile ?? connection.identityFile)
         let jumpRoute = try connection.jumpRoute(jump, identities: identities)
         route = jumpRoute.arguments
-        bootstrapUsesPIV = KeyIdentity.isPIV(connection.securityKeyID, in: identities)
-        jumpUsesPIV = KeyIdentity.isPIV(jump?.securityKeyID, in: identities)
+        if let id = connection.securityKeyID {
+            if let key = identities.first(where: { $0.id == id }) {
+                guard let tool = ssh(key) else { throw KeyFailure(key.sshRecovery) }
+                bootstrapFile = nil
+                bootstrapSSH = tool
+                bootstrapCard = cardSerial(key.key)
+                bootstrapArgs = key.args
+                bootstrapUsesPIV = key.pivSlot != nil
+            } else {
+                missingSecurityKey = true
+            }
+        }
+        if let id = jump?.securityKeyID, let key = identities.first(where: { $0.id == id }) {
+            jumpCard = cardSerial(key.key)
+            jumpUsesPIV = key.pivSlot != nil
+        }
         name = connection.displayName
         hop = route.isEmpty ? "" : " via " + jumpRoute.label
         let prompts = CredentialStore.promptRoute(for: connection, jump: jump, account: account)
         accounts = prompts.accounts
         hopCount = prompts.hopCount
+    }
+}
+
+extension KeyIdentity {
+    static let libraryChanged = Notification.Name("TerminalSecurityKeysDidChange")
+
+    func removeReference(from store: ConnectionStore) throws -> Bool {
+        try FileManager.default.removeItem(at: url)
+        let ids = store.allConnections.filter { $0.securityKeyID == id }.map(\.id)
+        let saved = store.setSecurityKey(nil, for: Set(ids))
+        NotificationCenter.default.post(name: Self.libraryChanged, object: nil)
+        return saved
+    }
+}
+
+struct ConnectionKeyUpdate {
+    let connection: SavedConnection
+    private let jump: SavedConnection?
+    private let credential: SavedCredential?
+    private let jumpCredential: SavedCredential?
+
+    init(_ connection: SavedConnection, jump: SavedConnection?) {
+        self.connection = connection
+        self.jump = jump
+        credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+        jumpCredential = jump?.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
+    }
+
+    func matches(_ store: ConnectionStore, keys: [KeyIdentity]) -> Bool {
+        guard let current = store.connection(id: connection.id),
+              current.user == connection.user, current.host == connection.host, current.port == connection.port,
+              current.credentialID == connection.credentialID, current.identityFile == connection.identityFile,
+              current.jumpHost == connection.jumpHost, current.jumpUser == connection.jumpUser, current.jumpPort == connection.jumpPort,
+              current.jumphostConnectionID == connection.jumphostConnectionID,
+              current.securityKeyID == connection.securityKeyID,
+              !keys.contains(where: { $0.id == current.securityKeyID }) else { return false }
+        let currentJump = current.jumphostConnectionID.flatMap { store.connection(id: $0) }
+        let fresh = ConnectionKeyUpdate(current, jump: currentJump)
+        return currentJump == jump && fresh.credential == credential && fresh.jumpCredential == jumpCredential
+    }
+
+    @MainActor static func checkbox(count: Int, total: Int) -> NSButton? {
+        guard count > 0 else { return nil }
+        let title = total == 1 ? "Use the primary key for this connection after it’s verified"
+            : count == total ? "Use the primary key for these connections after they’re verified"
+            : "Use the primary key for \(count) of \(total) connections after verification. Others keep their key."
+        let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+        button.state = .on
+        return button
     }
 }

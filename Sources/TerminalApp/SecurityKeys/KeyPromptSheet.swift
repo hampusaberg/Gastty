@@ -3,6 +3,7 @@ import SwiftUI
 struct KeyPrompt: Identifiable {
     enum Kind: String {
         case pin = "Change PIV PIN", puk = "Change PUK", management = "Protect Management Key"
+        case repairCHUID = "Repair Card ID"
         case fidoPIN = "Update FIDO2 PIN", generate = "Set Up PIV Key", list = "Show Credentials", delete = "Delete Credential"
     }
     let id = UUID()
@@ -23,6 +24,7 @@ struct KeyPrompt: Identifiable {
         case .pin: return .pin
         case .puk: return .puk
         case .management: return .management
+        case .repairCHUID: return .repairCHUID
         case .fidoPIN: return .fidoPIN
         case .generate: return .generate(request)
         case .list: return .list
@@ -43,7 +45,7 @@ struct KeyPromptSheet: View {
     @State private var silentConfirmed = false
 
     var managementBytes: Int? {
-        if prompt.kind == .generate, case .custom(let count) = prompt.device.managementKeyState { return count }
+        if [.generate, .repairCHUID].contains(prompt.kind), case .custom(let count) = prompt.device.managementKeyState { return count }
         return nil
     }
 
@@ -86,9 +88,12 @@ struct KeyPromptSheet: View {
                     Toggle("I understand any app running as me can use this key silently while it’s plugged in.",
                            isOn: $silentConfirmed)
                 }
-                if let count = managementBytes {
-                    SecureField("Management key (\(count * 2) hex digits)", text: $management)
-                }
+            }
+            if action == .repairCHUID {
+                Text("Gastty will add the missing card identifier for macOS. Your keys and certificates will stay unchanged.")
+            }
+            if let count = managementBytes {
+                SecureField("Management key (\(count * 2) hex digits)", text: $management)
             }
             if action == .management {
                 Text("Replace the factory key with a random PIN-protected key on the card.")

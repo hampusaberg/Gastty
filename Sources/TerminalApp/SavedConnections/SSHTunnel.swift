@@ -66,7 +66,9 @@ final class TunnelRegistry: NSObject {
 
     @objc private func connectionsChanged() {
         let connections = ConnectionStore.shared.connections
-        for (id, tunnel) in running where !connections.contains(tunnel.connection) { stop(id) }
+        for (id, tunnel) in running where !connections.contains(where: { $0.matchesOpenTunnel(tunnel.connection) }) {
+            stop(id)
+        }
     }
 
     func stop(_ id: UUID) {

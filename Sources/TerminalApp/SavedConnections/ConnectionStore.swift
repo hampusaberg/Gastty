@@ -167,6 +167,16 @@ final class ConnectionStore {
         notify()
     }
 
+    func setSecurityKey(_ key: String?, for ids: Set<UUID>) -> Bool {
+        guard !ids.isEmpty else { return true }
+        for index in allConnections.indices where ids.contains(allConnections[index].id) {
+            allConnections[index].securityKeyID = key
+        }
+        persist(globalChanged: true)
+        notify()
+        return pendingGlobalSave == nil
+    }
+
     func update(_ connection: SavedConnection) {
         update(connection, workspaces: workspaces(for: connection.id), activeFolderID: folderID(for: connection.id))
     }
