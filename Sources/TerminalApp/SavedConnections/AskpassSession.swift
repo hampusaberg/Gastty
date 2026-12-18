@@ -131,7 +131,10 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         pendingReply?.finish(nil)
         pendingReply = nil
         Self.sessions.withLock { $0[name] = nil }
-        if let port { CFMessagePortInvalidate(port) }
+        if let port {
+            nonisolated(unsafe) let closing = port
+            queue.async { CFMessagePortInvalidate(closing) }
+        }
         port = nil
         if let sheet {
             if let parent = sheet.window.sheetParent {
