@@ -156,12 +156,9 @@ final class KeyboardShortcutsView: NSView {
         guard let title = conflict ?? fixed?.title else { return true }
         registryChanged()
         let alert = NSAlert()
+        alert.messageText = "\(binding.displayString) is already assigned to \(title)."
         alert.informativeText = "Choose another combination."
-        if let window {
-            alert.showShortcutConflict(in: window) {
-                alert.messageText = "\(binding.displayString) is already assigned to \(title)."
-            }
-        }
+        if let window { alert.beginSheetModal(for: window) }
         return false
     }
 

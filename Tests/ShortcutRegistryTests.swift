@@ -32,6 +32,21 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertEqual(binding.displayString(in: try layout("RussianWin", type: iso)), "⌃]")
     }
 
+    @MainActor func testPhysicalShortcutConflictsFollowLayout() throws {
+        let swedish = try layout("Swedish-Pro", type: 41)
+        let us = try layout("US", type: 40)
+        for (key, onSwedish, onUS) in [("<", true, false), ("`", false, true)] {
+            let registry = ShortcutRegistry(overrides: ["selectCommandOutput": ShortcutBinding(key: key, mods: .control)])
+            let quick = registry.binding(for: "quickTerminal")
+            XCTAssertEqual(registry.conflict(for: quick, excluding: "quickTerminal", in: swedish) != nil, onSwedish, key)
+            XCTAssertEqual(registry.conflict(for: quick, excluding: "quickTerminal", in: us) != nil, onUS, key)
+        }
+        let rerecorded = ShortcutBinding(key: "<", mods: .control, keyCode: 50)
+        XCTAssertFalse(ShortcutRegistry(overrides: ["quickTerminal": rerecorded]).isOverridden("quickTerminal"))
+        let moved = ShortcutBinding(key: "<", mods: .option, keyCode: 50)
+        XCTAssertTrue(ShortcutRegistry(overrides: ["quickTerminal": moved]).isOverridden("quickTerminal"))
+    }
+
     func testFunctionAndNavigationKeyLabels() throws {
         for number in 1...35 {
             let key = try XCTUnwrap(UnicodeScalar(0xf704 + number - 1))

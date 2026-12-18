@@ -265,6 +265,7 @@ final class QuickTerminalGrip: NSView {
         var heightPercent: Int?
     }
 
+    static let sideWidth: CGFloat = 4
     private let edge: CGRectEdge
     private var drag: Drag?
 
@@ -272,7 +273,7 @@ final class QuickTerminalGrip: NSView {
         self.edge = edge
         let bottom = edge == .minYEdge
         let (grip, body) = content.bounds.divided(atDistance: 9, from: .minYEdge)
-        super.init(frame: bottom ? grip : body.divided(atDistance: 4, from: edge).slice)
+        super.init(frame: bottom ? grip : body.divided(atDistance: Self.sideWidth, from: edge).slice)
         if bottom {
             autoresizingMask = [.width, .maxYMargin]
         } else {
@@ -288,15 +289,22 @@ final class QuickTerminalGrip: NSView {
         layer?.backgroundColor = color.cgColor
     }
 
+    private var canResizeWidth: Bool {
+        (window?.screen?.visibleFrame.width ?? 0) > QuickTerminalGeometry.minimumWidth
+    }
+
     private var cornerWidth: CGFloat {
-        if #available(macOS 15, *) { return 16 }
+        if #available(macOS 15, *), canResizeWidth { return 16 }
         return 0
     }
 
     override func resetCursorRects() {
-        guard edge == .minYEdge else { return addCursorRect(bounds, cursor: .resizeLeftRight) }
+        guard edge == .minYEdge else {
+            if canResizeWidth { addCursorRect(bounds, cursor: .resizeLeftRight) }
+            return
+        }
         addCursorRect(bounds.insetBy(dx: cornerWidth, dy: 0), cursor: .resizeUpDown)
-        if #available(macOS 15, *) {
+        if #available(macOS 15, *), canResizeWidth {
             addCursorRect(bounds.divided(atDistance: cornerWidth, from: .minXEdge).slice,
                           cursor: .frameResize(position: .bottomLeft, directions: .all))
             addCursorRect(bounds.divided(atDistance: cornerWidth, from: .maxXEdge).slice,
@@ -314,14 +322,15 @@ final class QuickTerminalGrip: NSView {
     override func mouseDown(with event: NSEvent) {
         guard let window, let area = window.screen?.visibleFrame else { return }
         let x = event.locationInWindow.x
+        guard edge == .minYEdge || canResizeWidth else { return }
         let resizesWidth = edge != .minYEdge || x < cornerWidth || x >= window.frame.width - cornerWidth
-        drag = Drag(area: area, start: window.convertPoint(toScreen: event.locationInWindow),
+        drag = Drag(area: area, start: NSEvent.mouseLocation,
                     frame: window.frame, resizesWidth: resizesWidth)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let window, var drag else { return }
-        let point = window.convertPoint(toScreen: event.locationInWindow)
+        let point = NSEvent.mouseLocation
         if drag.resizesWidth {
             drag.widthPercent = QuickTerminalGeometry.widthPercent(in: drag.area, frame: drag.frame, from: drag.start.x, to: point.x)
         }

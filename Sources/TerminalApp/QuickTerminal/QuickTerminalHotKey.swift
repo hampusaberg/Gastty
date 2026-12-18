@@ -15,6 +15,8 @@ final class QuickTerminalHotKey {
         didSet { NotificationCenter.default.post(name: Self.changed, object: nil) }
     }
 
+    var isActive: Bool { hotKey != nil }
+
     func start(_ action: @escaping () -> Void) {
         self.action = action
         refresh()
@@ -46,14 +48,15 @@ final class QuickTerminalHotKey {
             return
         }
         let binding = ShortcutRegistry.shared.binding(for: "quickTerminal")
-        guard binding != current else { return }
+        let conflict = ShortcutRegistry.shared.conflict(for: binding, excluding: "quickTerminal")
+        guard binding != current || conflict != nil else { return }
         unregister()
         guard binding.isBound, let code = binding.keyCode,
               !binding.mods.isDisjoint(with: [.command, .option, .control]) else {
             notice = "Record a shortcut with Control, Option or Command."
             return
         }
-        if let conflict = ShortcutRegistry.shared.conflict(for: binding, excluding: "quickTerminal") {
+        if let conflict {
             notice = "Shortcut also assigned to \(conflict.menuTitle). Choose another."
             return
         }

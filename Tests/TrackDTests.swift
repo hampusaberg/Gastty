@@ -156,7 +156,7 @@ final class QuickTerminalTests: XCTestCase {
         XCTAssertEqual(QuickTerminalGeometry.frame(in: laptop, heightPercent: 40, widthPercent: 60),
                        CGRect(x: 270, y: 620, width: 900, height: 360))
         XCTAssertEqual(QuickTerminalGeometry.frame(in: wide, heightPercent: 40, widthPercent: 60),
-                       CGRect(x: 601.5, y: 960, width: 1805, height: 640))
+                       CGRect(x: 602, y: 960, width: 1805, height: 640))
         XCTAssertEqual(QuickTerminalGeometry.frame(in: left, heightPercent: 50, widthPercent: 75),
                        CGRect(x: -1680, y: 240, width: 1440, height: 540))
         XCTAssertEqual(QuickTerminalGeometry.frame(in: small, heightPercent: 100, widthPercent: 30), small)
@@ -172,7 +172,7 @@ final class QuickTerminalTests: XCTestCase {
         let frame = QuickTerminalGeometry.frame(in: area, heightPercent: 40, widthPercent: 60)
         XCTAssertEqual(QuickTerminalGeometry.widthPercent(in: area, frame: frame, from: -1598, to: -1698), 70)
         XCTAssertEqual(QuickTerminalGeometry.widthPercent(in: area, frame: frame, from: -402, to: -302), 70)
-        XCTAssertEqual(QuickTerminalGeometry.widthPercent(in: area, frame: frame, from: -402, to: -1200), 30)
+        XCTAssertEqual(QuickTerminalGeometry.widthPercent(in: area, frame: frame, from: -402, to: -1200), 45)
         XCTAssertEqual(QuickTerminalGeometry.widthPercent(in: area, frame: frame, from: -402, to: 200), 100)
         let laptop = CGRect(x: 0, y: 80, width: 1440, height: 900)
         let minimum = QuickTerminalGeometry.frame(in: laptop, heightPercent: 40, widthPercent: 60)
@@ -206,9 +206,7 @@ final class QuickTerminalTests: XCTestCase {
         let binding = registry.binding(for: "quickTerminal")
         XCTAssertEqual(binding, ShortcutBinding(key: "`", mods: .control, keyCode: 50))
         let custom = ShortcutBinding(key: "t", mods: .command, keyCode: 17)
-        let local = ShortcutBinding(key: custom.currentKey, mods: .command)
-        let conflicts = ShortcutRegistry(overrides: ["newTab": local])
-        XCTAssertEqual(conflicts.conflict(for: custom, excluding: "quickTerminal")?.id, "newTab")
+        XCTAssertEqual(registry.conflict(for: custom, excluding: "quickTerminal", in: nil)?.id, "newTab")
         let overrides = ["quickTerminal": custom, "commandPalette": ShortcutBinding.unbound]
         let data = try JSONEncoder().encode(overrides)
         XCTAssertEqual(try JSONDecoder().decode([String: ShortcutBinding].self, from: data), overrides)

@@ -86,8 +86,7 @@ enum PaletteSources {
                 let category = entry?.category ?? (menu.title.isEmpty ? "Gastty" : menu.title)
                 let active = item.state == .on ? " · On" : ""
                 let enabled = id != "quickTerminal" || SettingsStore.shared.settings.quickTerminalEnabled
-                let title = id == "quickTerminal" ? entry?.menuTitle ?? item.title : item.title
-                items.append(PaletteItem(id: "command:\(id)", source: .command, title: title,
+                items.append(PaletteItem(id: "command:\(id)", source: .command, title: item.title,
                                          detail: category + active, symbol: symbol(for: id),
                                          shortcut: enabled ? binding : .unbound) {
                     menu.update()

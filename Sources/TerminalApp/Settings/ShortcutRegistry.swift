@@ -63,8 +63,12 @@ struct ShortcutBinding: Codable, Hashable {
         .select: "Select", .execute: "Execute", .undo: "Undo", .redo: "Redo", .find: "Find", .help: "Help", .modeSwitch: "Mode Switch",
     ]
 
-    private func resolvedKey(in layout: ShortcutLayout?) -> String {
+    func resolvedKey(in layout: ShortcutLayout?) -> String {
         keyCode.flatMap { layout?.symbol(for: $0) } ?? key
+    }
+
+    func matches(_ other: ShortcutBinding) -> Bool {
+        self == other || keyCode != nil && keyCode == other.keyCode && mods == other.mods
     }
 
     var currentKey: String {
@@ -196,22 +200,22 @@ final class ShortcutRegistry {
         return entry(for: id)?.default ?? .unbound
     }
 
-    func conflict(for candidate: ShortcutBinding, excluding id: String) -> ShortcutEntry? {
+    func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout? = .current) -> ShortcutEntry? {
         guard candidate.isBound else { return nil }
-        let key = candidate.currentKey.lowercased()
+        let key = candidate.resolvedKey(in: layout).lowercased()
         return entries.first {
             let other = binding(for: $0.id)
-            return $0.id != id && other.mods == candidate.mods && other.currentKey.lowercased() == key
+            return $0.id != id && other.mods == candidate.mods && other.resolvedKey(in: layout).lowercased() == key
         }
     }
 
     func isOverridden(_ id: String) -> Bool {
         guard let override = overrides[id] else { return false }
-        return override != (entry(for: id)?.default ?? .unbound)
+        return !override.matches(entry(for: id)?.default ?? .unbound)
     }
 
     func setBinding(_ binding: ShortcutBinding, for id: String) {
-        if let entry = entry(for: id), binding == entry.default {
+        if let entry = entry(for: id), binding.matches(entry.default) {
             overrides.removeValue(forKey: id)
         } else {
             overrides[id] = binding

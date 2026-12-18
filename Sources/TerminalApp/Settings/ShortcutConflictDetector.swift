@@ -175,18 +175,3 @@ final class ShortcutConflictDetector {
         return ShortcutBinding(key: key.lowercased(), mods: mods)
     }
 }
-
-extension NSAlert {
-    func showShortcutConflict(in window: NSWindow, update: @escaping @MainActor () -> Void,
-                              completion: ((NSApplication.ModalResponse) -> Void)? = nil) {
-        update()
-        let center = NotificationCenter.default
-        let observer = center.addObserver(forName: ShortcutRegistry.changedNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { update() }
-        }
-        beginSheetModal(for: window) { response in
-            center.removeObserver(observer)
-            completion?(response)
-        }
-    }
-}
