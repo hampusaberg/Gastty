@@ -15,7 +15,8 @@ enum PaletteSources {
             }
             for (position, tab) in controller.tabBar.sessions.enumerated() {
                 let key = position < 8 ? position + 1 : (position == controller.sessionCount - 1 ? 9 : 0)
-                let shortcut = controller.window === host.window && key > 0 ? "⌘\(key)" : ""
+                let shortcut = controller.window === host.window && key > 0
+                    ? ShortcutBinding(key: String(key), mods: .command) : .unbound
                 items.append(PaletteItem(id: "tab:\(tab.id)", source: .tab, title: tab.title,
                                          detail: "\(name) · Tab \(position + 1)", symbol: "rectangle.on.rectangle",
                                          shortcut: shortcut) { [weak controller, weak tab] in
@@ -84,10 +85,10 @@ enum PaletteSources {
                     : registry.binding(for: id)
                 let category = entry?.category ?? (menu.title.isEmpty ? "Gastty" : menu.title)
                 let active = item.state == .on ? " · On" : ""
-                let enabled = id != "quickTerminal" || SettingsStore.shared.settings.quickTerminalEnabled
+                let enabled = id != "quickTerminal" || QuickTerminalHotKey.shared.isActive
                 items.append(PaletteItem(id: "command:\(id)", source: .command, title: item.title,
                                          detail: category + active, symbol: symbol(for: id),
-                                         shortcut: enabled && binding.isBound ? binding.displayString : "") {
+                                         shortcut: enabled ? binding : .unbound) {
                     menu.update()
                     guard item.isEnabled, !item.isHidden else { return }
                     NSApp.sendAction(action, to: item.target, from: item)

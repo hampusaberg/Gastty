@@ -328,7 +328,7 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(flow.label("Sidebar", "toggleTabLayout"), "Sidebar  ⌃⌥Y")
         XCTAssertEqual(flow.label("Palette", "commandPalette"), "Palette")
         XCTAssertEqual(flow.shortcut("quickConnect"), "⌘K")
-        XCTAssertEqual(flow.shortcut("quickTerminal"), "⌃`")
+        XCTAssertEqual(flow.shortcut("quickTerminal"), registry.binding(for: "quickTerminal").displayString)
         store.update { $0.quickTerminalEnabled = false }
         XCTAssertNil(flow.shortcut("quickTerminal"))
     }

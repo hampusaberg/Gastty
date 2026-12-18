@@ -1,7 +1,52 @@
 import AppKit
+import Carbon
 import XCTest
 
 final class ShortcutRegistryTests: XCTestCase {
+    @MainActor private func layout(_ id: String, type: UInt32) throws -> ShortcutLayout {
+        let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout." + id] as CFDictionary
+        let sources = TISCreateInputSourceList(filter, true).takeRetainedValue() as? [TISInputSource]
+        return try XCTUnwrap(sources?.first.flatMap { ShortcutLayout(source: $0, keyboardType: type) }, id)
+    }
+
+    @MainActor func testPhysicalShortcutOnANSIAndISO() throws {
+        let binding = ShortcutRegistry(overrides: [:]).binding(for: "quickTerminal")
+        let ansi: UInt32 = 40
+        let iso: UInt32 = 41
+        XCTAssertEqual(KBGetLayoutType(Int16(ansi)), PhysicalKeyboardLayoutType(kKeyboardANSI))
+        XCTAssertEqual(KBGetLayoutType(Int16(iso)), PhysicalKeyboardLayoutType(kKeyboardISO))
+        for type in [ansi, iso] {
+            for (id, symbol) in [("US", "`"), ("Swedish", "<"), ("Swedish-Pro", "<"), ("German", "<"), ("French", "<"),
+                                 ("USInternational-PC", "`")] {
+                let source = try layout(id, type: type)
+                XCTAssertEqual(binding.displayString(in: source), "⌃" + symbol, id)
+                XCTAssertEqual(ShortcutBinding(key: "[", mods: .command).displayString(in: source), "⌘[", id)
+            }
+        }
+        let dead = ShortcutBinding(key: "x", mods: [.control, .shift], keyCode: 33)
+        XCTAssertEqual(dead.displayString(in: try layout("French", type: iso)), "⌃⇧^")
+        XCTAssertEqual(dead.displayString(in: nil), "⌃⇧X")
+        let arrow = ShortcutBinding(key: "\u{f702}", mods: .option, keyCode: 123)
+        XCTAssertEqual(arrow.displayString(in: try layout("US", type: ansi)), "⌥←")
+        XCTAssertEqual(binding.displayString(in: try layout("RussianWin", type: ansi)), "⌃Ё")
+        XCTAssertEqual(binding.displayString(in: try layout("RussianWin", type: iso)), "⌃]")
+    }
+
+    @MainActor func testPhysicalShortcutConflictsFollowLayout() throws {
+        let swedish = try layout("Swedish-Pro", type: 41)
+        let us = try layout("US", type: 40)
+        for (key, onSwedish, onUS) in [("<", true, false), ("`", false, true)] {
+            let registry = ShortcutRegistry(overrides: ["selectCommandOutput": ShortcutBinding(key: key, mods: .control)])
+            let quick = registry.binding(for: "quickTerminal")
+            XCTAssertEqual(registry.conflict(for: quick, excluding: "quickTerminal", in: swedish) != nil, onSwedish, key)
+            XCTAssertEqual(registry.conflict(for: quick, excluding: "quickTerminal", in: us) != nil, onUS, key)
+        }
+        let rerecorded = ShortcutBinding(key: "<", mods: .control, keyCode: 50)
+        XCTAssertFalse(ShortcutRegistry(overrides: ["quickTerminal": rerecorded]).isOverridden("quickTerminal"))
+        let moved = ShortcutBinding(key: "<", mods: .option, keyCode: 50)
+        XCTAssertTrue(ShortcutRegistry(overrides: ["quickTerminal": moved]).isOverridden("quickTerminal"))
+    }
+
     func testFunctionAndNavigationKeyLabels() throws {
         for number in 1...35 {
             let key = try XCTUnwrap(UnicodeScalar(0xf704 + number - 1))

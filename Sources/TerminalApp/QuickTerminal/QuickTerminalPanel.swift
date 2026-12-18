@@ -30,7 +30,8 @@ final class QuickTerminalPanel: NSPanel {
 
     private static func targetFrame(on screen: NSScreen?) -> NSRect {
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 900, height: 600)
-        return QuickTerminalGeometry.frame(in: area, percent: SettingsStore.shared.settings.quickTerminalHeight)
+        let settings = SettingsStore.shared.settings
+        return QuickTerminalGeometry.frame(in: area, heightPercent: settings.quickTerminalHeight, widthPercent: settings.quickTerminalWidth)
     }
 
     @objc func reposition() {
@@ -255,39 +256,101 @@ final class QuickTerminalPanel: NSPanel {
 }
 
 final class QuickTerminalGrip: NSView {
-    private var area: NSRect?
-    private var offset: CGFloat = 0
+    private struct Drag {
+        let area: NSRect
+        let start: NSPoint
+        let frame: NSRect
+        let resizesWidth: Bool
+        var widthPercent: Int?
+        var heightPercent: Int?
+    }
+
+    static let sideWidth: CGFloat = 4
+    private let edge: CGRectEdge
+    private var drag: Drag?
+
+    init(in content: NSView, edge: CGRectEdge) {
+        self.edge = edge
+        let bottom = edge == .minYEdge
+        let (grip, body) = content.bounds.divided(atDistance: 9, from: .minYEdge)
+        super.init(frame: bottom ? grip : body.divided(atDistance: Self.sideWidth, from: edge).slice)
+        if bottom {
+            autoresizingMask = [.width, .maxYMargin]
+        } else {
+            autoresizingMask = [.height, edge == .minXEdge ? .maxXMargin : .minXMargin]
+        }
+        content.addSubview(self)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
 
     func applyChromeColor(_ color: NSColor) {
         wantsLayer = true
         layer?.backgroundColor = color.cgColor
     }
 
+    private var canResizeWidth: Bool {
+        (window?.screen?.visibleFrame.width ?? 0) > QuickTerminalGeometry.minimumWidth
+    }
+
+    private var cornerWidth: CGFloat {
+        if #available(macOS 15, *), canResizeWidth { return 16 }
+        return 0
+    }
+
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .resizeUpDown)
+        guard edge == .minYEdge else {
+            if canResizeWidth { addCursorRect(bounds, cursor: .resizeLeftRight) }
+            return
+        }
+        addCursorRect(bounds.insetBy(dx: cornerWidth, dy: 0), cursor: .resizeUpDown)
+        if #available(macOS 15, *), canResizeWidth {
+            addCursorRect(bounds.divided(atDistance: cornerWidth, from: .minXEdge).slice,
+                          cursor: .frameResize(position: .bottomLeft, directions: .all))
+            addCursorRect(bounds.divided(atDistance: cornerWidth, from: .maxXEdge).slice,
+                          cursor: .frameResize(position: .bottomRight, directions: .all))
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard edge == .minYEdge else { return }
         NSColor.secondaryLabelColor.setFill()
         NSBezierPath(roundedRect: NSRect(x: bounds.midX - 20, y: 3, width: 40, height: 3),
                      xRadius: 1.5, yRadius: 1.5).fill()
     }
 
     override func mouseDown(with event: NSEvent) {
-        area = window?.screen?.visibleFrame
-        offset = event.locationInWindow.y
+        guard let window, let area = window.screen?.visibleFrame else { return }
+        let x = event.locationInWindow.x
+        guard edge == .minYEdge || canResizeWidth else { return }
+        let resizesWidth = edge != .minYEdge || x < cornerWidth || x >= window.frame.width - cornerWidth
+        drag = Drag(area: area, start: NSEvent.mouseLocation,
+                    frame: window.frame, resizesWidth: resizesWidth)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let area else { return }
-        let percent = QuickTerminalGeometry.percent(in: area, bottom: NSEvent.mouseLocation.y - offset)
-        window?.setFrame(QuickTerminalGeometry.frame(in: area, percent: percent), display: true)
+        guard let window, var drag else { return }
+        let point = NSEvent.mouseLocation
+        if drag.resizesWidth {
+            drag.widthPercent = QuickTerminalGeometry.widthPercent(in: drag.area, frame: drag.frame, from: drag.start.x, to: point.x)
+        }
+        if edge == .minYEdge {
+            let bottom = drag.frame.minY + (point.y - drag.start.y)
+            drag.heightPercent = QuickTerminalGeometry.heightPercent(in: drag.area, bottom: bottom)
+        }
+        self.drag = drag
+        let settings = SettingsStore.shared.settings
+        let frame = QuickTerminalGeometry.frame(in: drag.area, heightPercent: drag.heightPercent ?? settings.quickTerminalHeight,
+                                                widthPercent: drag.widthPercent ?? settings.quickTerminalWidth)
+        if window.frame != frame { window.setFrame(frame, display: true) }
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let area, let window else { return }
-        let height = QuickTerminalGeometry.percent(in: area, bottom: window.frame.minY)
-        self.area = nil
-        SettingsStore.shared.update { $0.quickTerminalHeight = height }
+        guard let drag, let window else { return }
+        self.drag = nil
+        SettingsStore.shared.update {
+            if let widthPercent = drag.widthPercent, window.frame.width != drag.frame.width { $0.quickTerminalWidth = widthPercent }
+            if let heightPercent = drag.heightPercent, window.frame.height != drag.frame.height { $0.quickTerminalHeight = heightPercent }
+        }
     }
 }

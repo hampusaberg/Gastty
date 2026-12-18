@@ -12,7 +12,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private let chromeSeparator = NSView()
     private var chromeColor = NSColor.windowBackgroundColor
     private var titleFill: NSView?
-    private var grip: QuickTerminalGrip?
+    private var grips: [QuickTerminalGrip] = []
     private var searchBar: SearchBar?
     private var sidebar: ConnectionsSidebar?
     private var connectionsSeparator: NSView?
@@ -53,13 +53,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         root.autoresizingMask = [.width, .height]
         if panel != nil {
             let content = NSView(frame: root.frame)
-            let handle = QuickTerminalGrip(frame: NSRect(x: 0, y: 0, width: content.bounds.width, height: 9))
-            handle.autoresizingMask = [.width, .maxYMargin]
-            root.frame = content.bounds.divided(atDistance: handle.frame.height, from: .minYEdge).remainder
+            content.wantsLayer = true
+            content.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+            content.layer?.masksToBounds = true
             content.addSubview(root)
-            content.addSubview(handle)
+            grips = [.minYEdge, .minXEdge, .maxXEdge].map { QuickTerminalGrip(in: content, edge: $0) }
+            root.frame = content.bounds.divided(atDistance: grips[0].frame.height, from: .minYEdge).remainder
+                .insetBy(dx: QuickTerminalGrip.sideWidth, dy: 0)
             window.contentView = content
-            grip = handle
         } else {
             window.contentView = root
         }
@@ -565,7 +566,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         appliedSettings.windowOpacity = opacity
         appliedSettings.backgroundBlurRadius = blurRadius
         let showingPreview = surfaceContainer.layer?.backgroundColor != nil
-        if opacityChanged || showingPreview != runtime.previewingOpacity {
+        if !grips.isEmpty || opacityChanged || showingPreview != runtime.previewingOpacity {
             applyBackdrop()
         } else {
             syncBlur()
@@ -577,19 +578,27 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
         let themeBg = themeBg ?? currentThemeBackground()
         let backdrop = backdrop
         chromeColor = themeBg.withAlphaComponent(CGFloat(backdrop.opacity))
-        if window.isOpaque == backdrop.translucent { window.isOpaque = !backdrop.translucent }
-        let background = backdrop.translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
+        let rounded = !grips.isEmpty && backdrop.blurRadius == 0
+        let opaque = !rounded && !backdrop.translucent
+        if window.isOpaque != opaque { window.isOpaque = opaque }
+        var background = backdrop.translucent ? NSColor.white.withAlphaComponent(0.001) : themeBg
+        if !grips.isEmpty {
+            window.contentView?.layer?.cornerRadius = rounded ? 10 : 0
+            window.contentView?.layer?.backgroundColor = rounded ? background.cgColor : nil
+            if rounded { background = .clear }
+        }
         if window.backgroundColor != background { window.backgroundColor = background }
         window.hasShadow = true
         surfaceContainer.layer?.backgroundColor = runtime.previewingOpacity ? chromeColor.cgColor : nil
         blur.sync(window, radius: backdrop.blurRadius)
         terminalHeader?.applyChromeColor(chromeColor)
-        grip?.applyChromeColor(chromeColor)
+        grips.forEach { $0.applyChromeColor(chromeColor) }
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             tintNavigation()
             tintSeparators()
             tintSearchBar()
         }
+        if !grips.isEmpty { window.invalidateShadow() }
     }
 
     private func syncBlur() {
@@ -635,6 +644,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     }
 
     func windowDidChangeScreen(_ notification: Notification) {
+        grips.forEach { window?.invalidateCursorRects(for: $0) }
         installedSurfaces.forEach { $0.syncDisplay() }
     }
 

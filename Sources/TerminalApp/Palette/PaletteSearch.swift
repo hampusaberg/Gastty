@@ -25,13 +25,13 @@ struct PaletteItem {
     let title: String
     let detail: String
     let symbol: String
-    let shortcut: String
+    let shortcut: ShortcutBinding
     let run: @MainActor () -> Void
     fileprivate let titleIndex: PaletteText
     fileprivate let detailIndex: PaletteText
 
     init(id: String, source: PaletteSource, title: String, detail: String, symbol: String,
-         shortcut: String = "", run: @escaping @MainActor () -> Void) {
+         shortcut: ShortcutBinding = .unbound, run: @escaping @MainActor () -> Void) {
         self.id = id
         self.source = source
         self.title = title

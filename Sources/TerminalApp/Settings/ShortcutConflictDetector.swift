@@ -42,7 +42,7 @@ final class ShortcutConflictDetector {
             conflicts.append(ShortcutConflict(
                 entryId: entry.id,
                 menuTitle: entry.menuTitle,
-                originalBinding: entry.default,
+                originalBinding: registry.binding(for: entry.id),
                 source: .appShortcutsOverride(remappedTo: Self.parseKeyEquivalent(raw))
             ))
         }
@@ -130,7 +130,7 @@ final class ShortcutConflictDetector {
             newConflicts.append(ShortcutConflict(
                 entryId: entry.id,
                 menuTitle: entry.menuTitle,
-                originalBinding: entry.default,
+                originalBinding: registry.binding(for: entryId),
                 source: .eventTapInterception
             ))
         }

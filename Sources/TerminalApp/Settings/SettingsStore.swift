@@ -15,6 +15,7 @@ final class SettingsStore {
             guard settings != oldValue else { return }
             if persistent { save() }
             var previous = oldValue
+            previous.quickTerminalWidth = settings.quickTerminalWidth
             previous.quickTerminalHeight = settings.quickTerminalHeight
             previous.quickTerminalAutoHide = settings.quickTerminalAutoHide
             previous.quickTerminalEnabled = settings.quickTerminalEnabled

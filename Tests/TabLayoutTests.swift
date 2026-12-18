@@ -57,6 +57,9 @@ final class TabLayoutTests: XCTestCase {
         }
         XCTAssertEqual(quickChanges, 3)
         XCTAssertEqual(layoutFlags, [true, true, false])
+        store.update { $0.quickTerminalWidth = 85 }
+        XCTAssertEqual(quickChanges, 4)
+        XCTAssertEqual(layoutFlags, [true, true, false])
     }
 
     func testShortPanelUsesTopTabsWithoutLosingConnectionsOrHeader() {

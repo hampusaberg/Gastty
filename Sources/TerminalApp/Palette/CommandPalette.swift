@@ -164,6 +164,10 @@ final class CommandPalette: NSPanel, NSTextFieldDelegate, NSTableViewDelegate, N
         field.stringValue = ""
     }
 
+    func refreshShortcuts() {
+        if isVisible { table.reloadData() }
+    }
+
     private func reload() {
         results = search.results(items, query: field.stringValue)
         empty.isHidden = !results.isEmpty
@@ -299,11 +303,11 @@ private final class PaletteRow: NSTableCellView {
     func configure(_ result: PaletteResult) {
         let item = result.item
         icon.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
-        key.stringValue = item.shortcut
+        key.stringValue = item.shortcut.isBound ? item.shortcut.displayString : ""
         name.attributedStringValue = highlight(item.title, offsets: result.titleHits)
         detail.attributedStringValue = highlight(item.detail, offsets: result.detailHits)
         updateColors()
-        setAccessibilityLabel([item.title, item.detail, item.shortcut].filter { !$0.isEmpty }.joined(separator: ", "))
+        setAccessibilityLabel([item.title, item.detail, key.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     private func highlight(_ value: String, offsets: [Int]) -> NSAttributedString {

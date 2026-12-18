@@ -148,8 +148,9 @@ final class KeyboardShortcutsView: NSView {
 
     private func canAssign(_ binding: ShortcutBinding, to id: String) -> Bool {
         let conflict = registry.conflict(for: binding, excluding: id)?.menuTitle
+        let key = binding.currentKey.lowercased()
         let fixed = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
-            $0.identifier == nil && binding.isBound && $0.keyEquivalent.lowercased() == binding.key
+            $0.identifier == nil && binding.isBound && $0.keyEquivalent.lowercased() == key
                 && ShortcutModifiers(eventFlags: $0.keyEquivalentModifierMask) == binding.mods
         }
         guard let title = conflict ?? fixed?.title else { return true }
@@ -183,6 +184,7 @@ final class KeyboardShortcutsView: NSView {
         for entry in registry.entries {
             let binding = registry.binding(for: entry.id)
             rowButtons[entry.id]?.binding = binding
+            resetButtons[entry.id]?.toolTip = "Reset to default (\(entry.default.displayString))"
             resetButtons[entry.id]?.isHidden = !registry.isOverridden(entry.id)
         }
     }
@@ -285,10 +287,8 @@ final class ShortcutRecorderButton: NSButton {
             return
         }
 
-        guard let chars = ShortcutBinding.key(for: event),
-              !chars.isEmpty else {
-            return
-        }
+        let symbol = isGlobal ? ShortcutLayout.current?.symbol(for: event.keyCode) : nil
+        guard let chars = symbol ?? ShortcutBinding.key(for: event), !chars.isEmpty else { return }
         let mods = ShortcutModifiers(eventFlags: event.modifierFlags
             .intersection([.command, .shift, .option, .control]))
         guard !mods.isEmpty else { return }

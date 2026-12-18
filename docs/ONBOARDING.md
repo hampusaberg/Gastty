@@ -25,7 +25,7 @@ The examples are illustrations. They run once per visit and show their final sta
 | Page | Try it in a terminal |
 | --- | --- |
 | SSH from one place | Open Connections (⌘S) or Quick Connect (⌘K). Save jump hosts and port forwards. Option-drag to upload to a saved pane. Copy a disconnected transcript before Reconnect (⌘R). See [SSH panes and security keys](SSH.md). |
-| Work across panes | Search with [Command Palette](COMMAND-PALETTE.md) (⇧⌘P) or toggle Quick Terminal (Control + backtick). Split Right (⌘D) and Zoom Focused Pane (⇧⌘Return). Snippets (⇧⌘S) insert into one pane. Broadcast (⇧⌘B) sends typing to all writable panes in the tab. |
+| Work across panes | Search with [Command Palette](COMMAND-PALETTE.md) (⇧⌘P) or toggle [Quick Terminal](COMMAND-PALETTE.md#quick-terminal) (Control + backtick on US keyboards, Control + < on many European ISO keyboards). Split Right (⌘D) and Zoom Focused Pane (⇧⌘Return). Snippets (⇧⌘S) insert into one pane. Broadcast (⇧⌘B) sends typing to all writable panes in the tab. |
 | Keep track of running jobs | Right-click to pin or color tabs. Check exit dots, agent icons, background alerts and OSC 9;4 progress. Use **Gastty → Secure Keyboard Entry** or **View → Read-Only Pane**. See [Tab indicators and input](APPEARANCE.md#tab-indicators). |
 
 These are default shortcuts. The tour reads your bindings from **Settings → Keyboard** and omits the keys for unbound commands.

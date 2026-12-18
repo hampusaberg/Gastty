@@ -14,6 +14,7 @@ struct AppSettings: Codable, Equatable {
     var quickTerminalEnabled = true
     var quickTerminalAutoHide = true
     var quickTerminalHeight = 40
+    var quickTerminalWidth = 60
     var fontFamily: String = ""
     var fontSize: Double = 13
     var fontThicken = false
@@ -85,7 +86,9 @@ struct AppSettings: Codable, Equatable {
         quickTerminalEnabled = (try? container.decode(Bool.self, forKey: .quickTerminalEnabled)) ?? quickTerminalEnabled
         quickTerminalAutoHide = (try? container.decode(Bool.self, forKey: .quickTerminalAutoHide)) ?? quickTerminalAutoHide
         let height = (try? container.decode(Int.self, forKey: .quickTerminalHeight)) ?? quickTerminalHeight
-        quickTerminalHeight = QuickTerminalGeometry.clamp(height)
+        quickTerminalHeight = QuickTerminalGeometry.clamp(height, to: QuickTerminalGeometry.heightLimits)
+        let width = (try? container.decode(Int.self, forKey: .quickTerminalWidth)) ?? quickTerminalWidth
+        quickTerminalWidth = QuickTerminalGeometry.clamp(width, to: QuickTerminalGeometry.widthLimits)
         fontFamily = (try? container.decode(String.self, forKey: .fontFamily)) ?? fontFamily
         let size = (try? container.decode(Double.self, forKey: .fontSize)) ?? fontSize
         fontSize = Self.snappedFontSize(size)
