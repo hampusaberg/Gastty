@@ -228,7 +228,7 @@ final class SecurityKeyTests: XCTestCase {
         XCTAssertTrue(command.contains("PKCS11Provider=" + KeyTools.appleProvider))
         XCTAssertFalse(command.contains("ControlPath=none"))
         XCTAssertFalse(command.contains("PreferredAuthentications=publickey"))
-        let verify = KeyInstaller.verify(try InstallTarget(address: "me@alias"), ssh: "ssh", identity: identity.args)
+        let verify = KeyInstaller.verify(try InstallTarget(address: "me@alias"), ssh: "ssh", identity: identity.authentication.args)
         XCTAssertTrue(verify.contains("PreferredAuthentications=publickey"))
         XCTAssertTrue(verify.contains("KbdInteractiveAuthentication=no"))
         XCTAssertFalse(command.contains("'-F'"))
@@ -385,7 +385,7 @@ extension SecurityKeyTests {
                 XCTAssertEqual(policy.warning != nil, pin == .never || touch == .never)
             }
         }
-        XCTAssertTrue(PIVPreset.convenient.policy?.warning?.contains("may still ask") == true)
+        XCTAssertTrue(PIVPreset.convenient.policy?.warning?.contains("without a PIN") == true)
     }
 
     func testFirmwareGates() {

@@ -6,6 +6,9 @@ ssh_bin=${GASTTY_SSH_BIN:-ssh}
 # Open the private result once and unlink it now. Only Gastty and this
 # supervisor keep descriptors. Never pass the descriptor to the SSH client.
 if [[ $1 == pane ]]; then
+    if [[ $* == *IdentityAgent=/tmp/gastty-piv-* ]]; then
+        printf '%s\n' 'Touch your YubiKey when it blinks.' >&2
+    fi
     result=$2
     shift 2
     exec 3>"$result" || exit 1
@@ -46,6 +49,7 @@ fi
 resolve_config() {
     command "$ssh_bin" -G "$@" 2>/dev/null | /usr/bin/awk '
         $1 == "stricthostkeychecking" {policy = $2}
+        /^proxycommand / {gsub(/IdentityAgent=\/tmp\/gastty-piv-[0-9]+-[A-F0-9-]+\/agent/, "IdentityAgent=gastty-piv")}
         /^(user|hostname|port|proxyjump|proxycommand) / {target = target $0 "\n"}
         /^controlmaster / {master = $2}
         /^controlpath / {path = substr($0, 13)}
@@ -202,7 +206,7 @@ trap 'interrupted HUP' HUP
 
 # Never change persistence or close a socket managed by the user.
 mux=()
-if [[ ! $socket ]]; then
+if [[ ! $socket && $* != *IdentityAgent=/tmp/gastty-piv-* ]]; then
     dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX) || exec "$ssh_bin" "${options[@]}" "$@"
     if default_control_path; then
         /bin/rm -f "$dir/config"

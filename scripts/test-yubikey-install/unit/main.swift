@@ -14,7 +14,7 @@ for invalid in ["-bad", "user@x:65536", "user@x:0", "a@bad'host", "a@host;whoami
 let script = KeyInstaller.remote
 precondition(script.hasPrefix("exec sh -c '") && !script.contains(ed.blob) && !script.contains("\n") && !script.contains("!"))
 let identity = KeyIdentity(url: URL(fileURLWithPath: "/tmp/space and ' quote.pub"), key: ed)
-let verify = KeyInstaller.verify(target, ssh: "/usr/bin/ssh", identity: identity.args)
+let verify = KeyInstaller.verify(target, ssh: "/usr/bin/ssh", identity: identity.authentication.args)
 for arg in ["StrictHostKeyChecking=yes", "IdentityAgent=none", "IdentitiesOnly=yes", "PreferredAuthentications=publickey", "ControlPath=none",
             "PKCS11Provider=" + KeyTools.appleProvider, identity.url.path, "user@host", "true"] { precondition(verify.contains(arg)) }
 let proof = "debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:" + ed.fingerprint + "\nAuthenticated to host ([127.0.0.1]:2222) using \"publickey\"."

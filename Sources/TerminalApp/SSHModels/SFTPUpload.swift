@@ -39,6 +39,7 @@ final class SFTPUpload: @unchecked Sendable {
         }
         try write(Data([1]) + number(UInt32(3)))
         let version = try readPacket()
+        progress(0)
         guard version.starts(with: [2, 0, 0, 0, 3]) else { throw KeyFailure("This server does not support SFTP v3.") }
         let folder = try Self.folder(directory)
         for (index, file) in files.enumerated() {

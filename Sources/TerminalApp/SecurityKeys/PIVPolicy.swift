@@ -49,8 +49,7 @@ struct PIVPolicy: Equatable {
     var warning: String? {
         if requiresConfirmation { return "Any app running as you can use this key silently while it’s plugged in." }
         if pin == .never {
-            return "Anyone with the plugged-in key can use it without a device PIN. "
-                + "Apple’s SSH provider may still ask for a PIN."
+            return "Anyone with the plugged-in key can sign without a PIN. Touch it only for an expected login."
         }
         if touch == .never { return "After PIN verification, signing needs no physical touch." }
         return nil
@@ -109,6 +108,19 @@ extension KeyDevice {
 }
 
 extension KeyIdentity {
+    mutating func recordPolicy(from slots: [CardSlot], defaults: UserDefaults = .standard) {
+        guard let pivSlot, let policy = slots.first(where: {
+            !$0.unknown && $0.id == pivSlot && $0.key == key
+        })?.policy else { return }
+        pinNever = policy.pin == .never
+        Self.store(pinNever: pinNever, slot: pivSlot, key: key, defaults: defaults)
+    }
+
+    static func store(pinNever: Bool, slot: String, key: SSHPublicKey, defaults: UserDefaults) {
+        let name = policyKey(slot, key)
+        if pinNever { defaults.set(true, forKey: name) } else { defaults.removeObject(forKey: name) }
+    }
+
     func missing(on device: KeyDevice?) -> Bool {
         guard let pivSlot, let slot = device?.slots.first(where: { $0.id == pivSlot }), !slot.unknown else { return false }
         return slot.publicKey == nil || (slot.key != nil && slot.key != key)
