@@ -83,6 +83,36 @@
 </head>
 <body>
   <div class="page-header">Gastty — All Releases</div>
+  <section class="release" id="0-8-1">
+    <div class="release-tag">v0.8.1<span class="pub-date">Fri, 18 Dec 2026</span></div>
+    <h1 class="release-title">v0.8.1</h1>
+    <h2>What's new</h2>
+<p>Gastty 0.8.1 makes YubiKey logins smoother, tidies up the Quick Terminal and fixes the welcome tour.</p>
+<h3>YubiKey and SSH</h3>
+<ul>
+<li><strong>Log in without the YubiKey when it isn't plugged in.</strong> A saved connection that uses a YubiKey now switches to your normal SSH login when no YubiKey is connected, and tells you so in the pane. Plug the key back in and reconnect to use it again. This is on by default. To always require the key, clear <strong>Use normal SSH login if the YubiKey isn't plugged in</strong> in the connection.</li>
+<li><strong>Connect Without YubiKey.</strong> If a key login fails, this new button beside Reconnect gives you one normal login. Your saved settings stay the same.</li>
+<li><strong>No PIN prompt for PIN Never keys.</strong> Saved logins, key installs, tunnels and uploads no longer ask for a PIN the key doesn't need. If you added your key in 0.8.0, open <strong>File → Security Keys</strong> and click <strong>Refresh</strong> once with the key plugged in.</li>
+<li><strong>New and freshly reset YubiKeys work right away.</strong> Gastty adds the missing card ID when it creates a key, so <strong>Add to Gastty</strong> no longer stays greyed out. For a key made in 0.8.0, use <strong>Device → Repair Card ID…</strong>.</li>
+<li><strong>Connections follow your keys.</strong> Installing a key on a server sets that connection to use it once the login is verified. Removing a key turns it off in the connections that used it.</li>
+</ul>
+<h3>Quick Terminal</h3>
+<ul>
+<li><strong>No longer full width.</strong> It now opens centred at 60% of the screen. Drag either side or the bottom edge to resize it, or use the new Width slider in <strong>Settings → Keyboard</strong>. Set it to 100% for the old look.</li>
+<li><strong>Shortcuts match your keyboard.</strong> The Quick Terminal shortcut shows the symbol printed on your own key, such as ⌃&lt; on Swedish, German and French keyboards and ⌃` on US ones. The View menu shows it too on macOS 14 and later.</li>
+</ul>
+<h3>Welcome tour</h3>
+<ul>
+<li>Switching between Rich and Minimal no longer makes the tour jump around.</li>
+<li>Opacity and blur now preview live on the tour page.</li>
+<li><strong>Browse all themes</strong> now looks like a button.</li>
+</ul>
+<h3>Good to know</h3>
+<p>Saved logins that use a security key no longer share connections through <code class="notranslate">ControlMaster</code>, so a login with your key can't reuse a connection opened without it. A key that asks for its PIN once per session asks again for each new connection. Normal logins keep your sharing settings.</p>
+<h3>Installing</h3>
+<p>Download <strong>Gastty-v0.8.1.dmg</strong> below, or use <strong>Gastty → Check for Updates…</strong>. Gastty runs on Apple Silicon Macs only and isn't notarized by Apple yet. If macOS blocks the first launch, open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</p>
+<p><strong>Full Changelog</strong>: <a class="commit-link" href="https://github.com/hampusaberg/Gastty/compare/v0.8.0...v0.8.1">hampusaberg/Gastty@<tt>v0.8.0...v0.8.1</tt></a></p>
+  </section>
   <section class="release" id="0-8-0">
     <div class="release-tag">v0.8.0<span class="pub-date">Fri, 18 Dec 2026</span></div>
     <h1 class="release-title">v0.8.0</h1>

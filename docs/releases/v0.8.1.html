@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gastty v0.8.1</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --text: #1d1d1f;
+      --secondary: #6e6e73;
+      --code-bg: #f0f0f0;
+      --pre-bg: #f5f5f7;
+      --link: #0066cc;
+      --rule: #e5e5ea;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1c1c1e;
+        --text: #f2f2f7;
+        --secondary: #98989d;
+        --code-bg: #2c2c2e;
+        --pre-bg: #2c2c2e;
+        --link: #6ea3ff;
+        --rule: #38383a;
+      }
+    }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+    body {
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 18px 22px;
+    }
+    .tag-header { color: var(--secondary); font-size: 0.85em; margin-bottom: 0.4em; }
+    h1, h2, h3 { font-weight: 600; line-height: 1.25; margin: 1.2em 0 0.35em; }
+    h1 { font-size: 1.4em; margin-top: 0; }
+    h2 { font-size: 1.15em; }
+    h3 { font-size: 1.05em; }
+    p { margin: 0.5em 0; }
+    ul, ol { margin: 0.3em 0 0.7em 1.4em; padding: 0; }
+    li { margin: 0.15em 0; }
+    a { color: var(--link); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: var(--code-bg);
+      padding: 0.1em 0.35em;
+      border-radius: 3px;
+    }
+    pre {
+      background: var(--pre-bg);
+      padding: 0.7em 0.9em;
+      border-radius: 6px;
+      overflow-x: auto;
+      margin: 0.7em 0;
+    }
+    pre code { background: transparent; padding: 0; font-size: 0.85em; }
+    blockquote {
+      margin: 0.5em 0;
+      padding: 0 0.8em;
+      border-left: 3px solid var(--rule);
+      color: var(--secondary);
+    }
+    hr { border: none; border-top: 1px solid var(--rule); margin: 1em 0; }
+    table { border-collapse: collapse; margin: 0.7em 0; }
+    th, td { padding: 0.35em 0.7em; border: 1px solid var(--rule); }
+    img { max-width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="tag-header">Gastty v0.8.1</div>
+  <h2>What's new</h2>
+<p>Gastty 0.8.1 makes YubiKey logins smoother, tidies up the Quick Terminal and fixes the welcome tour.</p>
+<h3>YubiKey and SSH</h3>
+<ul>
+<li><strong>Log in without the YubiKey when it isn't plugged in.</strong> A saved connection that uses a YubiKey now switches to your normal SSH login when no YubiKey is connected, and tells you so in the pane. Plug the key back in and reconnect to use it again. This is on by default. To always require the key, clear <strong>Use normal SSH login if the YubiKey isn't plugged in</strong> in the connection.</li>
+<li><strong>Connect Without YubiKey.</strong> If a key login fails, this new button beside Reconnect gives you one normal login. Your saved settings stay the same.</li>
+<li><strong>No PIN prompt for PIN Never keys.</strong> Saved logins, key installs, tunnels and uploads no longer ask for a PIN the key doesn't need. If you added your key in 0.8.0, open <strong>File → Security Keys</strong> and click <strong>Refresh</strong> once with the key plugged in.</li>
+<li><strong>New and freshly reset YubiKeys work right away.</strong> Gastty adds the missing card ID when it creates a key, so <strong>Add to Gastty</strong> no longer stays greyed out. For a key made in 0.8.0, use <strong>Device → Repair Card ID…</strong>.</li>
+<li><strong>Connections follow your keys.</strong> Installing a key on a server sets that connection to use it once the login is verified. Removing a key turns it off in the connections that used it.</li>
+</ul>
+<h3>Quick Terminal</h3>
+<ul>
+<li><strong>No longer full width.</strong> It now opens centred at 60% of the screen. Drag either side or the bottom edge to resize it, or use the new Width slider in <strong>Settings → Keyboard</strong>. Set it to 100% for the old look.</li>
+<li><strong>Shortcuts match your keyboard.</strong> The Quick Terminal shortcut shows the symbol printed on your own key, such as ⌃&lt; on Swedish, German and French keyboards and ⌃` on US ones. The View menu shows it too on macOS 14 and later.</li>
+</ul>
+<h3>Welcome tour</h3>
+<ul>
+<li>Switching between Rich and Minimal no longer makes the tour jump around.</li>
+<li>Opacity and blur now preview live on the tour page.</li>
+<li><strong>Browse all themes</strong> now looks like a button.</li>
+</ul>
+<h3>Good to know</h3>
+<p>Saved logins that use a security key no longer share connections through <code class="notranslate">ControlMaster</code>, so a login with your key can't reuse a connection opened without it. A key that asks for its PIN once per session asks again for each new connection. Normal logins keep your sharing settings.</p>
+<h3>Installing</h3>
+<p>Download <strong>Gastty-v0.8.1.dmg</strong> below, or use <strong>Gastty → Check for Updates…</strong>. Gastty runs on Apple Silicon Macs only and isn't notarized by Apple yet. If macOS blocks the first launch, open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</p>
+<p><strong>Full Changelog</strong>: <a class="commit-link" href="https://github.com/hampusaberg/Gastty/compare/v0.8.0...v0.8.1">hampusaberg/Gastty@<tt>v0.8.0...v0.8.1</tt></a></p>
+</body>
+</html>
