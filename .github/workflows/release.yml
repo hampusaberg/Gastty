@@ -1,17 +1,20 @@
 name: Release
 
-# Every v* tag push (including on forks) requires Developer ID signing,
-# notarization and Sparkle signing before publication. Forks without these
-# secrets can run workflow_dispatch for an unsigned test DMG only.
+# Every v* tag push requires the Sparkle key. With all six Apple secrets the
+# release is signed with Developer ID and notarized. With none of them it is
+# ad hoc signed, and users approve the first launch in System Settings. A
+# partial set fails. workflow_dispatch builds an unsigned test DMG only.
 #
-# Required repository secrets:
+# Apple secrets, all or none:
 #   MACOS_CERTIFICATE         - base64-encoded `.p12` Developer ID Application
 #   MACOS_CERTIFICATE_PWD     - password for that .p12
 #   MACOS_KEYCHAIN_PASSWORD   - any string (used to create a temp keychain)
 #   MACOS_NOTARIZATION_USER   - Apple ID
 #   MACOS_NOTARIZATION_PWD    - app-specific password
 #   MACOS_NOTARIZATION_TEAM   - Team ID
-#   SPARKLE_PRIVATE_KEY      - base64 EdDSA key matching SUPublicEDKey
+#
+# Always required:
+#   SPARKLE_PRIVATE_KEY       - base64 EdDSA key matching SUPublicEDKey
 
 on:
   push:
@@ -52,9 +55,10 @@ jobs:
     env:
       APP_PATH: build/Build/Products/Release/Gastty.app
       RELEASE_ENTITLEMENTS: Sources/TerminalApp/Terminal.entitlements
+      DEVELOPER_ID: 'false'
 
     steps:
-      - name: Require release signing and notarization secrets
+      - name: Select release signing
         if: github.event_name == 'push'
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
@@ -65,15 +69,24 @@ jobs:
           MACOS_NOTARIZATION_TEAM: ${{ secrets.MACOS_NOTARIZATION_TEAM }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          missing=0
-          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PWD MACOS_KEYCHAIN_PASSWORD \
-                      MACOS_NOTARIZATION_USER MACOS_NOTARIZATION_PWD MACOS_NOTARIZATION_TEAM SPARKLE_PRIVATE_KEY; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::Missing required release secret $name"
-              missing=1
-            fi
+          if [[ -z "$SPARKLE_PRIVATE_KEY" ]]; then
+            echo "::error::Missing required release secret SPARKLE_PRIVATE_KEY"
+            exit 1
+          fi
+          missing=()
+          names=(MACOS_CERTIFICATE MACOS_CERTIFICATE_PWD MACOS_KEYCHAIN_PASSWORD
+                 MACOS_NOTARIZATION_USER MACOS_NOTARIZATION_PWD MACOS_NOTARIZATION_TEAM)
+          for name in "${names[@]}"; do
+            if [[ -z "${!name}" ]]; then missing+=("$name"); fi
           done
-          exit "$missing"
+          if ((${#missing[@]} == 0)); then
+            echo "DEVELOPER_ID=true" >> "$GITHUB_ENV"
+          elif ((${#missing[@]} == ${#names[@]})); then
+            echo "::warning::No Apple secrets. Publishing an ad hoc signed release without notarization."
+          else
+            echo "::error::Incomplete Apple secrets, missing: ${missing[*]}"
+            exit 1
+          fi
 
       - name: Check out repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -129,7 +142,7 @@ jobs:
       - name: Build arm64 Release app
         run: |
           signing=(CODE_SIGN_IDENTITY=-)
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$DEVELOPER_ID" == true ]]; then
             # Sign the finished bundle inside-out in the next step.
             signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGN_ENTITLEMENTS="$RELEASE_ENTITLEMENTS")
           fi
@@ -142,9 +155,12 @@ jobs:
             ONLY_ACTIVE_ARCH=NO "${signing[@]}" build
           lipo "$APP_PATH/Contents/MacOS/Gastty" -verify_arch arm64
           lipo "$APP_PATH/Contents/MacOS/GasttyAskpass" -verify_arch arm64
+          if [[ "$DEVELOPER_ID" != true ]]; then
+            codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          fi
 
       - name: Import Developer ID Application certificate
-        if: github.event_name == 'push'
+        if: env.DEVELOPER_ID == 'true'
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
@@ -172,7 +188,7 @@ jobs:
           echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
 
       - name: Sign nested Sparkle code and hardened app
-        if: github.event_name == 'push'
+        if: env.DEVELOPER_ID == 'true'
         run: |
           set -euo pipefail
           sign() {
@@ -202,7 +218,7 @@ jobs:
           done
 
       - name: Notarize, staple and verify app
-        if: github.event_name == 'push'
+        if: env.DEVELOPER_ID == 'true'
         env:
           MACOS_NOTARIZATION_USER: ${{ secrets.MACOS_NOTARIZATION_USER }}
           MACOS_NOTARIZATION_PWD: ${{ secrets.MACOS_NOTARIZATION_PWD }}
@@ -227,7 +243,7 @@ jobs:
           hdiutil verify "$DMG"
 
       - name: Sign, notarize, staple and verify DMG
-        if: github.event_name == 'push'
+        if: env.DEVELOPER_ID == 'true'
         env:
           DMG: ${{ steps.tag.outputs.artifact }}.dmg
           MACOS_NOTARIZATION_USER: ${{ secrets.MACOS_NOTARIZATION_USER }}
@@ -239,7 +255,7 @@ jobs:
           spctl -a -vv -t open --context context:primary-signature "$DMG"
 
       - name: Delete temporary signing keychain
-        if: always() && github.event_name == 'push'
+        if: always() && env.DEVELOPER_ID == 'true'
         run: |
           keychain="$RUNNER_TEMP/build.keychain-db"
           if [[ -f "$keychain" ]]; then

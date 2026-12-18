@@ -17,13 +17,14 @@
 
 ## [Download Gastty for Mac ↓](https://github.com/hampusaberg/Gastty/releases/latest)
 
-Requires **macOS 13 Ventura or later** on an **Apple Silicon Mac**. Both the app and disk image are [signed with Developer ID and notarized by Apple](.github/workflows/release.yml).
+Requires **macOS 13 Ventura or later** on an **Apple Silicon Mac**. Gastty isn’t notarized by Apple yet, so macOS asks you to approve it the first time you open it.
 
 ### Install
 
 1. Open the [latest release](https://github.com/hampusaberg/Gastty/releases/latest) and download the **.dmg** file under **Assets**.
 2. Open the disk image, drag **Gastty** to **Applications**, then eject the disk image.
-3. Launch **Gastty** from Applications. The [welcome tour](docs/ONBOARDING.md) lets you try tab layouts, pick a theme and review shortcuts. Choose **Start Using Gastty** to save your choices, or **Skip** to open a terminal with the defaults. Revisit it from **Help → Show Welcome Tour…**.
+3. Launch **Gastty** from Applications. If macOS blocks it, click **Done**, open **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. You only need to do this once.
+4. The [welcome tour](docs/ONBOARDING.md) lets you try tab layouts, pick a theme and review shortcuts. Choose **Start Using Gastty** to save your choices, or **Skip** to open a terminal with the defaults. Revisit it from **Help → Show Welcome Tour…**.
 
 **Updates** arrive through Sparkle. Gastty checks automatically by default. Choose **Gastty → Check for Updates…** to check manually.
 
