@@ -156,8 +156,8 @@ final class OnboardingWindowTests: XCTestCase {
             XCTAssertTrue(try XCTUnwrap(tour.window).isOpaque)
             XCTAssertEqual(pane.background.alphaComponent, 1)
             XCTAssertFalse(preview.runtime)
-            XCTAssertEqual(preview.terminal.applied.last?.opacity, 0.85)
-            XCTAssertEqual(preview.terminal.applied.last?.blurRadius, 20)
+            XCTAssertEqual(preview.terminal.applied.last?.opacity, preview.saved.windowOpacity)
+            XCTAssertEqual(preview.terminal.applied.last?.blurRadius, preview.saved.backgroundBlurRadius)
             XCTAssertEqual(flow.opacity, 0.85)
             XCTAssertEqual(flow.blurRadius, 20)
             let option = reduce ? "Reduce Transparency" : "Increase Contrast"
@@ -231,7 +231,7 @@ final class OnboardingWindowTests: XCTestCase {
         preview.terminal.visibleForPreview = true
         preview.terminal.fullScreen = true
         preview.update((0.55, 30))
-        XCTAssertEqual(preview.terminal.applied.last?.opacity, 0.55)
+        XCTAssertTrue(preview.terminal.applied.isEmpty)
         XCTAssertTrue(preview.transitions.isEmpty)
         preview.terminal.fullScreen = false
         for opacity in [0.55, 0.5, 0.45] { preview.update((opacity, 30)) }
@@ -250,6 +250,35 @@ final class OnboardingWindowTests: XCTestCase {
         preview.update((0.45, 50))
         preview.update((0.85, 20))
         XCTAssertFalse(preview.runtime)
+    }
+
+    func testEnteringFullScreenEndsPreviewAndRestoresTerminal() {
+        let preview = Preview()
+        preview.update((0.55, 30))
+        XCTAssertTrue(preview.runtime)
+        preview.terminal.fullScreen = true
+        preview.update((0.5, 30))
+        XCTAssertEqual(preview.transitions, [true, false])
+        XCTAssertEqual(preview.terminal.applied.last?.opacity, preview.saved.windowOpacity)
+        let count = preview.terminal.applied.count
+        preview.update((0.45, 30))
+        XCTAssertEqual(preview.terminal.applied.count, count)
+    }
+
+    func testMatchSystemAppearanceChangeSwitchesTheme() throws {
+        let preview = Preview()
+        preview.saved.lightTheme = "TokyoNight Day"
+        let (tour, flow) = try appearanceTour(preview)
+        let root = try XCTUnwrap(tour.window?.contentView)
+        tour.chooseTheme("Nord")
+        flow.store.update { $0.matchesSystemAppearance = true }
+        XCTAssertEqual(flow.theme, "TokyoNight Day")
+        XCTAssertTrue(views(NSTextField.self, in: root).contains { $0.stringValue.hasSuffix("Choose your light theme.") })
+        tour.chooseTheme("Dracula")
+        var expected = flow.store.settings
+        expected.lightTheme = "Dracula"
+        for _ in OnboardingFlow.Step.allCases where !flow.finished { try advance(root) }
+        XCTAssertEqual(flow.store.settings, expected)
     }
 
     func testSettingsRefreshUntouchedFieldsAndFinishSavesDraft() async throws {

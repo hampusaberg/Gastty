@@ -14,7 +14,7 @@ final class OnboardingFlow {
     private let registry: ShortcutRegistry
     private let preview: (LayoutPreference, SidebarRowDensity) -> Void
     let firstRun: Bool
-    let themeKey: WritableKeyPath<AppSettings, String>
+    private let dark: Bool
     private(set) var step = Step.welcome
     private(set) var finished = false
     private var draftLayout: LayoutPreference?
@@ -22,13 +22,20 @@ final class OnboardingFlow {
     var hasLayoutDraft: Bool { draftLayout != nil }
     var layout: LayoutPreference { draftLayout ?? store.settings.tabLayout }
     var density: SidebarRowDensity { draftDensity ?? store.settings.sidebarRowDensity }
-    private var draftTheme: String?
+    private var draftTheme: (key: WritableKeyPath<AppSettings, String>, name: String)?
     private var draftOpacity: Double?
     private var draftBlurRadius: Int?
 
+    var themeKey: WritableKeyPath<AppSettings, String> {
+        store.settings.matchesSystemAppearance ? (dark ? \.darkTheme : \.lightTheme) : \.theme
+    }
+
     var theme: String {
-        get { draftTheme ?? store.settings[keyPath: themeKey] }
-        set { draftTheme = newValue == store.settings[keyPath: themeKey] ? nil : newValue }
+        get {
+            if let draftTheme, draftTheme.key == themeKey { return draftTheme.name }
+            return store.settings[keyPath: themeKey]
+        }
+        set { draftTheme = newValue == store.settings[keyPath: themeKey] ? nil : (themeKey, newValue) }
     }
 
     var opacity: Double {
@@ -52,7 +59,7 @@ final class OnboardingFlow {
         self.preview = preview
         let saved = store.settings
         firstRun = !saved.hasCompletedOnboarding
-        themeKey = saved.matchesSystemAppearance ? (dark ? \.darkTheme : \.lightTheme) : \.theme
+        self.dark = dark
     }
 
     static func previewTarget<Window>(in orderedWindows: [Window], allWindows: @autoclosure () -> [Window],
@@ -85,10 +92,11 @@ final class OnboardingFlow {
             } else {
                 finished = true
                 preview(layout, density)
+                let key = themeKey, theme = theme
                 store.update {
                     $0.tabLayout = layout
                     $0.sidebarRowDensity = density
-                    if let draftTheme { $0[keyPath: themeKey] = draftTheme }
+                    $0[keyPath: key] = theme
                     if let draftOpacity { $0.windowOpacity = draftOpacity }
                     if let draftBlurRadius { $0.backgroundBlurRadius = draftBlurRadius }
                     $0.hasCompletedOnboarding = true

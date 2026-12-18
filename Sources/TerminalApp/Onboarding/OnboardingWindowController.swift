@@ -111,6 +111,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             refreshLayoutControls()
             if densityControl?.selectedSegment != densitySegment { refreshDensityPreview() }
         case .appearance:
+            appearanceSubtitle?.stringValue = appearanceHint
             themeTiles.forEach { $0.refreshSelection(selectedName: flow.theme) }
             refreshCustomThemeLabel()
             refreshBackdrop(updateTerminals: false)
@@ -490,6 +491,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private var themeTiles: [ThemeTileView] = []
     private weak var customThemeLabel: NSTextField?
 
+    private weak var appearanceSubtitle: NSTextField?
+    private var appearanceHint: String {
+        flow.themeKey == \.theme
+            ? "You can change your theme, opacity and blur in Settings → Appearance."
+            : "Match system appearance is on. Choose your " + (flow.themeKey == \.darkTheme ? "dark" : "light") + " theme."
+    }
+
     private func makeAppearanceStep() -> NSView {
         material.state = .inactive
         material.isHidden = true
@@ -504,9 +512,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let title = label("Choose your look", size: 25, weight: .semibold)
         stack.addArrangedSubview(title)
 
-        let subtitle = label(flow.themeKey == \.theme
-            ? "You can change your theme, opacity and blur in Settings → Appearance."
-            : "Match system appearance is on. Choose your " + (flow.themeKey == \.darkTheme ? "dark" : "light") + " theme.")
+        let subtitle = label(appearanceHint)
+        appearanceSubtitle = subtitle
         subtitle.font = .systemFont(ofSize: 13)
         subtitle.textColor = .secondaryLabelColor
         stack.addArrangedSubview(subtitle)

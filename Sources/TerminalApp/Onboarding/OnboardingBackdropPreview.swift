@@ -16,7 +16,10 @@ struct OnboardingBackdropPreview {
                          previewingOpacity: Bool, setOpacityPreview: (Bool) -> Void) {
         let original = (opacity: saved.windowOpacity, blurRadius: saved.backgroundBlurRadius)
         let values = draft ?? original
-        let changed = values != original && terminals.contains { $0.visibleForPreview }
+        let changed = values != original && terminals.contains {
+            $0.visibleForPreview && $0.backdrop(opacity: values.opacity, blurRadius: values.blurRadius)
+                != $0.backdrop(opacity: original.opacity, blurRadius: original.blurRadius)
+        }
         guard changed || active else { return }
 
         let needsPreview = changed && values.opacity != original.opacity && terminals.contains {
