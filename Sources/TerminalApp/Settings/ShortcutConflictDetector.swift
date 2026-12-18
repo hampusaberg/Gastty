@@ -42,7 +42,7 @@ final class ShortcutConflictDetector {
             conflicts.append(ShortcutConflict(
                 entryId: entry.id,
                 menuTitle: entry.menuTitle,
-                originalBinding: entry.default,
+                originalBinding: registry.binding(for: entry.id),
                 source: .appShortcutsOverride(remappedTo: Self.parseKeyEquivalent(raw))
             ))
         }
@@ -130,7 +130,7 @@ final class ShortcutConflictDetector {
             newConflicts.append(ShortcutConflict(
                 entryId: entry.id,
                 menuTitle: entry.menuTitle,
-                originalBinding: entry.default,
+                originalBinding: registry.binding(for: entryId),
                 source: .eventTapInterception
             ))
         }
@@ -173,5 +173,20 @@ final class ShortcutConflictDetector {
         }
         guard key.count == 1 else { return nil }
         return ShortcutBinding(key: key.lowercased(), mods: mods)
+    }
+}
+
+extension NSAlert {
+    func showShortcutConflict(in window: NSWindow, update: @escaping @MainActor () -> Void,
+                              completion: ((NSApplication.ModalResponse) -> Void)? = nil) {
+        update()
+        let center = NotificationCenter.default
+        let observer = center.addObserver(forName: ShortcutRegistry.changedNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { update() }
+        }
+        beginSheetModal(for: window) { response in
+            center.removeObserver(observer)
+            completion?(response)
+        }
     }
 }

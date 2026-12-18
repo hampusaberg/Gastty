@@ -94,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardLayoutChanged),
+                                               name: NSTextInputContext.keyboardSelectionDidChangeNotification, object: nil)
         QuickTerminalHotKey.shared.start { [weak self] in self?.toggleQuickTerminal(nil) }
         NotificationCenter.default.addObserver(self, selector: #selector(quickTerminalChanged),
                                                name: SettingsStore.quickTerminalChanged, object: nil)
@@ -251,9 +253,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         (quickTerminal?.window as? QuickTerminalPanel)?.toggle()
     }
 
+    @objc private func keyboardLayoutChanged() {
+        NotificationCenter.default.post(name: ShortcutRegistry.changedNotification, object: nil)
+    }
+
     @objc private func shortcutsDidChange(_ note: Notification) {
         QuickTerminalHotKey.shared.refresh()
         NSApp.mainMenu = makeMainMenu()
+        palette?.refreshShortcuts()
     }
 
     @objc private func didWake(_ note: Notification) {
@@ -295,11 +302,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = conflicts.count == 1
             ? "A keyboard shortcut isn't working"
             : "\(conflicts.count) keyboard shortcuts aren't working"
-        alert.informativeText = Self.describe(conflicts: conflicts)
         alert.addButton(withTitle: "Open Settings")
         alert.addButton(withTitle: "Open macOS Keyboard Settings")
         alert.addButton(withTitle: "Ignore")
-        alert.beginSheetModal(for: window) { [weak self] response in
+        alert.showShortcutConflict(in: window) {
+            alert.informativeText = Self.describe(conflicts: conflicts)
+        } completion: { [weak self] response in
             guard let self else { return }
             switch response {
             case .alertFirstButtonReturn:
@@ -713,8 +721,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let binding = ShortcutRegistry.shared.binding(for: id)
         let item = menu.addItem(withTitle: entry.menuTitle,
                                 action: action,
-                                keyEquivalent: binding.key)
+                                keyEquivalent: binding.currentKey)
         item.identifier = NSUserInterfaceItemIdentifier(id)
+        item.allowsAutomaticKeyEquivalentLocalization = false
+        item.allowsAutomaticKeyEquivalentMirroring = false
         item.keyEquivalentModifierMask = binding.mods.eventFlags
         item.target = entry.usesResponderChain ? nil : self
         return item
@@ -907,6 +917,11 @@ extension AppDelegate: NSMenuItemValidation {
             let onboarding = onboardingWindow?.window.map { $0.isKeyWindow || $0.attachedSheet?.isKeyWindow == true } == true
             let target = onboarding ? nil : currentTerminalController()?.closeTarget
             item.title = target?.title ?? ShortcutRegistry.shared.entry(for: "closeActive")?.menuTitle ?? "Close"
+        }
+        if item.action == #selector(toggleQuickTerminal(_:)) {
+            let binding = ShortcutRegistry.shared.binding(for: "quickTerminal")
+            let enabled = SettingsStore.shared.settings.quickTerminalEnabled && binding.isBound
+            item.title = "Toggle Quick Terminal" + (enabled ? "    \(binding.displayString)" : "")
         }
         if item.action == #selector(toggleTabLayout(_:)) {
             item.state = SettingsStore.shared.settings.tabLayout == .sidebar ? .on : .off

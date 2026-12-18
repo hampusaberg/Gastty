@@ -179,7 +179,9 @@ final class QuickTerminalTests: XCTestCase {
         let binding = registry.binding(for: "quickTerminal")
         XCTAssertEqual(binding, ShortcutBinding(key: "`", mods: .control, keyCode: 50))
         let custom = ShortcutBinding(key: "t", mods: .command, keyCode: 17)
-        XCTAssertEqual(registry.conflict(for: custom, excluding: "quickTerminal")?.id, "newTab")
+        let local = ShortcutBinding(key: custom.currentKey, mods: .command)
+        let conflicts = ShortcutRegistry(overrides: ["newTab": local])
+        XCTAssertEqual(conflicts.conflict(for: custom, excluding: "quickTerminal")?.id, "newTab")
         let overrides = ["quickTerminal": custom, "commandPalette": ShortcutBinding.unbound]
         let data = try JSONEncoder().encode(overrides)
         XCTAssertEqual(try JSONDecoder().decode([String: ShortcutBinding].self, from: data), overrides)

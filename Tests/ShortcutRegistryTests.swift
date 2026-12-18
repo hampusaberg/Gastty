@@ -1,7 +1,37 @@
 import AppKit
+import Carbon
 import XCTest
 
 final class ShortcutRegistryTests: XCTestCase {
+    @MainActor private func layout(_ id: String, type: UInt32) throws -> ShortcutLayout {
+        let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout." + id] as CFDictionary
+        let sources = TISCreateInputSourceList(filter, true).takeRetainedValue() as? [TISInputSource]
+        return try XCTUnwrap(sources?.first.flatMap { ShortcutLayout(source: $0, keyboardType: type) }, id)
+    }
+
+    @MainActor func testPhysicalShortcutOnANSIAndISO() throws {
+        let binding = ShortcutRegistry(overrides: [:]).binding(for: "quickTerminal")
+        let ansi: UInt32 = 40
+        let iso: UInt32 = 41
+        XCTAssertEqual(KBGetLayoutType(Int16(ansi)), PhysicalKeyboardLayoutType(kKeyboardANSI))
+        XCTAssertEqual(KBGetLayoutType(Int16(iso)), PhysicalKeyboardLayoutType(kKeyboardISO))
+        for type in [ansi, iso] {
+            for (id, symbol) in [("US", "`"), ("Swedish", "<"), ("Swedish-Pro", "<"), ("German", "<"), ("French", "<"),
+                                 ("USInternational-PC", "`")] {
+                let source = try layout(id, type: type)
+                XCTAssertEqual(binding.displayString(in: source), "⌃" + symbol, id)
+                XCTAssertEqual(ShortcutBinding(key: "[", mods: .command).displayString(in: source), "⌘[", id)
+            }
+        }
+        let dead = ShortcutBinding(key: "x", mods: [.control, .shift], keyCode: 33)
+        XCTAssertEqual(dead.displayString(in: try layout("French", type: iso)), "⌃⇧^")
+        XCTAssertEqual(dead.displayString(in: nil), "⌃⇧X")
+        let arrow = ShortcutBinding(key: "\u{f702}", mods: .option, keyCode: 123)
+        XCTAssertEqual(arrow.displayString(in: try layout("US", type: ansi)), "⌥←")
+        XCTAssertEqual(binding.displayString(in: try layout("RussianWin", type: ansi)), "⌃Ё")
+        XCTAssertEqual(binding.displayString(in: try layout("RussianWin", type: iso)), "⌃]")
+    }
+
     func testFunctionAndNavigationKeyLabels() throws {
         for number in 1...35 {
             let key = try XCTUnwrap(UnicodeScalar(0xf704 + number - 1))

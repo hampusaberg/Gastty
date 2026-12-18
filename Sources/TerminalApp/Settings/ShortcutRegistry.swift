@@ -63,8 +63,22 @@ struct ShortcutBinding: Codable, Hashable {
         .select: "Select", .execute: "Execute", .undo: "Undo", .redo: "Redo", .find: "Find", .help: "Help", .modeSwitch: "Mode Switch",
     ]
 
+    private func resolvedKey(in layout: ShortcutLayout?) -> String {
+        keyCode.flatMap { layout?.symbol(for: $0) } ?? key
+    }
+
+    var currentKey: String {
+        keyCode == nil ? key : resolvedKey(in: .current)
+    }
+
     var displayString: String {
+        displayString(in: keyCode == nil ? nil : .current)
+    }
+
+    func displayString(in layout: ShortcutLayout?) -> String {
         guard isBound else { return "—" }
+        let key = resolvedKey(in: layout)
+        if key == " " { return mods.displayString + "Space" }
         guard key.unicodeScalars.count == 1, let scalar = key.unicodeScalars.first else {
             return mods.displayString + key.uppercased()
         }
@@ -184,9 +198,10 @@ final class ShortcutRegistry {
 
     func conflict(for candidate: ShortcutBinding, excluding id: String) -> ShortcutEntry? {
         guard candidate.isBound else { return nil }
+        let key = candidate.currentKey.lowercased()
         return entries.first {
             let other = binding(for: $0.id)
-            return $0.id != id && other.key == candidate.key && other.mods == candidate.mods
+            return $0.id != id && other.mods == candidate.mods && other.currentKey.lowercased() == key
         }
     }
 
