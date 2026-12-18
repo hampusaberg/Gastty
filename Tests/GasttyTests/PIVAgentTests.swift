@@ -537,14 +537,22 @@ extension PIVAgentTests {
         let key = loginIdentity
         let host = SavedConnection(name: "", host: "dest.invalid", user: "alex", securityKeyID: key.id)
         let login = try SSHLogin(host, jump: nil, credential: nil, identities: [key]) { .unknown }
-        let local = "Last login: Fri Jan  2 10:19:25 on ttys005\n"
         let refused = "Touch your YubiKey when it blinks.\nsign_and_send_pubkey: signing failed for RSA \"/keys/PIV.pub\" "
             + "from agent: agent refused operation\nalex@dest.invalid: Permission denied (publickey).\n"
-        XCTAssertEqual(login.failure(.unavailable, output: local + refused), .unavailable)
-        XCTAssertTrue(login.offersNormalLogin(status: 255, hint: nil, output: local + refused))
-        let remote = local + "Last login: Fri Jan  2 09:00:00 2026 from 192.0.2.1\n" + refused
-        XCTAssertNil(login.failure(.unavailable, output: remote))
-        XCTAssertFalse(login.offersNormalLogin(status: 255, hint: nil, output: remote))
+        let rejected = "C_Login failed: 160\nalex@dest.invalid: Permission denied (publickey).\n"
+        for origin in ["Fri Jan  2 10:19:25 on ttys005", "Fri Dec 18 08:00:01 on console", "Fri Dec 18 08:00:01 from 192.0.2.7"] {
+            let local = "Last login: " + origin + "   \n"
+            XCTAssertEqual(login.failure(.unavailable, output: local + refused), .unavailable, origin)
+            XCTAssertEqual(login.failure(nil, output: local + rejected), .rejected, origin)
+            XCTAssertTrue(login.offersNormalLogin(status: 255, hint: nil, output: local + refused), origin)
+            for banner in ["", local] {
+                for server in ["from 192.0.2.1", "on tty1"] {
+                    let remote = banner + "Last login: Fri Jan  2 09:00:00 2026 " + server + "\n" + refused
+                    XCTAssertNil(login.failure(.unavailable, output: remote), server)
+                    XCTAssertFalse(login.offersNormalLogin(status: 255, hint: nil, output: remote), server)
+                }
+            }
+        }
     }
 
     func testOnlyUnsharedKeyLoginsRequestPrivateSetupConnection() throws {
