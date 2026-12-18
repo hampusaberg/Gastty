@@ -36,7 +36,8 @@ def adapt(path, declaration, invocation, body, guard=None, end="}", step="  "):
 
 
 shell = """if [[ -n ${GHOSTTY_RESOURCES_DIR-} && -f "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" ]]; then
-  /bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" shell "$@"
+  /bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" shell "$@" ||
+    /bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" ended $?
 else
   command ssh "$@"
 fi"""
@@ -50,6 +51,7 @@ adapt("fish/vendor_conf.d/ghostty-shell-integration.fish",
       '"$GHOSTTY_BIN_DIR/ghostty" +ssh $flags -- $argv',
       """if test -n "$GHOSTTY_RESOURCES_DIR"; and test -f "$GHOSTTY_RESOURCES_DIR/../gastty-ssh"
     /bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" shell $argv
+    or /bin/bash "$GHOSTTY_RESOURCES_DIR/../gastty-ssh" ended $status
 else
     command ssh $argv
 end""", "if not functions -q ssh", end="end", step="    ")
@@ -58,7 +60,15 @@ adapt("elvish/lib/ghostty-integration.elv", r"fn[ \t]+ssh-integration[ \t]+\{[ \
       """use os
 if (and (has-env GHOSTTY_RESOURCES_DIR) (not-eq $E:GHOSTTY_RESOURCES_DIR "") ^
         (os:is-regular $E:GHOSTTY_RESOURCES_DIR"/../gastty-ssh")) {
-  /bin/bash $E:GHOSTTY_RESOURCES_DIR"/../gastty-ssh" shell $@args
+  try {
+    /bin/bash $E:GHOSTTY_RESOURCES_DIR"/../gastty-ssh" shell $@args
+  } catch error {
+    if (and (has-key $error[reason] exit-status) (eq $error[reason][exit-status] 255)) {
+      /bin/bash $E:GHOSTTY_RESOURCES_DIR"/../gastty-ssh" ended 255
+    } else {
+      fail $error
+    }
+  }
 } else {
   (external ssh) $@args
 }""")
@@ -68,7 +78,9 @@ adapt("nushell/vendor/autoload/ghostty.nu",
       """let resources = $env.GHOSTTY_RESOURCES_DIR? | default ""
 let launcher = $resources | path join ".." "gastty-ssh"
 if ($resources | is-not-empty) and ($launcher | path exists) {
-  ^/bin/bash $launcher shell ...$args
+  try { ^/bin/bash $launcher shell ...$args } catch {|error|
+    if $error.exit_code? == 255 { ^/bin/bash $launcher ended 255 detached } else { $error.raw }
+  }
 } else {
   ^ssh ...$args
 }""")

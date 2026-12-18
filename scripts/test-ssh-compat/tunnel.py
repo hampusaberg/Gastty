@@ -32,6 +32,8 @@ while True:
         os.killpg(ssh, 0)
     except ProcessLookupError:
         break
+    except PermissionError:
+        pass
     assert time.monotonic() - start < 1, "SSH group survived owner SIGKILL"
     time.sleep(0.01)
 with socket.socket() as check:

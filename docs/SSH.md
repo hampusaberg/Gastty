@@ -64,6 +64,10 @@ For a failed signature, check the disconnected header and its tooltip. A rejecte
 
 Gastty writes new public references with mode 0600. Migration preserves read-only permissions. Opening or refreshing Security Keys compares them with the selected device. **Not on this key** in Servers or Export can mean a reset, a replacement or a different device. **Remove…** deletes the local reference and sets **Use YubiKey** to **Off** for all saved connections that use it, including jump hosts. Their next login uses ordinary SSH. Open sessions stay connected. Revoke server access separately.
 
+## Dropped connections
+
+When a connection drops while a remote program is running, that program cannot turn off the terminal modes it enabled. If you typed `ssh` in a local shell with Gastty's shell integration, Gastty turns off mouse reporting, the alternate screen and other leftover modes before the prompt returns. Background jobs such as `ssh -N host &` and commands with piped or redirected output are left alone. The cleanup does not run if your shell defines its own `ssh` function, or after you suspend `ssh` with `~^Z` and resume it. In those cases, and for other programs, choose **View → Reset Terminal**.
+
 ## Dropping files
 
 - Drop files onto a terminal to insert shell-quoted paths at the cursor. Quoting targets POSIX shells. Ghostty may ask before pasting paths that include line breaks.
