@@ -148,7 +148,8 @@ enum KeyInstaller {
     }
 
     static func endedAfterLogin(_ output: String) -> Bool {
-        let lines = output.split(whereSeparator: \.isNewline)
+        var lines = output.split(whereSeparator: \.isNewline)[...]
+        if let first = lines.first, first.hasPrefix("Last login:"), first.contains(" on tty") { lines.removeFirst() }
         if lines.contains(where: { $0.hasPrefix("Last login:") }) { return true }
         let last = lines.last { !$0.allSatisfy(\.isWhitespace) } ?? ""
         return last.hasPrefix("Connection to ") && last.contains(" closed") || last.hasPrefix("client_loop: ")

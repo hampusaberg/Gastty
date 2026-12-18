@@ -529,6 +529,24 @@ extension PIVAgentTests {
         }
     }
 
+    func testMissingUSBVendorIsAbsent() {
+        XCTAssertEqual(YubiKeyPresence.check(vendor: 0xfffe), .absent)
+    }
+
+    func testLocalLoginLineDoesNotHideKeyFailure() throws {
+        let key = loginIdentity
+        let host = SavedConnection(name: "", host: "dest.invalid", user: "alex", securityKeyID: key.id)
+        let login = try SSHLogin(host, jump: nil, credential: nil, identities: [key]) { .unknown }
+        let local = "Last login: Fri Jan  2 10:19:25 on ttys005\n"
+        let refused = "Touch your YubiKey when it blinks.\nsign_and_send_pubkey: signing failed for RSA \"/keys/PIV.pub\" "
+            + "from agent: agent refused operation\nalex@dest.invalid: Permission denied (publickey).\n"
+        XCTAssertEqual(login.failure(.unavailable, output: local + refused), .unavailable)
+        XCTAssertTrue(login.offersNormalLogin(status: 255, hint: nil, output: local + refused))
+        let remote = local + "Last login: Fri Jan  2 09:00:00 2026 from 192.0.2.1\n" + refused
+        XCTAssertNil(login.failure(.unavailable, output: remote))
+        XCTAssertFalse(login.offersNormalLogin(status: 255, hint: nil, output: remote))
+    }
+
     func testOnlyUnsharedKeyLoginsRequestPrivateSetupConnection() throws {
         var identity = loginIdentity
         var host = SavedConnection(name: "", host: "dest.invalid", user: "alex", identityFile: "/keys/ControlPath=none",

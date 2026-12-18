@@ -5,12 +5,12 @@ import IOKit.usb
 enum YubiKeyPresence {
     case present, absent, unknown
 
-    static func check() -> Self {
+    static func check(vendor: Int = 0x1050) -> Self {
         let match = [kIOProviderClassKey: kIOUSBHostDeviceClassName,
-                     kIOPropertyMatchKey: [kUSBHostMatchingPropertyVendorID: 0x1050]] as CFDictionary
+                     kIOPropertyMatchKey: [kUSBHostMatchingPropertyVendorID: vendor]] as CFDictionary
         var devices: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, match, &devices) == KERN_SUCCESS,
-              devices != 0 else { return .unknown }
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, match, &devices) == KERN_SUCCESS else { return .unknown }
+        guard devices != 0 else { return .absent }
         defer { IOObjectRelease(devices) }
         let device = IOIteratorNext(devices)
         guard device != 0 else { return IOIteratorIsValid(devices) != 0 ? .absent : .unknown }

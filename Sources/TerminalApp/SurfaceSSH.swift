@@ -6,7 +6,7 @@ extension SSHLogin {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         let jump = connection.jumphostConnectionID.flatMap { ConnectionStore.shared.connection(id: $0) }
         try self.init(connection, jump: jump, credential: credential, identities: KeyIdentity.load(),
-                      withoutYubiKey: withoutYubiKey, presence: YubiKeyPresence.check)
+                      withoutYubiKey: withoutYubiKey, presence: { YubiKeyPresence.check() })
     }
 }
 
