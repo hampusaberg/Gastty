@@ -174,7 +174,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
 
     func remove(_ identity: KeyIdentity) {
         let count = ConnectionStore.shared.allConnections.filter { $0.securityKeyID == identity.id }.count
-        let change = count == 1 ? "1 saved connection will use its normal SSH login."
+        let change = count == 0 ? "No saved connections use it."
+            : count == 1 ? "1 saved connection will use its normal SSH login."
             : "\(count) saved connections will use their normal SSH login."
         let detail = "Remove the saved public file? " + change + " The card, servers and open sessions stay unchanged."
         guard confirm("Remove \(TerminalContent.pastePreview(identity.label, limit: .max))?", detail, button: "Remove") else { return }
@@ -284,6 +285,11 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         guard let primary else { return }
         attempt {
             results = []
+            identities = KeyIdentity.load()
+            guard identities.contains(primary), backup.isEmpty || identities.contains(where: { $0.id == backup }) else {
+                reloadLibrary()
+                throw KeyFailure("The selected key’s saved file is gone. Choose another key or add it again in Device.")
+            }
             var servers = [InstallTarget]()
             var updates = [Int: ConnectionKeyUpdate]()
             for connection in targets {
@@ -308,7 +314,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             let detail = "Add \(names) to authorized_keys for these accounts? SSH will ask for your existing login, "
                 + "then test the primary key. Keep your existing access until you test every key."
             let title = servers.count == 1 ? "Install on this server?" : "Install on \(servers.count) servers?"
-            let option = ConnectionKeyUpdate.checkbox(count: updates.count)
+            let option = ConnectionKeyUpdate.checkbox(count: updates.count, total: servers.count)
             guard confirm(title, detail, button: "Install", accounts: servers.map(\.confirmationLabel), option: option) else { return }
             if let device, device.pinAttemptsRemaining == 0, device.slots.contains(where: { $0.key == primary.key }) {
                 throw KeyFailure("The PIV PIN is blocked. Stop and check recovery options.")
@@ -361,7 +367,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
                 if eligible[row] == nil {
                     self.results[row] += " — Connection or key changed. Settings left unchanged."
                 } else {
-                    self.results[row] += saved ? " — Connection now uses " + primary.label : " — Couldn’t save the connection to disk."
+                    self.results[row] += saved ? " — Connection now uses " + primary.label
+                        : " — Couldn’t save the connection to disk."
                 }
             }
             self.connections = store.allConnections
@@ -489,10 +496,11 @@ struct ConnectionKeyUpdate {
         return currentJump == jump && fresh.credential == credential && fresh.jumpCredential == jumpCredential
     }
 
-    @MainActor static func checkbox(count: Int) -> NSButton? {
+    @MainActor static func checkbox(count: Int, total: Int) -> NSButton? {
         guard count > 0 else { return nil }
-        let title = count == 1 ? "Use this key for the connection after it’s verified"
-            : "Use this key for each of the \(count) connections after verification"
+        let title = total == 1 ? "Use the primary key for this connection after it’s verified"
+            : count == total ? "Use the primary key for these connections after they’re verified"
+            : "Use the primary key for \(count) of \(total) connections after verification. Others keep their key."
         let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
         button.state = .on
         return button

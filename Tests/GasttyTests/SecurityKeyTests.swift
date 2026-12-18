@@ -803,9 +803,10 @@ extension SecurityKeyTests {
     }
 
     @MainActor func testInstallOptOutAndBatchCancellation() async throws {
-        XCTAssertNil(ConnectionKeyUpdate.checkbox(count: 0))
-        XCTAssertEqual(ConnectionKeyUpdate.checkbox(count: 1)?.state, .on)
-        XCTAssertTrue(ConnectionKeyUpdate.checkbox(count: 2)?.title.contains("connections") == true)
+        XCTAssertNil(ConnectionKeyUpdate.checkbox(count: 0, total: 1))
+        XCTAssertEqual(ConnectionKeyUpdate.checkbox(count: 1, total: 1)?.state, .on)
+        XCTAssertTrue(ConnectionKeyUpdate.checkbox(count: 2, total: 2)?.title.contains("these connections") == true)
+        XCTAssertTrue(ConnectionKeyUpdate.checkbox(count: 1, total: 3)?.title.contains("1 of 3") == true)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let workspace = UUID()
