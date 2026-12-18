@@ -155,6 +155,11 @@ targets:
       - Sources/TerminalApp/Settings/SettingsStore.swift
       - Sources/TerminalApp/Onboarding/OnboardingUpdateCheck.swift
       - Sources/TerminalApp/Onboarding/OnboardingFlow.swift
+      - Sources/TerminalApp/Onboarding/OnboardingWindowController.swift
+      - Sources/TerminalApp/Onboarding/TourIllustration.swift
+      - Sources/TerminalApp/Settings/BackdropSlider.swift
+      - Sources/TerminalApp/Settings/ThemeBrowserController.swift
+      - Sources/TerminalApp/Settings/ThemeRepository.swift
       - Sources/TerminalApp/Persistence
       - Sources/TerminalApp/Workspaces/Workspace.swift
       - Sources/TerminalApp/Workspaces/WorkspaceStore.swift

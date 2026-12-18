@@ -10,7 +10,7 @@ final class OnboardingFlow {
 
     enum Action { case back, next, skip, cancel }
 
-    private let store: SettingsStore
+    let store: SettingsStore
     private let registry: ShortcutRegistry
     private let preview: (LayoutPreference, SidebarRowDensity) -> Void
     private let saved: AppSettings

@@ -15,29 +15,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private var illustrations: [TourIllustration] = []
     private weak var densityControl: NSSegmentedControl?
     private weak var rowDescription: NSTextField?
-    private weak var layoutGrid: NSGridView?
+    private weak var sidebarPreview: TourIllustration?
     private weak var topButton: NSButton?
     private weak var sidebarButton: NSButton?
 
-    init(onFinish: @escaping () -> Void) {
+    init(flow: OnboardingFlow, onFinish: @escaping () -> Void) {
+        self.flow = flow
         self.onFinish = onFinish
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        weak var previewed: TerminalWindowController?
-        flow = OnboardingFlow(store: .shared, registry: .shared, dark: dark) { layout, density in
-            let target = OnboardingFlow.previewTarget(
-                in: NSApp.orderedWindows, allWindows: NSApp.windows,
-                isVisibleTerminal: { $0.isVisible && !$0.isMiniaturized && $0.windowController is TerminalWindowController },
-                isQuickTerminal: { $0 is QuickTerminalPanel }
-            )
-            let front = target?.windowController as? TerminalWindowController
-            if previewed !== front {
-                let saved = SettingsStore.shared.settings
-                previewed?.applyLayout(saved.tabLayout, density: saved.sidebarRowDensity)
-                previewed = front
-            }
-            front?.applyLayout(layout, density: density)
-        }
-
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -61,7 +45,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             NotificationCenter.default.addObserver(self, selector: #selector(shortcutsChanged), name: name, object: nil)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
-                                               name: SettingsStore.changedNotification, object: SettingsStore.shared)
+                                               name: SettingsStore.changedNotification, object: flow.store)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -292,7 +276,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let selected = flow.theme.isEmpty ? "Default theme" : flow.theme
         let theme = flow.themeKey == \.theme ? selected : selected + (flow.themeKey == \.darkTheme ? " (dark)" : " (light)")
         let blur = flow.blurRadius == 0 ? "off" : String(flow.blurRadius)
-        let summary = "\(layout)  ·  \(theme)\n\(SettingsWindowController.percent(flow.opacity)) opacity  ·  Blur \(blur)"
+        let summary = "\(layout)  ·  \(theme)\n\(BackdropSlider.percent(flow.opacity)) opacity  ·  Blur \(blur)"
         let stack = hero("checkmark.circle.fill", "You’re all set", summary)
         let hint = flow.shortcut("commandPalette").map { "Open Command Palette anytime with \($0)." }
             ?? "Open Command Palette anytime from View."
@@ -308,7 +292,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let subtitle = label("Top tabs save space. A sidebar keeps more titles in view. Try either in an open terminal.",
                              color: .secondaryLabelColor)
         let top = TourIllustration(.top, description: "Compact tabs share a row with window controls.")
-        let sidebar = makeSidebarPreview()
+        let sidebar = TourIllustration(.sidebar(flow.density), description: sidebarDescription)
+        sidebarPreview = sidebar
+        sidebar.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(chooseSidebar)))
         illustrations = [top, sidebar]
         let topChoice = NSButton(radioButtonWithTitle: "Top tabs", target: self, action: #selector(changeLayout(_:)))
         let sideChoice = NSButton(radioButtonWithTitle: "Sidebar", target: self, action: #selector(changeLayout(_:)))
@@ -316,12 +302,12 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         sidebarButton = sideChoice
         top.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(chooseTop)))
         let choices = NSGridView(views: [[top, sidebar], [topChoice, sideChoice]])
-        layoutGrid = choices
         choices.columnSpacing = 34
         choices.rowSpacing = 10
         choices.xPlacement = .center
         let rows = NSSegmentedControl(labels: ["Rich", "Minimal"], trackingMode: .selectOne,
                                       target: self, action: #selector(changeDensity(_:)))
+        rows.setContentHuggingPriority(.required, for: .horizontal)
         rows.setAccessibilityLabel("Sidebar rows")
         rows.selectedSegment = densitySegment
         densityControl = rows
@@ -330,6 +316,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         refreshLayoutControls()
         let controls = NSStackView(views: [rows, description])
         controls.spacing = 14
+        description.trailingAnchor.constraint(equalTo: controls.trailingAnchor).isActive = true
         let menu = flow.label("View → Use Tab Sidebar", "toggleTabLayout")
         let hint = label("Change this later in \(menu) or Settings → Appearance.", size: 13, color: .secondaryLabelColor)
         return column([title, subtitle, choices, controls, hint], spacing: 18)
@@ -339,11 +326,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         flow.density == .rich ? "Rich rows show the folder or SSH host under each tab." : "Minimal rows show just the title and indicators."
     }
 
-    private func makeSidebarPreview() -> TourIllustration {
-        let view = TourIllustration(.sidebar(flow.density), description: "Tabs down the left. " + rowHint)
-        view.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(chooseSidebar)))
-        return view
-    }
+    private var sidebarDescription: String { "Tabs down the left. " + rowHint }
 
     @objc private func chooseTop() { selectLayout(.top) }
     @objc private func chooseSidebar() { selectLayout(.sidebar) }
@@ -370,12 +353,9 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func refreshDensityPreview() {
-        guard let layoutGrid, let top = illustrations.first else { return }
         densityControl?.selectedSegment = densitySegment
         rowDescription?.stringValue = rowHint
-        let sidebar = makeSidebarPreview()
-        layoutGrid.cell(atColumnIndex: 1, rowIndex: 0).contentView = sidebar
-        illustrations = [top, sidebar]
+        sidebarPreview?.updateSidebar(flow.density, description: sidebarDescription)
     }
 
     private func makeDemoStep() -> NSView {
@@ -632,7 +612,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private func refreshBackdrop() {
         opacitySlider.doubleValue = flow.opacity
         blurSlider.integerValue = flow.blurRadius
-        opacityValueLabel.stringValue = SettingsWindowController.percent(flow.opacity)
+        opacityValueLabel.stringValue = BackdropSlider.percent(flow.opacity)
         blurValueLabel.stringValue = flow.blurRadius == 0 ? "Off" : String(flow.blurRadius)
     }
 
