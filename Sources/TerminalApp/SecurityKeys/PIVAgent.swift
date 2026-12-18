@@ -131,6 +131,7 @@ struct PIVSignRequest {
         for attempt in 0..<4 {
             try Task.checkCancellation()
             busy = false
+            failure = .unavailable
             for device in try await devices() {
                 try Task.checkCancellation()
                 let card: Card

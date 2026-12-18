@@ -104,9 +104,9 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             self.chosen = keys.count == 1 ? keys[0].id : keys.contains { $0.id == selected } ? selected : ""
             self.message = success
             let slots = keys.flatMap(\.slots)
-            let known = self.identities.filter(\.pinNever).count
+            let known = self.identities
             for index in self.identities.indices { self.identities[index].recordPolicy(from: slots) }
-            if success.isEmpty, self.identities.filter(\.pinNever).count > known {
+            if success.isEmpty, zip(known, self.identities).contains(where: { !$0.pinNever && $1.pinNever }) {
                 self.message = "Saved key updated. Gastty now signs in with it without a PIN."
             }
             if let generated, self.device?.slots.first(where: { $0.id == generated })?.available != true {

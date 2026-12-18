@@ -324,6 +324,18 @@ extension PIVAgentTests {
         } catch { XCTAssertEqual(error as? KeyInstaller.PIVFailure, .unavailable) }
         XCTAssertEqual(opened, 8)
         opened = 0
+        var scans = 0
+        do {
+            _ = try await request.findCard(devices: {
+                scans += 1
+                return scans == 1 ? [1, 2] : []
+            }, open: { card in
+                if card == 2 { throw POSIXError(.EBUSY) }
+                return mismatch
+            })
+            XCTFail()
+        } catch { XCTAssertEqual(error as? KeyInstaller.PIVFailure, .unavailable) }
+        XCTAssertEqual(scans, 2)
         do {
             _ = try await request.findCard(devices: { [1] }) { _ in
                 opened += 1
