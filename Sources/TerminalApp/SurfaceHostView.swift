@@ -325,7 +325,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
             }
         }
         if text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) != nil {
-            GhosttyRuntime.confirmClipboard(on: self, operation: .paste, pasteText: text,
+            GhosttyRuntime.confirmClipboard(on: self, operation: .paste, text: text,
                                             recipientCount: peers.count + 1) { if $0 { send() } }
         } else {
             send()

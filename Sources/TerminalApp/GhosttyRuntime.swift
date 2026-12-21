@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import GhosttyKit
+import os
 import UserNotifications
 
 final class GhosttyRuntime {
@@ -26,7 +27,7 @@ final class GhosttyRuntime {
 
     let app: ghostty_app_t?
     private(set) var config: ghostty_config_t?
-    private var configRevision = 0
+    private static let configRevision = OSAllocatedUnfairLock(initialState: 0)
     @MainActor private(set) var previewingOpacity = false
     private var showsAgentIcons = SettingsStore.shared.settings.agentIcons
     private var scheme: ghostty_color_scheme_e?
@@ -278,7 +279,7 @@ final class GhosttyRuntime {
                 return
             }
             let listsText = payload.available_len == 1
-            GhosttyRuntime.queueClipboardConfirmation(on: host, operation: operation, text: value ?? "") { allowed in
+            GhosttyRuntime.queueClipboardConfirmation(on: host, operation: operation, text: value) { allowed in
                 if allowed {
                     GhosttyRuntime.completeClipboard(surface, state: state, text: value, listsText: listsText, confirmed: true)
                 } else {
@@ -415,14 +416,14 @@ final class GhosttyRuntime {
     }
 
     private static func queueClipboardConfirmation(on host: SurfaceHostView, operation: ClipboardOperation,
-                                                   text: String, completion: @escaping (Bool) -> Void) {
-        let revision = host.runtime.configRevision
+                                                   text: String?, completion: @escaping (Bool) -> Void) {
+        let revision = configRevision.withLock { $0 }
         DispatchQueue.main.async {
-            guard host.runtime.configRevision == revision else {
+            guard configRevision.withLock({ $0 == revision }) else {
                 completion(false)
                 return
             }
-            confirmClipboard(on: host, operation: operation, pasteText: text) { allowed in
+            confirmClipboard(on: host, operation: operation, text: text) { allowed in
                 withExtendedLifetime(host) { completion(allowed) }
             }
         }
@@ -449,34 +450,29 @@ final class GhosttyRuntime {
 
 @MainActor
 extension GhosttyRuntime {
-    enum ClipboardOperation { case paste, read, write, clear }
+    typealias ClipboardOperation = ClipboardDecision.Operation
 
-    static func confirmClipboard(on host: SurfaceHostView, operation: ClipboardOperation, pasteText: String = "",
+    static func confirmClipboard(on host: SurfaceHostView, operation: ClipboardOperation, text: String? = nil,
                                  recipientCount: Int = 1, completion: @escaping (Bool) -> Void) {
         guard !host.closing, !host.disconnected, host.clipboardDecision == nil,
               let window = host.window, window.isKeyWindow, window.firstResponder === host,
-              window.attachedSheet == nil, operation != .paste || host.acceptsInput else {
+              window.attachedSheet == nil, operation.canConfirm(acceptsInput: host.acceptsInput) else {
             completion(false)
             return
         }
         let decision = ClipboardDecision(completion)
         host.clipboardDecision = decision
         let alert = NSAlert()
+        alert.informativeText = operation.informativeText(for: text)
         switch operation {
         case .paste:
             alert.messageText = recipientCount == 1 ? "Paste into this terminal?" : "Paste into all \(recipientCount) terminals?"
-            alert.informativeText = "The clipboard contains text that could run commands immediately."
-                + "\n\n" + TerminalContent.pastePreview(pasteText)
         case .read:
             alert.messageText = "Allow this terminal to read your clipboard?"
-            alert.informativeText = "The running program will receive your clipboard text, even over SSH."
         case .write:
             alert.messageText = "Allow this terminal to replace your clipboard?"
-            alert.informativeText = "The running program wants to copy text to your Mac."
-                + "\n\n" + TerminalContent.pastePreview(pasteText)
         case .clear:
             alert.messageText = "Allow this terminal to clear your clipboard?"
-            alert.informativeText = "The running program wants to remove the current clipboard contents."
         }
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: operation == .paste ? "Paste" : "Allow")
@@ -488,7 +484,7 @@ extension GhosttyRuntime {
             }
             host.clipboardDecision = nil
             let allowed = response == .alertSecondButtonReturn && host.window === window &&
-                !host.closing && !host.disconnected && (operation != .paste || host.acceptsInput)
+                !host.closing && !host.disconnected && operation.canConfirm(acceptsInput: host.acceptsInput)
             decision.finish(allowed: allowed)
         }
     }
@@ -662,7 +658,7 @@ extension GhosttyRuntime {
     func reloadConfig() {
         guard let app else { return }
         guard let newConfig = Self.buildConfig() else { return }
-        configRevision &+= 1
+        Self.configRevision.withLock { $0 &+= 1 }
         for host in liveSurfaces.allObjects { host.clipboardDecision?.cancel() }
         previewingOpacity = false
         ghostty_app_update_config(app, newConfig)
