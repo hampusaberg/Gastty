@@ -506,7 +506,7 @@ final class ConnectionStore {
         return file
     }
 
-    private func write<T: Encodable>(_ value: T, to file: JSONFile, merge: @escaping (Data?, Data) throws -> T) -> T? {
+    private func write<T: Codable>(_ value: T, to file: JSONFile, merge: @escaping (Data?, Data) throws -> T) -> T? {
         do {
             return try file.save(value, merge: merge)
         } catch {

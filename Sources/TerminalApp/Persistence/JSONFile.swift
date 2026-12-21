@@ -15,7 +15,7 @@ struct StorageIssue: LocalizedError {
         case .unreadable: return "Gastty couldn’t read this file."
         case .malformed: return "This file is incomplete or damaged."
         case .newer: return "This file needs a newer version of Gastty."
-        case .changed: return "This file changed outside Gastty."
+        case .changed: return "An external change damaged this file or requires a newer version of Gastty."
         case .write: return "Gastty couldn’t save changes to this file."
         case .missingIndex: return "The workspace index is missing. Gastty is using temporary workspaces."
         case .deletion: return "Gastty will retry removing this workspace at the next launch."
@@ -53,9 +53,18 @@ private struct SchemaHeader: Decodable {
 private struct Versioned<Value: Decodable>: Decodable {
     let value: Value
 
+    private static var limit: CodingUserInfoKey? { CodingUserInfoKey(rawValue: "Gastty.schemaLimit") }
+
     init(from decoder: Decoder) throws {
-        guard try SchemaHeader(from: decoder).version <= 1 else { throw UnsupportedSchema() }
+        guard let key = Self.limit, let version = decoder.userInfo[key] as? Int,
+              try SchemaHeader(from: decoder).version <= version else { throw UnsupportedSchema() }
         value = try Value(from: decoder)
+    }
+
+    static func decode(_ data: Data, version: Int) throws -> Value {
+        let decoder = JSONDecoder()
+        if let limit { decoder.userInfo[limit] = version }
+        return try decoder.decode(Self.self, from: data).value
     }
 }
 
@@ -78,12 +87,7 @@ final class JSONFile {
     }
 
     func read<T: Decodable>(_ type: T.Type, version: Int = 1) throws -> T? {
-        guard version == 1 else {
-            return try read(version: version) { try JSONDecoder().decode(type, from: $0) }
-        }
-        return try load(version: version) { data in
-            try JSONDecoder().decode(Versioned<T>.self, from: data).value
-        }
+        try load(version: version) { try Versioned<T>.decode($0, version: version) }
     }
 
     func read<T>(version: Int = 1, decode: @escaping (Data) throws -> T) throws -> T? {
@@ -104,7 +108,6 @@ final class JSONFile {
         do {
             let value = try decode(bytes)
             original = bytes
-            PrivateStorage.restrict(url)
             return value
         } catch is UnsupportedSchema {
             throw protect(.newer, bytes: bytes)
@@ -122,13 +125,13 @@ final class JSONFile {
         return try read(version: version, decode: decode)
     }
 
-    func changedData() throws -> Data? {
+    func changedValue<T: Decodable>(_ type: T.Type, valid: (T) -> Bool = { _ in true }) throws -> T? {
         if let issue { throw issue }
         guard let bytes = try readBytes(), bytes != original else { return nil }
         do {
-            guard let validate else { throw UnsupportedSchema() }
-            try validate(bytes)
-            return bytes
+            let value = try Versioned<T>.decode(bytes, version: version)
+            guard valid(value) else { throw CocoaError(.fileReadCorruptFile) }
+            return value
         } catch {
             throw protect(.changed, bytes: bytes)
         }
@@ -146,6 +149,9 @@ final class JSONFile {
         var info = stat()
         if stat(url.path, &info) != 0 {
             guard errno == ENOENT else { throw CocoaError(.fileReadUnknown) }
+            let target = try resolvedTarget()
+            let placeholder = target.deletingLastPathComponent().appendingPathComponent("." + target.lastPathComponent + ".icloud")
+            guard !FileManager.default.fileExists(atPath: placeholder.path) else { throw CocoaError(.fileReadUnknown) }
             return nil
         }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_flags & UInt32(SF_DATALESS) == 0 else {
@@ -182,8 +188,30 @@ final class JSONFile {
         return failure
     }
 
+    private func encode<T: Encodable>(_ value: T) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(value)
+    }
+
+    func createIfAbsent<T: Encodable>(_ value: T) throws -> Bool {
+        if let issue { throw issue }
+        do {
+            return try StorageLock.withLock(in: directory) {
+                let bytes = try encode(value)
+                try PrivateStorage.write(bytes, to: resolvedTarget(), ifAbsent: true)
+                original = bytes
+                return true
+            }
+        } catch POSIXError.EEXIST {
+            return false
+        } catch {
+            throw StorageIssue.report(url, .write)
+        }
+    }
+
     @discardableResult
-    func save<T: Encodable>(_ value: T, merge: ((Data?, Data) throws -> T)? = nil) throws -> T {
+    func save<T: Codable>(_ value: T, merge: ((Data?, Data) throws -> T)? = nil) throws -> T {
         do {
             return try StorageLock.withLock(in: directory) {
                 guard try canSave() else { return value }
@@ -197,19 +225,20 @@ final class JSONFile {
                 let current = try readBytes()
                 let changed = current != nil && current != original
                 var updated = value
-                if changed, let current, let validate {
+                if changed, let current {
                     do {
-                        try validate(current)
+                        if let validate {
+                            try validate(current)
+                        } else {
+                            _ = try Versioned<T>.decode(current, version: version)
+                        }
                         if let merge { updated = try merge(original, current) }
                     } catch {
                         throw protect(.changed, bytes: current)
                     }
                 }
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                let data = try encoder.encode(updated)
+                let data = try encode(updated)
                 if current != data {
-                    if changed && validate == nil { throw protect(.changed, bytes: current) }
                     let target = try resolvedTarget()
                     if let current, keepBackup || changed {
                         try PrivateStorage.write(current, to: target.appendingPathExtension("bak"))

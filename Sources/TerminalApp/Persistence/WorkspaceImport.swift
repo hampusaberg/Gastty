@@ -36,7 +36,9 @@ enum WorkspaceImport: String, Codable {
         case .connections:
             let (file, legacy) = try legacyFile(in: directory)
             if let legacy {
-                try JSONFile(target, directory: directory).save(legacy.workspace)
+                let destination = JSONFile(target, keepBackup: true, directory: directory)
+                _ = try destination.read(version: 3, decode: WorkspaceConnections.decode)
+                try destination.save(legacy.workspace)
                 try file.save(GlobalConnectionsFile(connections: legacy.records))
             } else {
                 guard try file.read(decode: GlobalConnectionsFile.decode) != nil else {

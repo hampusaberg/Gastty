@@ -184,3 +184,71 @@ extension PersistenceSafetyTests {
         XCTAssertEqual(issues.map(\.reason), [.unreadable, .malformed, .newer])
     }
 }
+
+extension PersistenceSafetyTests {
+    func testEvictedPlaceholderIsUnreadableAndCanBeRetried() throws {
+        let placeholder = directory.appendingPathComponent(".settings.json.icloud")
+        try Data().write(to: placeholder)
+        let store = SettingsStore(directory: directory)
+        XCTAssertFalse(store.shouldOnboard())
+        store.update { $0.fontSize = 19 }
+        XCTAssertFalse(fm.fileExists(atPath: settings.path))
+        XCTAssertEqual(issues.map(\.reason), [.unreadable])
+        XCTAssertNil(issues.first?.backup)
+        try fm.removeItem(at: placeholder)
+        try Data(#"{"hasCompletedOnboarding":true,"fontSize":18}"#.utf8).write(to: settings)
+        XCTAssertEqual(SettingsStore(directory: directory).settings.fontSize, 18)
+    }
+
+    func testExternalDamageToOneSettingProtectsAllFields() throws {
+        let store = SettingsStore(directory: directory)
+        let bytes = Data(#"{"theme":"Nord","fontSize":"invalid"}"#.utf8)
+        try bytes.write(to: settings)
+        store.update { $0.fontSize = 20 }
+        XCTAssertEqual(store.settings.fontSize, 20)
+        XCTAssertEqual(try Data(contentsOf: settings), bytes)
+        XCTAssertEqual(issues.map(\.reason), [.changed])
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(issues.first?.backup)), bytes)
+    }
+
+    func testUncoordinatedFirstRunWinnerIsAdoptedWithoutBackupOrNotice() throws {
+        let loser = JSONFile(index, keepBackup: true)
+        XCTAssertNil(try loser.read([String: String].self))
+        let winner = ["name": "winner"]
+        try JSONEncoder().encode(winner).write(to: index)
+        XCTAssertFalse(try loser.createIfAbsent(["name": "loser"]))
+        XCTAssertEqual(try loser.read([String: String].self), winner)
+        XCTAssertFalse(fm.fileExists(atPath: index.appendingPathExtension("bak").path))
+        XCTAssertTrue(issues.isEmpty)
+    }
+
+    func testInterruptedImportIdentifiesMissingSource() throws {
+        XCTAssertThrowsError(try WorkspaceImport.connections.finish(in: directory, workspace: UUID()))
+        XCTAssertEqual(issues.map(\.url), [global])
+        XCTAssertEqual(issues.map(\.reason), [.unreadable])
+    }
+
+    func testWorkspaceSwitchReusesProtectionAndStateFallsBackToLastWriterWithBackup() throws {
+        let first = WorkspaceStore(directory: directory)
+        let id = first.activeID
+        let file = try XCTUnwrap(first.stateFile)
+        let other = first.add(name: "Other", iconSymbol: "star")
+        let second = WorkspaceStore(directory: directory)
+        let competing = try XCTUnwrap(second.stateFile)
+        XCTAssertNil(try competing.read(PersistedAppState.self))
+        try file.save(PersistedAppState(windows: []))
+        let original = try Data(contentsOf: file.url)
+        let window = PersistedWindowState(sessions: [], activeSessionIndex: 0)
+        try competing.save(PersistedAppState(windows: [window]))
+        XCTAssertEqual(try Data(contentsOf: file.url.appendingPathExtension("bak")), original)
+        XCTAssertEqual(try file.read(PersistedAppState.self)?.windows.count, 1)
+        XCTAssertTrue(issues.isEmpty)
+        try Data("{".utf8).write(to: file.url)
+        XCTAssertThrowsError(try file.read(PersistedAppState.self))
+        first.switchTo(other.id)
+        first.switchTo(id)
+        XCTAssertTrue(first.stateFile === file)
+        XCTAssertThrowsError(try first.stateFile?.read(PersistedAppState.self))
+        XCTAssertEqual(issues.map(\.reason), [.malformed])
+    }
+}

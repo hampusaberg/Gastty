@@ -124,15 +124,23 @@ final class CredentialStore {
         saving = true
         defer { saving = false }
         let current = File(version: 1, credentials: credentials)
-        credentials = try await save(credential, operation: operation, password: password, file: file, current: current)
-        notify()
+        do {
+            credentials = try await save(credential, operation: operation, password: password, file: file, current: current)
+            notify()
+        } catch let failure as CredentialKeychain.Failure {
+            if let restored = try? file.read(File.self), restored.credentials != credentials {
+                credentials = restored.credentials
+                notify()
+            }
+            throw failure
+        }
     }
 
     private func save(_ credential: SavedCredential, operation: Operation, password: String?,
                       file: JSONFile, current: File) async throws -> [SavedCredential] {
         do {
             return try await StorageLock.withCredentialLock(in: file.url.deletingLastPathComponent()) { [keychain] in
-                let previous = try file.changedData().map { try JSONDecoder().decode(File.self, from: $0) } ?? current
+                let previous = try file.changedValue(File.self) ?? current
                 let id = credential.id
                 var next = previous
                 let index = previous.credentials.firstIndex { $0.id == id }

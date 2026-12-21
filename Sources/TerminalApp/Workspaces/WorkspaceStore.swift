@@ -63,17 +63,19 @@ final class WorkspaceStore {
         guard let directory, let index else { return }
         do {
             try StorageLock.withLock(in: directory) {
-                let imports: [WorkspaceImport]
-                if let root = try index.read(decode: PersistedRoot.decode) {
-                    workspaces = root.workspaces
-                    activeID = root.activeID
-                    pendingDeletion = root.pendingDeletion ?? []
-                    imports = root.pendingImport ?? []
-                } else {
+                var root = try index.read(decode: PersistedRoot.decode)
+                if root == nil {
                     guard try !recoverMissingIndex(in: directory) else { return }
-                    imports = try WorkspaceImport.detect(in: directory)
-                    try commit(imports: imports)
+                    let imports = try WorkspaceImport.detect(in: directory)
+                    let initial = PersistedRoot(workspaces: workspaces, activeID: activeID,
+                                                pendingImport: imports.isEmpty ? nil : imports)
+                    root = try index.createIfAbsent(initial) ? initial : index.read(decode: PersistedRoot.decode)
                 }
+                guard let root else { throw StorageIssue.report(index.url, .unreadable) }
+                workspaces = root.workspaces
+                activeID = root.activeID
+                pendingDeletion = root.pendingDeletion ?? []
+                let imports = root.pendingImport ?? []
                 if !imports.isEmpty {
                     for item in imports { try item.finish(in: directory, workspace: activeID) }
                     try commit()
@@ -200,11 +202,10 @@ final class WorkspaceStore {
         }
     }
 
-    private func commit(imports: [WorkspaceImport] = []) throws {
+    private func commit() throws {
         guard let index else { return }
         let local = PersistedRoot(workspaces: workspaces, activeID: active.id,
-                                  pendingDeletion: pendingDeletion.isEmpty ? nil : pendingDeletion,
-                                  pendingImport: imports.isEmpty ? nil : imports)
+                                  pendingDeletion: pendingDeletion.isEmpty ? nil : pendingDeletion)
         let result = try index.save(local) { previous, current in
             let disk = try PersistedRoot.decode(current)
             guard let previous else { return disk }

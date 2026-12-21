@@ -67,13 +67,8 @@ final class SettingsStore {
         }
         do {
             try StorageLock.withLock(in: file.url.deletingLastPathComponent()) {
-                if let data = try? file.changedData(), let document = try? JSONDecoder().decode(Document.self, from: data) {
-                    if document.recovered {
-                        _ = try? file.read(Document.self)
-                        file.preserveMalformedFields()
-                    } else {
-                        copy = document.settings
-                    }
+                if let document = try? file.changedValue(Document.self, valid: { !$0.recovered }) {
+                    copy = document.settings
                 }
                 let previous = copy
                 mutate(&copy)
@@ -92,8 +87,16 @@ final class SettingsStore {
 
     private func writeRuntimeConf() {
         guard let directory = file?.url.deletingLastPathComponent() else { return }
-        try? PrivateStorage.writeIfChanged(Data(settings.renderTheme().utf8), to: directory.appendingPathComponent("theme.conf"))
-        try? PrivateStorage.writeIfChanged(Data(settings.renderConfigFile().utf8), to: directory.appendingPathComponent("runtime.conf"))
+        func write(_ text: String, to name: String) {
+            let url = directory.appendingPathComponent(name)
+            do {
+                try PrivateStorage.writeIfChanged(Data(text.utf8), to: url)
+            } catch {
+                StorageIssue.report(url, .write)
+            }
+        }
+        write(settings.renderTheme(), to: "theme.conf")
+        write(settings.renderConfigFile(), to: "runtime.conf")
     }
 
     static func themeURL() -> URL? {

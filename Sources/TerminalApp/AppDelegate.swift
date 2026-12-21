@@ -47,10 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        DispatchQueue.global(qos: .utility).async {
-            PIVListener.cleanStale()
-            if let directory = PrivateStorage.supportDirectory() { PrivateStorage.cleanStaleTemps(in: directory) }
-        }
+        DispatchQueue.global(qos: .utility).async { PIVListener.cleanStale() }
         NSApp.setActivationPolicy(.regular)
         var hadStorageIssue = false
         let present: (StorageIssue) -> Void = { issue in
@@ -77,6 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         _ = WorkspaceStore.shared
         StorageIssue.present = present
+        if let directory = PrivateStorage.supportDirectory() {
+            DispatchQueue.global(qos: .utility).async { PrivateStorage.cleanStaleTemps(in: directory) }
+        }
 
         NotificationCenter.default.addObserver(
             self,
