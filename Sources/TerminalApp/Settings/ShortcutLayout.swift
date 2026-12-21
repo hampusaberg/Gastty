@@ -1,6 +1,10 @@
 import Carbon
 import Foundation
 
+extension Character {
+    var isASCIIDigit: Bool { isASCII && isNumber }
+}
+
 struct ShortcutLayout {
     private let data: CFData
     private let keyboardType: UInt32
@@ -44,11 +48,19 @@ struct ShortcutLayout {
         self.keyboardType = keyboardType
     }
 
-    func commandDigit(for code: UInt16) -> String? {
-        guard (kVK_ANSI_1...kVK_ANSI_0).contains(Int(code)),
-              let shifted = symbol(for: code, shift: true), shifted.count == 1, shifted.first?.isNumber == true else {
-            return nil
+    static func isDigitKey(_ code: UInt16) -> Bool {
+        switch Int(code) {
+        case kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
+             kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9:
+            return true
+        default:
+            return false
         }
+    }
+
+    func commandDigit(for code: UInt16) -> String? {
+        guard Self.isDigitKey(code), let shifted = symbol(for: code, shift: true),
+              shifted.count == 1, shifted.first?.isASCIIDigit == true else { return nil }
         return shifted
     }
 

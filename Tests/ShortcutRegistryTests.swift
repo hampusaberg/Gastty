@@ -84,6 +84,63 @@ final class ShortcutRegistryTests: XCTestCase {
         }
     }
 
+    @MainActor func testShiftCommandRecordingWithOptionAndControlAcrossLayouts() throws {
+        for id in ["US", "Swedish", "Swedish-Pro", "German", "French", "DVORAK-QWERTYCMD", "Russian"] {
+            let source = try layout(id, type: 41)
+            let comma: UInt16 = id == "French" ? 46 : 43
+            let shiftedComma: String
+            var expected: [UInt16: String] = [:]
+            switch id {
+            case "French":
+                shiftedComma = "?"
+                expected = [19: "2", 26: "7", 25: "9", 29: "0"]
+            case "Swedish", "Swedish-Pro", "German":
+                shiftedComma = ";"
+            default:
+                shiftedComma = "<"
+                expected = [24: "+", 30: "}", 19: "@", 22: "^", 50: "~"]
+            }
+            expected[comma] = ","
+            for extra: ShortcutModifiers in [.option, .control] {
+                let mods: ShortcutModifiers = [extra, .shift, .command]
+                for (code, key) in expected {
+                    let press = try event(code, mods, in: source)
+                    let label = "\(id) \(mods.displayString) key code \(code)"
+                    let lookup = code == comma ? shiftedComma : key
+                    XCTAssertEqual(ShortcutBinding.key(for: press, in: source), key, label)
+                    XCTAssertEqual(ShortcutBinding.key(for: press, preserveComma: false, in: source), lookup, label)
+                    let binding = ShortcutBinding(key: key, mods: mods)
+                    let item = NSMenuItem()
+                    binding.apply(to: item, in: source)
+                    XCTAssertEqual(item.keyEquivalent, lookup, label)
+                    let conflict = ShortcutBinding(key: lookup, mods: [extra, .command])
+                    XCTAssertEqual(binding.menuConflictKey(in: source), conflict, label)
+                    let physical = ShortcutBinding(key: try XCTUnwrap(source.symbol(for: code)), mods: mods, keyCode: code)
+                    XCTAssertEqual(physical.conflictKey(in: source), conflict, label)
+                }
+            }
+        }
+    }
+
+    @MainActor func testShiftWithoutCommandKeepsNonCommandLayout() throws {
+        let dvorak = try layout("DVORAK-QWERTYCMD", type: 40)
+        for extra: ShortcutModifiers in [.option, .control] {
+            let press = try event(43, [extra, .shift], in: dvorak)
+            XCTAssertEqual(ShortcutBinding.key(for: press, in: dvorak), "w")
+        }
+    }
+
+    func testOnlyANSIDigitKeysCanNormalizeToDigits() {
+        XCTAssertEqual((UInt16(0)...127).filter(ShortcutLayout.isDigitKey), [18, 19, 20, 21, 22, 23, 25, 26, 28, 29])
+    }
+
+    func testNonASCIINumeralsKeepExplicitShift() {
+        for key in ["²", "٣", "４"] {
+            let binding = ShortcutBinding(key: key, mods: [.shift, .command])
+            XCTAssertEqual(binding.menuEquivalent, binding)
+        }
+    }
+
     @MainActor func testFrenchNumberRowMatchesDigitShortcutsWithAndWithoutShift() throws {
         let french = try layout("French", type: 41)
         let us = try layout("US", type: 40)
@@ -113,6 +170,10 @@ final class ShortcutRegistryTests: XCTestCase {
                 XCTAssertTrue(shortcuts.item(key: lookup, mods: mods) === item)
                 let physical = ShortcutBinding(key: try XCTUnwrap(french.symbol(for: code)), mods: mods, keyCode: code)
                 XCTAssertEqual(physical.conflictKey(in: french), binding.menuEquivalent)
+                let applied = NSMenuItem()
+                physical.apply(to: applied, in: french)
+                XCTAssertEqual(applied.keyEquivalent, digit)
+                XCTAssertEqual(applied.keyEquivalentModifierMask, .command)
                 dispatched = nil
                 XCTAssertTrue(TerminalMenuShortcuts.performKeyEquivalent(with: event, menu: menu, in: french))
                 XCTAssertEqual(dispatched, item.title)
@@ -377,8 +438,6 @@ final class ShortcutRegistryTests: XCTestCase {
         if let code = (UInt16(0)...50).first(where: { layout.symbol(for: $0, command: true) == "," }) {
             XCTAssertEqual(ShortcutBinding.key(for: try event(code, flags: [.maskCommand, .maskShift])), ",")
             XCTAssertEqual(ShortcutBinding.key(for: try event(code, flags: [.maskCommand])), ",")
-        }
-        if let code = (UInt16(0)...50).first(where: { layout.symbol(for: $0) == "," }) {
             XCTAssertEqual(ShortcutBinding.key(for: try event(code, flags: [.maskAlternate, .maskCommand])), ",")
             XCTAssertEqual(ShortcutBinding.key(for: try event(code, flags: [.maskAlternate, .maskShift, .maskCommand])), ",")
         }

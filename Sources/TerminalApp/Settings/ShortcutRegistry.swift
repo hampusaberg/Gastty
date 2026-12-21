@@ -54,12 +54,11 @@ struct ShortcutBinding: Codable, Hashable {
         let flags = event.modifierFlags
         let code = event.keyCode
         let command = flags.contains(.command)
-        let useCommand = command && flags.isDisjoint(with: [.control, .option])
-        if useCommand, let digit = layout?.commandDigit(for: code) { return digit }
+        if command, let digit = layout?.commandDigit(for: code) { return digit }
         let commandKey = command ? layout?.symbol(for: code, command: true) : nil
-        if flags.contains(.shift), let base = useCommand ? commandKey : layout?.symbol(for: code), isPrintableSymbol(base) {
+        if flags.contains(.shift), let base = command ? commandKey : layout?.symbol(for: code), isPrintableSymbol(base) {
             guard !preserveComma || base != "," else { return base }
-            return layout?.shiftedSymbol(for: base, keyCode: code, command: useCommand) ?? event.charactersIgnoringModifiers ?? base
+            return layout?.shiftedSymbol(for: base, keyCode: code, command: command) ?? event.charactersIgnoringModifiers ?? base
         }
         if let text = commandKey,
            text.first?.isLetter == true || (!flags.contains(.shift) && isPrintableSymbol(text)) {
@@ -70,7 +69,7 @@ struct ShortcutBinding: Codable, Hashable {
 
     private static func isPrintableSymbol(_ key: String) -> Bool {
         guard key.count == 1, let character = key.first else { return false }
-        return character.isPunctuation || character.isSymbol || character.isNumber
+        return character.isPunctuation || character.isSymbol || character.isASCIIDigit
     }
 
     private var needsShiftTranslation: Bool {
@@ -87,18 +86,21 @@ struct ShortcutBinding: Codable, Hashable {
     }
 
     @MainActor func apply(to item: NSMenuItem, in layout: ShortcutLayout?) {
-        let binding = keyCode == nil ? menuEquivalent : self
-        let equivalent = keyCode == nil ? binding.shiftedKey(from: key, in: layout) ?? key
-            : resolvedKey(in: layout, command: mods.contains(.command))
+        let binding = commandDigitBinding(in: layout) ?? (keyCode == nil ? menuEquivalent : self)
+        let equivalent = binding.keyCode == nil ? binding.shiftedKey(from: binding.key, in: layout) ?? binding.key
+            : binding.resolvedKey(in: layout, command: mods.contains(.command))
         item.keyEquivalent = binding.mods.contains(.shift) ? equivalent.uppercased() : equivalent
         item.keyEquivalentModifierMask = binding.mods.eventFlags
         if equivalent != key { item.allowsAutomaticKeyEquivalentLocalization = false }
     }
 
+    private func commandDigitBinding(in layout: ShortcutLayout?) -> ShortcutBinding? {
+        guard mods.contains(.command), let keyCode, let digit = layout?.commandDigit(for: keyCode) else { return nil }
+        return ShortcutBinding(key: digit, mods: mods.subtracting(.shift))
+    }
+
     func conflictKey(in layout: ShortcutLayout?) -> ShortcutBinding {
-        if mods == .command, let keyCode, let digit = layout?.commandDigit(for: keyCode) {
-            return ShortcutBinding(key: digit, mods: mods)
-        }
+        if let digit = commandDigitBinding(in: layout) { return digit }
         let base = resolvedKey(in: layout, command: mods.contains(.command))
         let symbol = shiftedKey(from: base, in: layout) ?? base
         var flags = mods
