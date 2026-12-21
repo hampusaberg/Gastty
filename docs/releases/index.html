@@ -83,6 +83,26 @@
 </head>
 <body>
   <div class="page-header">Gastty — All Releases</div>
+  <section class="release" id="0-8-3">
+    <div class="release-tag">v0.8.3<span class="pub-date">Mon, 21 Dec 2026</span></div>
+    <h1 class="release-title">v0.8.3</h1>
+    <h2>What's new</h2>
+<p>Gastty 0.8.3 makes YubiKey setup and logins easier to follow.</p>
+<h3>YubiKey</h3>
+<ul>
+<li><strong>You can't miss a touch any more.</strong> When your YubiKey needs a touch, Gastty shows a clear <strong>Touch your YubiKey</strong> panel while the key blinks. It appears when you create a key, install it on a server, verify it and log in from a saved connection. It goes away by itself once you touch, and <strong>Cancel</strong> stops the operation right away. If Gastty is in the background, its Dock icon bounces.</li>
+<li><strong>No more silent grey buttons.</strong> If <strong>Create Key…</strong>, <strong>Replace key in 9A…</strong> or <strong>Finish Certificate…</strong> can't be used yet, Gastty now says why below the button, for example "Protect the management key first".</li>
+<li><strong>Clearer first-time setup.</strong> The setup page now explains that the FIDO2 PIN is only for passkeys and is separate from the PIN, PUK and management key that SSH keys use.</li>
+</ul>
+<h3>Good to know</h3>
+<ul>
+<li>Keys set to <strong>Touch Never</strong> don't show the panel.</li>
+<li>For keys that ask for a PIN, the touch panel waits until you've entered the PIN.</li>
+</ul>
+<h3>Installing</h3>
+<p>Download <strong>Gastty-v0.8.3.dmg</strong> below, or use <strong>Gastty → Check for Updates…</strong>. Gastty runs on Apple Silicon Macs only and isn't notarized by Apple yet. If macOS blocks the first launch, open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</p>
+<p><strong>Full Changelog</strong>: <a class="commit-link" href="https://github.com/hampusaberg/Gastty/compare/v0.8.2...v0.8.3">hampusaberg/Gastty@<tt>v0.8.2...v0.8.3</tt></a></p>
+  </section>
   <section class="release" id="0-8-2">
     <div class="release-tag">v0.8.2<span class="pub-date">Fri, 18 Dec 2026</span></div>
     <h1 class="release-title">v0.8.2</h1>
