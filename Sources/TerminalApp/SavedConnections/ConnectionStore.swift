@@ -395,13 +395,17 @@ final class ConnectionStore {
             foldersByWorkspace[wsID] = []
         }
         for wsID in refsByWorkspace.keys where !known.contains(wsID) {
-            pendingWorkspaces.remove(wsID)
-            workspaceFiles[wsID] = nil
-            refsByWorkspace[wsID] = nil
-            foldersByWorkspace[wsID] = nil
+            forgetWorkspace(wsID)
         }
         clearFailureIfRecovered()
         notify()
+    }
+
+    private func forgetWorkspace(_ id: UUID) {
+        pendingWorkspaces.remove(id)
+        workspaceFiles[id] = nil
+        refsByWorkspace[id] = nil
+        foldersByWorkspace[id] = nil
     }
 
     private func loadAll(_ workspaceIDs: [UUID]) {
@@ -410,7 +414,7 @@ final class ConnectionStore {
         globalFile = global
         allConnections = (try? global.read(decode: GlobalConnectionsFile.decode))?.connections ?? []
         var known = Set(allConnections.map(\.id))
-        workspaceFiles = connectionFiles(for: workspaceIDs, in: directory)
+        workspaceFiles = (try? connectionFiles(for: workspaceIDs, in: directory)) ?? [:]
         for id in workspaceIDs {
             foldersByWorkspace[id] = []
             refsByWorkspace[id] = []
@@ -446,8 +450,21 @@ final class ConnectionStore {
             guard saveGlobal(pendingGlobalSave) else { return }
             self.pendingGlobalSave = nil
         }
-        for id in pendingWorkspaces where saveWorkspace(id) {
-            pendingWorkspaces.remove(id)
+        for id in pendingWorkspaces {
+            guard let directory else {
+                _ = deferSave(nil, "No Application Support directory")
+                return
+            }
+            do {
+                try saveWorkspace(id, in: directory)
+                pendingWorkspaces.remove(id)
+            } catch is JSONFile.SaveRefused {
+                forgetWorkspace(id)
+            } catch let issue as StorageIssue {
+                _ = deferSave(issue.url, issue.localizedDescription, backup: issue.backup)
+            } catch {
+                _ = deferSave(workspaceFiles[id]?.url, error.localizedDescription)
+            }
         }
         clearFailureIfRecovered()
     }
@@ -476,20 +493,26 @@ final class ConnectionStore {
             }
         }
         let payload = GlobalConnectionsFile(connections: records)
-        let saved = write(payload, to: globalFile) { previous, current in
-            let old = try previous.map(GlobalConnectionsFile.decode)?.connections ?? []
-            let disk = try GlobalConnectionsFile.decode(current)
-            return GlobalConnectionsFile(connections: records.merging(disk.connections, since: old, by: \.id))
+        do {
+            let saved = try globalFile.save(payload) { previous, current in
+                let old = try previous.map(GlobalConnectionsFile.decode)?.connections ?? []
+                let disk = try GlobalConnectionsFile.decode(current)
+                return GlobalConnectionsFile(connections: records.merging(disk.connections, since: old, by: \.id))
+            }
+            allConnections = saved.connections
+            return true
+        } catch {
+            return deferSave(globalFile.url, error.localizedDescription, backup: globalFile.issue?.backup)
         }
-        guard let saved else { return false }
-        allConnections = saved.connections
-        return true
     }
 
-    private func saveWorkspace(_ id: UUID) -> Bool {
-        guard let file = workspaceFile(id) else { return deferSave(nil, "No Application Support directory") }
+    private func saveWorkspace(_ id: UUID, in directory: URL) throws {
+        if workspaceFiles[id] == nil {
+            workspaceFiles[id] = try connectionFiles(for: [id], in: directory)[id]
+        }
+        guard let file = workspaceFiles[id] else { throw JSONFile.SaveRefused() }
         let payload = WorkspaceConnectionsFile(folders: foldersByWorkspace[id] ?? [], refs: refsByWorkspace[id] ?? [])
-        let saved = write(payload, to: file) { previous, current in
+        let saved = try file.save(payload) { previous, current in
             let old = try previous.map(WorkspaceConnections.decode)?.layout
             let disk = try WorkspaceConnections.decode(current).layout
             var merged = WorkspaceConnectionsFile(
@@ -498,35 +521,16 @@ final class ConnectionStore {
             merged.normalizeFolders()
             return merged
         }
-        guard let saved else { return false }
         foldersByWorkspace[id] = saved.folders
         refsByWorkspace[id] = saved.refs
-        return true
     }
 
     private func notify() {
         NotificationCenter.default.post(name: Self.changedNotification, object: self)
     }
 
-    private func connectionFiles(for ids: [UUID], in directory: URL) -> [UUID: JSONFile] {
-        WorkspaceStore.workspaceFiles("connections.json", ids: ids, directory: directory, keepBackup: true, restore: restoreWorkspace)
-    }
-
-    private func workspaceFile(_ id: UUID) -> JSONFile? {
-        if let file = workspaceFiles[id] { return file }
-        guard let directory else { return nil }
-        let file = connectionFiles(for: [id], in: directory)[id]
-        workspaceFiles[id] = file
-        return file
-    }
-
-    private func write<T: Codable>(_ value: T, to file: JSONFile, merge: @escaping (Data?, Data) throws -> T) -> T? {
-        do {
-            return try file.save(value, merge: merge)
-        } catch {
-            _ = deferSave(file.url, error.localizedDescription, backup: file.issue?.backup)
-            return nil
-        }
+    private func connectionFiles(for ids: [UUID], in directory: URL) throws -> [UUID: JSONFile] {
+        try WorkspaceStore.workspaceFiles("connections.json", ids: ids, directory: directory, keepBackup: true, restore: restoreWorkspace)
     }
 
     private func deferSave(_ url: URL?, _ reason: String, backup: URL? = nil) -> Bool {

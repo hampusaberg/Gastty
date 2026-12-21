@@ -18,18 +18,76 @@ extension PersistenceSafetyTests {
         return events.withLock { $0 }
     }
 
-    func testRefusedSaveReportsFailureAndCanBeRetried() throws {
+    func testRefusedSaveSkipsRecoveryAndCanBeRetried() throws {
         var allowed = false
         let file = JSONFile(state) { allowed }
         let value = PersistedAppState(windows: [])
         XCTAssertThrowsError(try file.save(value)) {
-            XCTAssertEqual(($0 as? StorageIssue)?.reason, .write)
+            XCTAssertTrue($0 is JSONFile.SaveRefused)
         }
         XCTAssertFalse(fm.fileExists(atPath: state.path))
-        XCTAssertEqual(issues.map(\.url), [state])
+        XCTAssertTrue(issues.isEmpty)
         allowed = true
         try file.save(value)
         XCTAssertNotNil(try JSONFile(state).read(PersistedAppState.self))
+    }
+
+    func testDeletedClosedWorkspaceDropsCachedMembershipAndPendingSave() {
+        let local = WorkspaceStore(directory: directory)
+        let other = local.add(name: "Work", iconSymbol: "star")
+        let connections = ConnectionStore(workspaces: local) { path, _ in XCTFail(path) }
+        connections.add(record, toWorkspaces: [local.activeID, other.id])
+        let second = SavedConnection(name: "Second", host: "second.test", user: "alex")
+        connections.add(second, toWorkspaces: [other.id])
+        WorkspaceStore(directory: directory).remove(other.id)
+        var edited = record
+        edited.name = "Renamed"
+        connections.update(edited, workspaces: [local.activeID], activeFolderID: nil)
+        XCTAssertEqual(connections.workspaces(for: edited.id), [local.activeID])
+        XCTAssertTrue(connections.workspaces(for: second.id).isEmpty)
+        assertDeletedWorkspaceHasNoPendingChanges(other, in: connections, saved: edited)
+    }
+
+    func testDeletedClosedWorkspaceDropsUncachedMembershipAndPendingSave() {
+        let local = WorkspaceStore(directory: directory)
+        let connections = ConnectionStore(workspaces: local) { path, _ in XCTFail(path) }
+        connections.add(record)
+        let other = local.add(name: "Work", iconSymbol: "star")
+        connections.syncWorkspaces(Set(local.workspaces.map(\.id)))
+        WorkspaceStore(directory: directory).remove(other.id)
+        var edited = record
+        edited.name = "Renamed"
+        connections.update(edited, workspaces: [local.activeID, other.id], activeFolderID: nil)
+        XCTAssertEqual(connections.workspaces(for: edited.id), [local.activeID])
+        assertDeletedWorkspaceHasNoPendingChanges(other, in: connections, saved: edited)
+    }
+
+    private func assertDeletedWorkspaceHasNoPendingChanges(_ workspace: Workspace, in connections: ConnectionStore,
+                                                           saved: SavedConnection) {
+        XCTAssertTrue(connections.prepareToRemoveWorkspace(workspace.id))
+        connections.addFolder(name: "Next edit")
+        connections.flushPending()
+        let restarted = WorkspaceStore(directory: directory)
+        XCTAssertFalse(restarted.workspaces.contains(workspace))
+        XCTAssertEqual(ConnectionStore(workspaces: restarted).connections, [saved])
+        XCTAssertFalse(fm.fileExists(atPath: directory.appendingPathComponent("workspaces/" + workspace.id.uuidString).path))
+        XCTAssertTrue(issues.isEmpty)
+    }
+
+    func testUncachedWorkspaceIndexFailureKeepsPendingMembershipForRetry() throws {
+        let local = WorkspaceStore(directory: directory)
+        var failures = [String]()
+        let connections = ConnectionStore(workspaces: local) { path, _ in failures.append(path) }
+        let other = local.add(name: "Work", iconSymbol: "star")
+        let bytes = try Data(contentsOf: index)
+        try Data("{".utf8).write(to: index)
+        connections.add(record, toWorkspaces: [other.id])
+        XCTAssertEqual(issues.map(\.reason), [.malformed])
+        XCTAssertEqual(failures, [index.path])
+        XCTAssertEqual(connections.workspaces(for: record.id), [other.id])
+        try bytes.write(to: index)
+        connections.flushPending()
+        XCTAssertEqual(ConnectionStore(workspaces: local).workspaces(for: record.id), [other.id])
     }
 
     func testFolderEditRestoresDeletedOpenWorkspaceAndConnectionMembership() throws {

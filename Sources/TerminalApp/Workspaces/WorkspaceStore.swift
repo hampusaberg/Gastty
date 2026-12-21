@@ -31,8 +31,8 @@ final class WorkspaceStore {
     var stateFile: JSONFile? {
         guard let directory else { return nil }
         if let file = states[activeID] { return file }
-        let files = Self.workspaceFiles("state.json", ids: [activeID], directory: directory, restore: restoreOpenWorkspace)
-        let file = files[activeID]
+        let files = try? Self.workspaceFiles("state.json", ids: [activeID], directory: directory, restore: restoreOpenWorkspace)
+        let file = files?[activeID]
         states[activeID] = file
         return file
     }
@@ -47,7 +47,7 @@ final class WorkspaceStore {
     }
 
     static func workspaceFiles(_ name: String, ids: [UUID], directory: URL, keepBackup: Bool = false,
-                               restore: ((UUID) throws -> Bool)? = nil) -> [UUID: JSONFile] {
+                               restore: ((UUID) throws -> Bool)? = nil) throws -> [UUID: JSONFile] {
         let indexURL = directory.appendingPathComponent("workspaces.json")
         func workspaceIDs() throws -> Set<UUID>? {
             try JSONFile(indexURL).read(decode: PersistedRoot.decode).map { Set($0.workspaces.map(\.id)) }
@@ -71,9 +71,10 @@ final class WorkspaceStore {
                 }
                 return files
             }
+        } catch let issue as StorageIssue {
+            throw issue
         } catch {
-            if !(error is StorageIssue) { StorageIssue.report(indexURL, .unreadable) }
-            return [:]
+            throw StorageIssue.report(indexURL, .unreadable)
         }
     }
 

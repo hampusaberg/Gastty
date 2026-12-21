@@ -71,6 +71,8 @@ private struct Versioned<Value: Decodable>: Decodable {
 }
 
 final class JSONFile {
+    struct SaveRefused: Error {}
+
     let url: URL
     private let directory: URL
     private let keepBackup: Bool
@@ -221,7 +223,7 @@ final class JSONFile {
     func save<T: Codable>(_ value: T, merge: ((Data?, Data) throws -> T)? = nil) throws -> T {
         do {
             return try StorageLock.withLock(in: directory) {
-                guard try canSave() else { throw StorageIssue.report(url, .write) }
+                guard try canSave() else { throw SaveRefused() }
                 if let issue {
                     guard issue.reason == .unreadable else { throw issue }
                     do {
@@ -255,6 +257,8 @@ final class JSONFile {
                 original = data
                 return updated
             }
+        } catch let refusal as SaveRefused {
+            throw refusal
         } catch let failure as StorageIssue {
             throw failure
         } catch {
