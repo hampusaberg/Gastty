@@ -24,6 +24,7 @@ final class WorkspaceStore {
     private(set) var directory: URL?
     private let index: JSONFile?
     private let prepareRemoval: (UUID) -> Bool
+    private var removingID: UUID?
     private var pendingDeletion: Set<UUID> = []
     private var states: [UUID: JSONFile] = [:]
 
@@ -38,7 +39,7 @@ final class WorkspaceStore {
 
     var restoreOpenWorkspace: (UUID) throws -> Bool {
         { [weak self] id in
-            guard let self, self.activeID == id else { return false }
+            guard let self, self.activeID == id, self.removingID != id else { return false }
             try self.commit()
             self.didChange()
             return true
@@ -178,6 +179,8 @@ final class WorkspaceStore {
         guard workspaces.count > 1,
               let idx = workspaces.firstIndex(where: { $0.id == id }),
               idx != 0 else { return }
+        removingID = id
+        defer { removingID = nil }
         guard prepareRemoval(id) else { return }
         if activeID == id, let first = workspaces.first {
             switchTo(first.id)
@@ -259,7 +262,8 @@ final class WorkspaceStore {
                 merged.workspaces = local.workspaces.merging(disk.workspaces, since: old.workspaces, by: \.id)
                 if merged.workspaces.isEmpty { merged.workspaces = disk.workspaces }
             }
-            if !merged.workspaces.contains(where: { $0.id == open.id }) {
+            let removingOpen = self.removingID == open.id && merged.workspaces.contains { $0.id == local.activeID }
+            if !removingOpen, !merged.workspaces.contains(where: { $0.id == open.id }) {
                 merged.workspaces.append(open)
                 keptOpen = true
             }

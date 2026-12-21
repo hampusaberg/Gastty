@@ -65,6 +65,29 @@ extension PersistenceSafetyTests {
         XCTAssertEqual(issues.map(\.reason), [.keptWorkspace])
     }
 
+    func testRemovingSameOpenWorkspaceInBothCopiesDoesNotRestoreItDuringSwitch() throws {
+        let local = WorkspaceStore(directory: directory)
+        let home = local.active
+        let open = local.add(name: "Work", iconSymbol: "star")
+        local.switchTo(open.id)
+        let file = try XCTUnwrap(local.stateFile)
+        try file.save(PersistedAppState(windows: []))
+        WorkspaceStore(directory: directory).remove(open.id)
+        let observer = NotificationCenter.default.addObserver(forName: WorkspaceStore.willSwitch, object: nil, queue: nil) { note in
+            guard let store = note.object as? WorkspaceStore, store.activeID == open.id else { return }
+            XCTAssertNil(store.stateFile)
+            XCTAssertEqual(WorkspaceStore(directory: self.directory).workspaces, [home])
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        XCTAssertEqual(notifications(from: local) { local.remove(open.id) },
+                       [WorkspaceStore.willSwitch, WorkspaceStore.didChange, WorkspaceStore.didSwitch])
+        XCTAssertEqual(local.workspaces, [home])
+        XCTAssertEqual(local.activeID, home.id)
+        XCTAssertEqual(WorkspaceStore(directory: directory).workspaces, [home])
+        XCTAssertFalse(fm.fileExists(atPath: file.url.deletingLastPathComponent().path))
+        XCTAssertTrue(issues.isEmpty)
+    }
+
     func testMergedActiveDeletionKeepsOpenWorkspaceAndFutureSaves() throws {
         let local = WorkspaceStore(directory: directory)
         let survivor = local.activeID
