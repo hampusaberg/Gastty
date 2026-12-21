@@ -278,6 +278,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshAfterActivation() {
         if pendingWakeRecovery {
             pendingWakeRecovery = false
+            quickTerminal?.syncDisplayWhenVisible()
+            controllers.forEach { $0.syncDisplayWhenVisible() }
             NSApp.mainMenu = makeMainMenu()
             conflictDetector.restartBehaviouralMonitoring()
             conflictDetector.suppressBehaviouralDetection(for: 8)
@@ -470,6 +472,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        settingsWindow?.flushBackdrop()
         PIVListener.shutdown()
         TunnelRegistry.shared.stopAll()
         QuickTerminalHotKey.shared.stop()

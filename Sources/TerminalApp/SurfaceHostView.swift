@@ -5,6 +5,7 @@ import QuartzCore
 final class SurfaceHostView: NSView, SecureInputHost {
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
+    private var geometry = SurfaceGeometry()
     private(set) var presentation: SurfacePresentation?
     var defersPresentation = false
     var requestsSecureInput = false {
@@ -244,26 +245,21 @@ final class SurfaceHostView: NSView, SecureInputHost {
     private func applyScaleAndSize() {
         guard let surface, let window else { return }
         let scale = window.backingScaleFactor
-
-        if layer?.contentsScale != scale {
+        let changes = geometry.update(scale: scale, pixels: convertToBacking(bounds.size))
+        if let layer, layer.contentsScale != scale {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer?.contentsScale = scale
+            layer.contentsScale = scale
             CATransaction.commit()
         }
-
-        let fb = convertToBacking(frame)
-        let xScale = frame.size.width > 0 ? fb.size.width / frame.size.width : scale
-        let yScale = frame.size.height > 0 ? fb.size.height / frame.size.height : scale
-        ghostty_surface_set_content_scale(surface, xScale, yScale)
-
-        let pxSize = convertToBacking(bounds.size)
+        if changes.scaleChanged {
+            ghostty_surface_set_content_scale(surface, scale, scale)
+        }
+        guard changes.sizeChanged else { return }
         #if DEBUG
         sizeCalls += 1
         #endif
-        ghostty_surface_set_size(surface,
-                                 UInt32(max(1, pxSize.width)),
-                                 UInt32(max(1, pxSize.height)))
+        ghostty_surface_set_size(surface, geometry.width, geometry.height)
     }
 
     override var acceptsFirstResponder: Bool { true }

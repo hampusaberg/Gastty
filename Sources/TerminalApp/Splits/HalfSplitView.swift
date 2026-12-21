@@ -61,33 +61,29 @@ final class HalfSplitView: NSView {
         guard total > 0 else { return }
 
         let clamped = SplitGeometry.clampedRatio(targetRatio, total: total)
-        let dividerPos = (total * CGFloat(clamped)).rounded()
-        let halfHit = dividerHitThickness / 2
+        let targetFrames = frames(at: (total * CGFloat(clamped)).rounded())
+        if first.frame != targetFrames.first { first.frame = targetFrames.first }
+        if second.frame != targetFrames.second { second.frame = targetFrames.second }
+        if divider.frame != targetFrames.divider { divider.frame = targetFrames.divider }
+    }
 
+    private struct Frames {
+        let first: NSRect
+        let second: NSRect
+        let divider: NSRect
+    }
+
+    private func frames(at dividerPos: CGFloat) -> Frames {
+        let halfHit = dividerHitThickness / 2
         if isVertical {
-            first.frame = NSRect(x: 0, y: 0,
-                                  width: dividerPos,
-                                  height: bounds.height)
-            second.frame = NSRect(x: dividerPos, y: 0,
-                                   width: bounds.width - dividerPos,
-                                   height: bounds.height)
-            divider.frame = NSRect(x: dividerPos - halfHit, y: 0,
-                                    width: dividerHitThickness,
-                                    height: bounds.height)
-        } else {
-            let firstHeight = dividerPos
-            first.frame = NSRect(x: 0,
-                                  y: bounds.height - firstHeight,
-                                  width: bounds.width,
-                                  height: firstHeight)
-            second.frame = NSRect(x: 0, y: 0,
-                                   width: bounds.width,
-                                   height: bounds.height - firstHeight)
-            divider.frame = NSRect(x: 0,
-                                    y: bounds.height - firstHeight - halfHit,
-                                    width: bounds.width,
-                                    height: dividerHitThickness)
+            return Frames(first: NSRect(x: 0, y: 0, width: dividerPos, height: bounds.height),
+                          second: NSRect(x: dividerPos, y: 0, width: bounds.width - dividerPos, height: bounds.height),
+                          divider: NSRect(x: dividerPos - halfHit, y: 0, width: dividerHitThickness, height: bounds.height))
         }
+        let bottom = bounds.height - dividerPos
+        return Frames(first: NSRect(x: 0, y: bottom, width: bounds.width, height: dividerPos),
+                      second: NSRect(x: 0, y: 0, width: bounds.width, height: bottom),
+                      divider: NSRect(x: 0, y: bottom - halfHit, width: bounds.width, height: dividerHitThickness))
     }
 
     func beginDividerDrag(at locationInWindow: NSPoint) {
@@ -129,42 +125,15 @@ final class HalfSplitView: NSView {
             return
         }
         let clamped = SplitGeometry.clampedRatio(target, total: total)
-        let dividerPos = (total * CGFloat(clamped)).rounded()
-        let halfHit = dividerHitThickness / 2
-
         targetRatio = clamped
-
-        let firstTarget: NSRect
-        let secondTarget: NSRect
-        let dividerTarget: NSRect
-        if isVertical {
-            firstTarget = NSRect(x: 0, y: 0,
-                                  width: dividerPos, height: bounds.height)
-            secondTarget = NSRect(x: dividerPos, y: 0,
-                                   width: bounds.width - dividerPos,
-                                   height: bounds.height)
-            dividerTarget = NSRect(x: dividerPos - halfHit, y: 0,
-                                    width: dividerHitThickness,
-                                    height: bounds.height)
-        } else {
-            let firstHeight = dividerPos
-            firstTarget = NSRect(x: 0, y: bounds.height - firstHeight,
-                                  width: bounds.width, height: firstHeight)
-            secondTarget = NSRect(x: 0, y: 0,
-                                   width: bounds.width,
-                                   height: bounds.height - firstHeight)
-            dividerTarget = NSRect(x: 0,
-                                    y: bounds.height - firstHeight - halfHit,
-                                    width: bounds.width,
-                                    height: dividerHitThickness)
-        }
+        let targetFrames = frames(at: (total * CGFloat(clamped)).rounded())
 
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.18
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            first.animator().frame = firstTarget
-            second.animator().frame = secondTarget
-            divider.animator().frame = dividerTarget
+            first.animator().frame = targetFrames.first
+            second.animator().frame = targetFrames.second
+            divider.animator().frame = targetFrames.divider
         }, completionHandler: nil)
 
         onRatioChanged?(clamped)
