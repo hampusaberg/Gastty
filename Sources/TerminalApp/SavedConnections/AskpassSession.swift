@@ -73,7 +73,7 @@ final class SSHTargetProcess: @unchecked Sendable {
         while pid == nil {
             if !condition.wait(until: deadline) { return nil }
         }
-        guard let pid, !requireDescendant || AskpassSocket.descends(parentPID, from: pid) else { return nil }
+        guard let pid, pid > 1, !requireDescendant || AskpassSocket.descends(parentPID, from: pid) else { return nil }
         return pid == parentPID
     }
 }
@@ -164,10 +164,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     }
 
     static func isSSH(path: String) -> Bool {
-        if path == "/usr/bin/ssh" { return true }
-        guard path.hasSuffix("/ssh"), let directory = KeyTools.fidoDirectory else { return false }
-        let ssh = URL(fileURLWithPath: directory).appendingPathComponent("ssh")
-        return path == ssh.path || path == ssh.resolvingSymlinksInPath().path
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().lastPathComponent == "ssh"
     }
 
     static func acceptsParent(of request: AskpassMessage) -> Bool {
@@ -198,19 +195,21 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         }
         let answer = Reply()
         Task { @MainActor in await self.present(request, destination: destination, answer: answer) }
-        guard answer.ready.wait(timeout: .now() + timeoutInterval + 1) == .success else { return nil }
+        guard answer.ready.wait(timeout: .now() + timeoutInterval + 1) == .success, !answer.refused else { return nil }
         return AskpassMessage(id: request.id, text: answer.value ?? "", hint: "", cancelled: answer.value == nil)
     }
 
     private final class Reply {
         let ready = DispatchSemaphore(value: 0)
         private(set) var value: String?
+        private(set) var refused = false
         @MainActor private var finished = false
 
-        @MainActor func finish(_ value: String?) {
+        @MainActor func finish(_ value: String?, refused: Bool = false) {
             guard !finished else { return }
             finished = true
             self.value = value
+            self.refused = refused
             ready.signal()
         }
     }
@@ -226,9 +225,11 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
 
     @MainActor private func present(_ request: AskpassMessage, destination: Bool, answer: Reply) async {
         guard listener != nil, !cancelled else { answer.finish(nil); return }
-        if let processID {
-            let root = processID()
-            guard root > 1, AskpassSocket.descends(request.parentPID, from: root) else { answer.finish(nil); return }
+        if targetProcess == nil {
+            guard let root = processID?(), root > 1, AskpassSocket.descends(request.parentPID, from: root) else {
+                answer.finish(nil, refused: true)
+                return
+            }
         }
         if request.authenticated {
             answer.finish("")

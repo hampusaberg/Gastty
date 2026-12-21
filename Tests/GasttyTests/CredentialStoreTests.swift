@@ -140,6 +140,7 @@ extension CredentialStoreTests {
         defer { first.close() }
         let second = try XCTUnwrap(AskpassSession(target: "second", accounts: [:], helper: helper))
         defer { second.close() }
+        second.processID = { getpid() }
         let firstEnvironment = first.environment
         async let pending = KeyCommandRunner().run(helper, ["--gastty", "authenticated"], environment: firstEnvironment)
         try await Task.sleep(for: .milliseconds(100))
@@ -156,6 +157,7 @@ extension CredentialStoreTests {
         let helper = products.appendingPathComponent("Gastty.app/Contents/MacOS/GasttyAskpass").path
         let session = try XCTUnwrap(AskpassSession(target: "fixture", accounts: [:], helper: helper))
         defer { session.close() }
+        session.processID = { getpid() }
         var env = session.environment
         env["SSH_ASKPASS_PROMPT"] = "none"
         let success = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
@@ -165,7 +167,12 @@ extension CredentialStoreTests {
         let unrelated = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
         XCTAssertNotEqual(unrelated.status, 0)
         XCTAssertTrue(unrelated.output.isEmpty)
+        XCTAssertTrue(unrelated.error.contains("Gastty refused the SSH prompt"))
         session.processID = nil
+        let unbound = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
+        XCTAssertNotEqual(unbound.status, 0)
+        XCTAssertTrue(unbound.error.contains("Gastty refused the SSH prompt"))
+        session.processID = { getpid() }
         let wrongPeer = try AskpassListener(helper: "/usr/bin/true") { _ in
             XCTFail("Unrecognized executable")
             return nil
@@ -175,6 +182,7 @@ extension CredentialStoreTests {
         let denied = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
         XCTAssertNotEqual(denied.status, 0)
         XCTAssertTrue(denied.output.isEmpty)
+        XCTAssertFalse(denied.error.isEmpty)
         let completed = try await KeyCommandRunner().run(helper, ["--gastty", "authenticated"], environment: session.environment)
         XCTAssertTrue(completed.output.isEmpty)
         XCTAssertTrue(session.environment.isEmpty)
@@ -425,9 +433,41 @@ extension CredentialStoreTests {
 }
 
 extension CredentialStoreTests {
+    func testSSHClientCanComeFromEitherHomebrewPrefixMacPortsOrOtherPaths() {
+        for path in ["/usr/bin/ssh", "/opt/homebrew/opt/openssh/bin/ssh", "/usr/local/opt/openssh/bin/ssh",
+                     "/opt/local/bin/ssh", "/usr/local/bin/ssh", "/nix/store/fixture-openssh/bin/ssh"] {
+            XCTAssertTrue(AskpassSession.isSSH(path: path), path)
+        }
+    }
+
+    func testSSHClientUsesResolvedExecutableName() throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: directory) }
+        let alias = directory.appendingPathComponent("client")
+        let impostor = directory.appendingPathComponent("ssh")
+        try manager.createSymbolicLink(atPath: alias.path, withDestinationPath: "/usr/bin/ssh")
+        try manager.createSymbolicLink(atPath: impostor.path, withDestinationPath: "/usr/bin/true")
+        XCTAssertTrue(AskpassSession.isSSH(path: alias.path))
+        XCTAssertFalse(AskpassSession.isSSH(path: impostor.path))
+    }
+
+    @MainActor func testNonSSHParentGetsExplicitRefusalWithoutEchoingPrompt() async throws {
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let helper = products.appendingPathComponent("Gastty.app/Contents/MacOS/GasttyAskpass").path
+        let session = try XCTUnwrap(AskpassSession(target: "fixture", accounts: [:], helper: helper))
+        defer { session.close() }
+        session.processID = { getpid() }
+        let prompt = "Enter passphrase for fixture:"
+        let result = try await KeyCommandRunner().run(helper, [prompt], environment: session.environment)
+        XCTAssertNotEqual(result.status, 0)
+        XCTAssertTrue(result.output.isEmpty)
+        XCTAssertTrue(result.error.contains("Gastty refused the SSH prompt"))
+        XCTAssertFalse(result.error.contains(prompt))
+    }
+
     func testInputAndPINRejectNonSSHParents() {
-        XCTAssertTrue(AskpassSession.isSSH(path: "/usr/bin/ssh"))
-        XCTAssertFalse(AskpassSession.isSSH(path: "/tmp/ssh"))
         XCTAssertFalse(AskpassSession.isSSH(path: "/usr/bin/ssh-keygen"))
         for prompt in ["Password:", "alex@dest's password: ", "Enter PIN for 'PIV_II'"] {
             let request = AskpassMessage(id: UUID(), text: prompt, hint: "", parentPID: getpid())

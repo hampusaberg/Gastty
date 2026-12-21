@@ -65,7 +65,7 @@ Press the shortcut again to hide the panel and keep the shell running. Drag eith
 Open **File → Connections…** to save hosts, identities and jump routes. Press **⌘K** for Quick Connect or **⌘S** to browse the connections sidebar.
 
 - **Older servers.** Automatic mode checks for `xterm-ghostty`, tries to install missing terminfo for the remote user and falls back to `xterm-256color`. Choose **Always use xterm-256color** to skip setup on restricted hosts. The account keeps its usual login shell.
-- **Credentials.** Save a login password in macOS Keychain and choose when to use it for a matching [SSH prompt](docs/SSH.md#credentials-and-prompts). Gastty checks the account and host separately for the jump host and destination.
+- **Credentials.** Save a login password in macOS Keychain and choose when to use it for a matching [SSH prompt](docs/SSH.md#credentials-and-prompts). Gastty checks the account and host separately for the jump host and destination. Saved logins without a security key use the `ssh` client on Gastty’s `PATH`.
 - **Reconnect.** After a dropped connection, copy any output you need from the pane. **⌘R** replaces it with a fresh session.
 - **SFTP.** Hold **Option** while dropping files onto a saved SSH pane. Review the destination before uploading.
 - **Port forwards.** Save local, remote or SOCKS forwards with a connection. Choose **Start Tunnel Only** in the sidebar to run them without opening a shell.

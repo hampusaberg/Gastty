@@ -881,6 +881,7 @@ struct Smoke {
         let blocker = NSWindow()
         window.beginSheet(blocker)
         let queued = AskpassSession(target: "queued", accounts: [:], window: window)!
+        queued.processID = { getpid() }
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: queued.environment["SSH_ASKPASS"]!)
         helper.arguments = [prompt]

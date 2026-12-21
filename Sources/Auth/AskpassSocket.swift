@@ -105,10 +105,14 @@ final class AskpassListener {
             let client = accept(listener.file.fileDescriptor, nil, nil)
             guard client >= 0, let channel = try? AskpassSocket(client),
                   fcntl(client, F_SETFL, 0) == 0,
-                  let peer = try? channel.peer(identifier: "com.hampusaberg.GasttyAskpass"), peer.path == executable,
+                  let peer = try? channel.peer(identifier: "com.hampusaberg.GasttyAskpass"),
+                  URL(fileURLWithPath: peer.path).resolvingSymlinksInPath().path == executable,
                   let parent = AskpassSocket.parent(of: peer.pid), AskpassSocket.descends(parent, from: getpid()),
-                  let request = try? channel.receive(), request.parentPID == parent,
-                  let result = reply(request) else { return }
+                  let request = try? channel.receive() else { return }
+            guard request.parentPID == parent, let result = reply(request) else {
+                try? channel.send(AskpassMessage(id: request.id, text: "", hint: "", cancelled: true, refused: true))
+                return
+            }
             try? channel.send(result)
         }
         source.setCancelHandler { try? listener.file.close() }

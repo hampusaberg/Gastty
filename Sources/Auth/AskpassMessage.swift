@@ -5,6 +5,7 @@ struct AskpassMessage: Codable {
     let text: String
     let hint: String
     var cancelled = false
+    var refused = false
     var parentPID: Int32 = 0
     var authenticated = false
 

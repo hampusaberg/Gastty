@@ -44,12 +44,18 @@ do {
         fallback(request)
     }
     let peer = try channel.peer(identifier: "com.hampusaberg.Gastty")
-    guard peer.pid > 1, AskpassSocket.descends(getppid(), from: peer.pid) else { exit(1) }
+    guard peer.pid > 1, AskpassSocket.descends(getppid(), from: peer.pid) else { throw POSIXError(.EACCES) }
     try channel.send(request)
     let reply = try channel.receive()
-    guard reply.id == request.id, !reply.cancelled, !reply.text.contains(where: \.isNewline),
+    guard reply.id == request.id else { throw POSIXError(.EINVAL) }
+    if reply.refused {
+        fputs("Gastty refused the SSH prompt because it could not verify the requesting process.\n", stderr)
+        exit(1)
+    }
+    guard !reply.cancelled, !reply.text.contains(where: \.isNewline),
           request.hint != "confirm" || reply.text == "yes" else { exit(1) }
     if !completed { print(reply.text) }
 } catch {
+    fputs("Gastty could not establish a verified SSH prompt session.\n", stderr)
     exit(1)
 }
