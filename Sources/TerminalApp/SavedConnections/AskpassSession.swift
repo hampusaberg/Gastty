@@ -104,7 +104,9 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         pins = PINSubmissions(hopCount: hopCount)
         self.window = window
         super.init()
-        guard let listener = try? AskpassListener(helper: helper, reply: receive) else { return nil }
+        guard let listener = try? AskpassListener(helper: helper, reply: { [weak self] request in
+            self?.receive(request)
+        }) else { return nil }
         self.listener = listener
         environment = ["SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "GASTTY_PROMPT_PORT": listener.path]
         environment["GASTTY_PROMPT_TIMEOUT"] = String(timeoutInterval)
@@ -117,6 +119,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     }
 
     @MainActor func close() {
+        processID = nil
         timeout?.invalidate()
         timeout = nil
         if pendingReply != nil && expectsPIN { touchPrompt?.endPIN(submitted: false) }
@@ -125,6 +128,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         listener?.stop()
         listener = nil
         if let sheet {
+            (sheet.accessoryView as? NSSecureTextField)?.stringValue = ""
             if let parent = sheet.window.sheetParent {
                 parent.endSheet(sheet.window, returnCode: .cancel)
             } else if NSApp.modalWindow === sheet.window {
@@ -250,6 +254,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         sheet = alert
         pendingReply = answer
         let respond: (NSApplication.ModalResponse) -> Void = { response in
+            defer { field.stringValue = "" }
             self.sheet = nil
             self.pendingReply = nil
             guard self.listener != nil else { answer.finish(nil); return }
@@ -258,7 +263,6 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
                 answer.finish(self.cancelled ? "no" : "yes")
             } else if response == .alertFirstButtonReturn {
                 let value = field.stringValue
-                field.stringValue = ""
                 if kind == .pin {
                     self.pins.record(request.parentPID)
                     self.touchPrompt?.endPIN(submitted: !value.isEmpty)

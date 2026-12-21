@@ -22,7 +22,8 @@ final class SSHService: @unchecked Sendable {
         guard writerCloseOnExec else {
             throw KeyFailure("Could not supervise the SSH process.")
         }
-        process.terminationHandler = { [weak self] _ in
+        process.terminationHandler = { [weak self] process in
+            process.terminationHandler = nil
             self?.stop()
             if let onExit { DispatchQueue.main.async { onExit() } }
         }

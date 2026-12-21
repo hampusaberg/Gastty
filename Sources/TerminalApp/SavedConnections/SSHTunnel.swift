@@ -21,7 +21,7 @@ final class SSHTunnel {
         service = SSHService(launcher: helper, ssh: transport.binary ?? "/usr/bin/ssh", arguments: args,
                              environment: prompts.environment)
         do {
-            prompts.processID = { [service] in service.processID }
+            prompts.processID = { [weak service] in service?.processID ?? 0 }
             try service.start { [weak self, prompts] in
                 prompts.close()
                 guard let self else { return }

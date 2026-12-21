@@ -18,6 +18,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     func prepareForClose() {
         guard !closing else { return }
         closing = true
+        prompts?.close()
         stopSigning()
         outputPicker = nil
         progressBar?.stop()
@@ -83,7 +84,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     weak var session: Session?
 
     let initialCommand: String?
-    weak var prompts: AskpassSession?
+    let prompts: AskpassSession?
     let connectionID: UUID?
     let launch: SSHLaunch?
     weak var touchOverlay: NSView?

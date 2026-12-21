@@ -678,7 +678,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func stopSSHServices() {
         for session in tabBar.sessions {
-            session.rootNode.allLeaves().forEach { $0.upload?.stop(immediately: true) }
+            for host in session.rootNode.allLeaves() {
+                host.prompts?.close()
+                host.upload?.stop(immediately: true)
+            }
         }
     }
 

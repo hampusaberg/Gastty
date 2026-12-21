@@ -365,3 +365,19 @@ extension CredentialStoreTests {
         XCTAssertTrue(store.credentials.isEmpty)
     }
 }
+
+extension CredentialStoreTests {
+    @MainActor func testPromptOwnerCanReleaseSessionAndCloseClearsProcessLookup() throws {
+        var session = AskpassSession(target: "fixture", accounts: [:], helper: "/usr/bin/true")
+        weak var observed = session
+        let path = try XCTUnwrap(session?.environment["GASTTY_PROMPT_PORT"])
+        session = nil
+        XCTAssertNil(observed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+
+        let closed = try XCTUnwrap(AskpassSession(target: "fixture", accounts: [:], helper: "/usr/bin/true"))
+        closed.processID = { getpid() }
+        closed.close()
+        XCTAssertNil(closed.processID)
+    }
+}
