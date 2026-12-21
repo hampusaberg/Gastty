@@ -28,7 +28,8 @@ struct RecoveryCopies {
                   attributes[.type] as? FileAttributeType == .typeRegular,
                   let date = attributes[.modificationDate] as? Date,
                   let bytes = try? Data(contentsOf: url) else { return nil }
-            return Copy(url: url.absoluteURL, date: date, bytes: bytes)
+            let path = source.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent)
+            return Copy(url: path, date: date, bytes: bytes)
         }.sorted { $0.date > $1.date }
     }
 

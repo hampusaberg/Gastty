@@ -85,12 +85,23 @@ final class PersistenceSafetyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: settings), future)
     }
 
-    func testFutureCredentialMetadataStaysReadOnlyWithoutPasswords() throws {
+    @MainActor func testFutureCredentialMetadataStaysReadOnlyWithoutPasswords() async throws {
         let url = directory.appendingPathComponent("credentials.json")
         let data = Data(#"{"version":2,"credentials":[],"future":true}"#.utf8)
         try data.write(to: url)
-        let store = CredentialStore(directory: directory)
-        store.add(SavedCredential(name: "Local", user: "alex"))
+        let store = CredentialStore(keychain: rejectingKeychain, directory: directory)
+        let item = SavedCredential(name: "Local", user: "alex")
+        for operation in [{ try await store.add(item, password: "fixture") },
+                          { try await store.update(item, password: "") },
+                          { try await store.remove(item) }] {
+            do {
+                try await operation()
+                XCTFail("Expected read-only refusal")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("read-only"))
+            }
+        }
+        XCTAssertTrue(store.credentials.isEmpty)
         XCTAssertEqual(issues.map(\.reason), [.newer])
         XCTAssertEqual(try Data(contentsOf: url), data)
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(issues.first?.backup)), data)
