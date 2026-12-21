@@ -15,29 +15,35 @@ struct ShortcutLayout {
         }
 
         @objc private func changed() {
-            NotificationCenter.default.post(name: ShortcutRegistry.changedNotification, object: nil)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: ShortcutRegistry.changedNotification, object: nil)
+            }
         }
     }
 
     private static let inputSourceObserver = InputSourceObserver()
 
-    static var current: ShortcutLayout? {
+    @MainActor static var current: ShortcutLayout? {
         _ = inputSourceObserver
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
         return ShortcutLayout(source: source, keyboardType: UInt32(LMGetKbdType()))
     }
 
-    init?(source: TISInputSource, keyboardType: UInt32) {
+    @MainActor init?(source: TISInputSource, keyboardType: UInt32) {
         guard let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
         data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
         self.keyboardType = keyboardType
     }
 
-    func shiftedSymbol(for key: String) -> String? {
-        for code: UInt16 in 0...50 where symbol(for: code) == key {
+    func shiftedSymbol(for key: String, keyCode: UInt16?, command: Bool) -> String? {
+        guard let code = keyCode ?? (UInt16(0)...50).first(where: { symbol(for: $0, command: command) == key }) else {
+            return nil
+        }
+        let shifted = symbol(for: code, command: command, shift: true)
+        if command, shifted == key, symbol(for: code) == key {
             return symbol(for: code, shift: true)
         }
-        return nil
+        return shifted
     }
 
     func symbol(for code: UInt16, command: Bool = false, shift: Bool = false) -> String? {

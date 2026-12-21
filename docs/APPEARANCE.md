@@ -19,7 +19,7 @@ If the pickers seem to have no effect, check your user files for a theme or expl
 
 ## Keyboard layouts
 
-Menu shortcuts use the active layout. For **Reload Config**, hold Shift and Command and press the key that types a comma without modifiers. The menu may show the shifted character, such as a semicolon on Swedish or German keyboards or a question mark on French AZERTY. **Settings** uses Command with the same comma key. Include Shift when the layout needs it to type a symbol such as the equals sign in **Equalize Splits** (⌃⌘=). [Quick Terminal](COMMAND-PALETTE.md#quick-terminal) follows a physical key.
+Menu shortcuts use the active layout. Press ⌘, for **Settings** and add Shift on the same key for **Reload Config**. On Dvorak – QWERTY ⌘ and Russian layouts, use the QWERTY comma key because holding Command switches the layout. The menu may show the shifted character, such as a semicolon on Swedish or German keyboards or a question mark on French AZERTY. Include Shift when the layout needs it to type a symbol such as the equals sign in **Equalize Splits** (⌃⌘=). [Quick Terminal](COMMAND-PALETTE.md#quick-terminal) follows a physical key.
 
 ## Tab position and rows
 

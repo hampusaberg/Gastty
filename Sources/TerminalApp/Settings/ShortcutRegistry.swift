@@ -47,16 +47,16 @@ struct ShortcutBinding: Codable, Hashable {
 
     static func key(for event: NSEvent) -> String? {
         let flags = event.modifierFlags
-        let chars = event.charactersIgnoringModifiers
-        if flags.contains(.shift), let base = event.characters(byApplyingModifiers: []),
+        let useCommand = flags.contains(.command) && flags.isDisjoint(with: [.control, .option])
+        if flags.contains(.shift), let base = event.characters(byApplyingModifiers: useCommand ? .command : []),
            isPrintableSymbol(base) {
             return base
         }
-        if flags.contains(.command), flags.isDisjoint(with: [.control, .option]),
-           let text = event.characters, text.first?.isLetter == true {
+        if useCommand, let text = event.characters,
+           text.first?.isLetter == true || (!flags.contains(.shift) && isPrintableSymbol(text)) {
             return text.lowercased()
         }
-        return chars?.lowercased()
+        return event.charactersIgnoringModifiers?.lowercased()
     }
 
     private static func isPrintableSymbol(_ key: String) -> Bool {
@@ -64,28 +64,32 @@ struct ShortcutBinding: Codable, Hashable {
         return character.isPunctuation || character.isSymbol || character.isNumber
     }
 
-    private func menuKey(in layout: @autoclosure () -> ShortcutLayout?) -> String {
-        if let keyCode {
-            return layout()?.symbol(for: keyCode, command: mods.contains(.command)) ?? key
-        }
-        guard mods.contains(.shift), Self.isPrintableSymbol(key) else { return key }
-        return layout()?.shiftedSymbol(for: key) ?? key
+    private var needsShiftTranslation: Bool {
+        mods.contains(.shift) && (keyCode != nil || Self.isPrintableSymbol(key))
     }
 
-    @MainActor func apply(to item: NSMenuItem, in layout: @autoclosure () -> ShortcutLayout? = .current) {
-        let equivalent = menuKey(in: layout())
+    private func shiftedKey(from base: String, in layout: ShortcutLayout?) -> String? {
+        guard needsShiftTranslation else { return nil }
+        return layout?.shiftedSymbol(for: base, keyCode: keyCode, command: mods.contains(.command))
+    }
+
+    @MainActor func apply(to item: NSMenuItem) {
+        apply(to: item, in: keyCode != nil || needsShiftTranslation ? .current : nil)
+    }
+
+    @MainActor func apply(to item: NSMenuItem, in layout: ShortcutLayout?) {
+        let equivalent = keyCode == nil ? shiftedKey(from: key, in: layout) ?? key
+            : resolvedKey(in: layout, command: mods.contains(.command))
         item.keyEquivalent = mods.contains(.shift) ? equivalent.uppercased() : equivalent
         item.keyEquivalentModifierMask = mods.eventFlags
         if equivalent != key { item.allowsAutomaticKeyEquivalentLocalization = false }
     }
 
     func conflictKey(in layout: ShortcutLayout?) -> ShortcutBinding {
-        var symbol = menuKey(in: layout)
+        let base = resolvedKey(in: layout, command: mods.contains(.command))
+        let symbol = shiftedKey(from: base, in: layout) ?? base
         var flags = mods
-        if flags.contains(.shift) {
-            if let keyCode, let shifted = layout?.symbol(for: keyCode, shift: true) { symbol = shifted }
-            if Self.isPrintableSymbol(symbol) { flags.remove(.shift) }
-        }
+        if symbol != base, Self.isPrintableSymbol(symbol) { flags.remove(.shift) }
         return ShortcutBinding(key: symbol.lowercased(), mods: flags)
     }
 
@@ -102,15 +106,15 @@ struct ShortcutBinding: Codable, Hashable {
         .select: "Select", .execute: "Execute", .undo: "Undo", .redo: "Redo", .find: "Find", .help: "Help", .modeSwitch: "Mode Switch",
     ]
 
-    func resolvedKey(in layout: ShortcutLayout?) -> String {
-        keyCode.flatMap { layout?.symbol(for: $0) } ?? key
+    func resolvedKey(in layout: ShortcutLayout?, command: Bool = false) -> String {
+        keyCode.flatMap { layout?.symbol(for: $0, command: command) } ?? key
     }
 
     func matches(_ other: ShortcutBinding) -> Bool {
         self == other || keyCode != nil && keyCode == other.keyCode && mods == other.mods
     }
 
-    var displayString: String {
+    @MainActor var displayString: String {
         displayString(in: keyCode == nil ? nil : .current)
     }
 
@@ -235,7 +239,11 @@ final class ShortcutRegistry {
         return entry(for: id)?.default ?? .unbound
     }
 
-    func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout? = .current) -> ShortcutEntry? {
+    @MainActor func conflict(for candidate: ShortcutBinding, excluding id: String) -> ShortcutEntry? {
+        conflict(for: candidate, excluding: id, in: .current)
+    }
+
+    func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout?) -> ShortcutEntry? {
         guard candidate.isBound else { return nil }
         let key = candidate.conflictKey(in: layout)
         return entries.first {
@@ -244,8 +252,12 @@ final class ShortcutRegistry {
         }
     }
 
+    @MainActor func conflictTitle(for candidate: ShortcutBinding, excluding id: String, menu: NSMenu?) -> String? {
+        conflictTitle(for: candidate, excluding: id, menu: menu, in: .current)
+    }
+
     @MainActor func conflictTitle(for candidate: ShortcutBinding, excluding id: String,
-                                  menu: NSMenu?, in layout: ShortcutLayout? = .current) -> String? {
+                                  menu: NSMenu?, in layout: ShortcutLayout?) -> String? {
         guard candidate.isBound else { return nil }
         if let entry = conflict(for: candidate, excluding: id, in: layout) { return entry.menuTitle }
         let key = candidate.conflictKey(in: layout)

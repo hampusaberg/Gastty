@@ -262,7 +262,7 @@ extension TabLayoutTests {
         XCTAssertFalse(title.isAccessibilityElement())
     }
 
-    func testTabContextMenuUsesRebindableFunctionKey() {
+    @MainActor func testTabContextMenuUsesRebindableFunctionKey() {
         let registry = ShortcutRegistry(overrides: [:])
         let shortcut = registry.binding(for: "tabContextMenu")
         XCTAssertEqual(shortcut.displayString, "⇧F10")

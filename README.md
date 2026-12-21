@@ -32,7 +32,7 @@ Requires **macOS 13 Ventura or later** on an **Apple Silicon Mac**. Gastty isn�
 
 ## Status
 
-The [welcome tour](docs/ONBOARDING.md) opens while Gastty checks for updates. Enable background alerts in **Settings → Notifications**. [Opacity and blur](docs/APPEARANCE.md) preview live and save on release or quit. Menu shortcuts follow your keyboard layout, and [Quick Terminal](docs/COMMAND-PALETTE.md#quick-terminal) pauses its global shortcut if switching layouts causes a conflict.
+The [welcome tour](docs/ONBOARDING.md) opens while Gastty checks for updates. Enable background alerts in **Settings → Notifications**. [Opacity and blur](docs/APPEARANCE.md) preview live and save on release or quit. Menu shortcuts follow your keyboard layout, including layouts that switch to QWERTY when you hold Command. [Quick Terminal](docs/COMMAND-PALETTE.md#quick-terminal) pauses its global shortcut if switching layouts causes a conflict.
 
 ## Features
 

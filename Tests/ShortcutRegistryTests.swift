@@ -58,8 +58,9 @@ final class ShortcutRegistryTests: XCTestCase {
 
     @MainActor func testShiftCommaDispatchesUsingCurrentLayoutTranslation() throws {
         _ = NSApplication.shared
-        guard let layout = ShortcutLayout.current, let code = (UInt16(0)...50).first(where: { layout.symbol(for: $0) == "," }) else {
-            throw XCTSkip("Current input source has no unshifted comma.")
+        guard let layout = ShortcutLayout.current,
+              let code = (UInt16(0)...50).first(where: { layout.symbol(for: $0, command: true) == "," }) else {
+            throw XCTSkip("Current input source has no Command-comma key.")
         }
         let key = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
         key.flags = [.maskCommand, .maskShift]
@@ -87,6 +88,63 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertNil(registry.conflictTitle(for: binding, excluding: "quickTerminal", menu: menu, in: dvorak))
         XCTAssertEqual(registry.conflictTitle(for: binding, excluding: "quickTerminal", menu: menu, in: us), "Quit Gastty")
         XCTAssertNil(registry.conflictTitle(for: binding, excluding: "quickTerminal", menu: menu, in: dvorak))
+    }
+
+    @MainActor func testShiftSurvivesMissingLayoutOrSymbol() throws {
+        let registry = ShortcutRegistry(overrides: [:])
+        let reload = registry.binding(for: "reloadConfig")
+        XCTAssertEqual(reload.conflictKey(in: nil), reload)
+        XCTAssertNil(registry.conflict(for: reload, excluding: "reloadConfig", in: nil))
+        let us = try layout("US", type: 40)
+        for key in ["¥", "_"] {
+            let shifted = ShortcutBinding(key: key, mods: [.command, .shift])
+            XCTAssertEqual(shifted.conflictKey(in: us), shifted)
+        }
+        let physical = ShortcutBinding(key: ",", mods: reload.mods, keyCode: 43)
+        XCTAssertEqual(physical.conflictKey(in: nil), reload)
+    }
+
+    @MainActor func testShiftCommandHotkeysFollowCommandLayer() throws {
+        let registry = ShortcutRegistry(overrides: [:])
+        let commands: [UInt16: String] = [35: "commandPalette", 2: "splitDown", 1: "snippets", 11: "broadcast", 43: "reloadConfig"]
+        for id in ["DVORAK-QWERTYCMD", "Russian", "RussianWin"] {
+            let source = try layout(id, type: 40)
+            for (code, command) in commands {
+                let key = try XCTUnwrap(source.symbol(for: code))
+                let physical = ShortcutBinding(key: key, mods: [.command, .shift], keyCode: code)
+                XCTAssertEqual(registry.conflict(for: physical, excluding: "quickTerminal", in: source)?.id, command, id)
+            }
+        }
+    }
+
+    @MainActor func testOptionCommandCommaKeepsOptionAndDistinguishesShift() throws {
+        let plain = ShortcutBinding(key: ",", mods: [.option, .command])
+        let shifted = ShortcutBinding(key: ",", mods: [.option, .command, .shift])
+        let registry = ShortcutRegistry(overrides: ["openConfig": plain, "readOnly": shifted])
+        for (id, code, symbol) in [("US", UInt16(43), "<"), ("Swedish", 43, ";"), ("German", 43, ";"), ("French", 46, "?")] {
+            let source = try layout(id, type: 41)
+            XCTAssertEqual(plain.conflictKey(in: source), plain, id)
+            XCTAssertEqual(shifted.conflictKey(in: source), ShortcutBinding(key: symbol, mods: plain.mods), id)
+            for (binding, command) in [(plain, "openConfig"), (shifted, "readOnly")] {
+                let physical = ShortcutBinding(key: ",", mods: binding.mods, keyCode: code)
+                XCTAssertEqual(registry.conflict(for: physical, excluding: "quickTerminal", in: source)?.id, command, id)
+            }
+        }
+    }
+
+    @MainActor func testCommandPunctuationUsesCommandLayerUnlessOptionIsHeld() throws {
+        let source = try layout("DVORAK-QWERTYCMD", type: 40)
+        let base = try XCTUnwrap(source.symbol(for: 43))
+        let command = try XCTUnwrap(source.symbol(for: 43, command: true))
+        XCTAssertEqual(base, "w")
+        XCTAssertEqual(command, ",")
+        func recorded(_ flags: NSEvent.ModifierFlags, text: String) throws -> String? {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: base, isARepeat: false, keyCode: 43))
+            return ShortcutBinding.key(for: event)
+        }
+        XCTAssertEqual(try recorded(.command, text: command), ",")
+        XCTAssertEqual(try recorded([.command, .option], text: "≤"), base)
     }
 
     @MainActor func testImplicitShiftConflictsWithPhysicalHotkey() throws {
@@ -140,7 +198,7 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertTrue(ShortcutRegistry(overrides: ["quickTerminal": moved]).isOverridden("quickTerminal"))
     }
 
-    func testFunctionAndNavigationKeyLabels() throws {
+    @MainActor func testFunctionAndNavigationKeyLabels() throws {
         for number in 1...35 {
             let key = try XCTUnwrap(UnicodeScalar(0xf704 + number - 1))
             XCTAssertEqual(ShortcutBinding(key: String(key), mods: .shift).displayString, "⇧F\(number)")
@@ -156,7 +214,7 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertEqual(ShortcutBinding.unbound.displayString, "—")
     }
 
-    func testDefaultShortcutsAreUnique() {
+    @MainActor func testDefaultShortcutsAreUnique() {
         let registry = ShortcutRegistry(overrides: [:])
         let ids = Set(registry.entries.map(\.id))
         XCTAssertEqual(ids.count, registry.entries.count)
@@ -170,7 +228,7 @@ final class ShortcutRegistryTests: XCTestCase {
         }
     }
 
-    func testConflictFollowsOverridesAndResetDestination() throws {
+    @MainActor func testConflictFollowsOverridesAndResetDestination() throws {
         let reload = ShortcutBinding(key: ",", mods: [.command, .shift])
         let registry = ShortcutRegistry(overrides: ["reloadConfig": .unbound, "openConfig": reload])
         let original = try XCTUnwrap(registry.entry(for: "reloadConfig"))
@@ -187,11 +245,15 @@ final class ShortcutRegistryTests: XCTestCase {
             key.flags = flags
             return try XCTUnwrap(NSEvent(cgEvent: key))
         }
-        let shifted = try event(43, flags: [.maskCommand, .maskShift])
-        let expected = shifted.characters(byApplyingModifiers: []) == "," ? "," : shifted.charactersIgnoringModifiers?.lowercased()
-        XCTAssertEqual(ShortcutBinding.key(for: shifted), expected)
-        let plain = try event(43, flags: [.maskCommand])
-        XCTAssertEqual(ShortcutBinding.key(for: plain), plain.charactersIgnoringModifiers?.lowercased())
+        let layout = try XCTUnwrap(ShortcutLayout.current)
+        if let code = (UInt16(0)...50).first(where: { layout.symbol(for: $0, command: true) == "," }) {
+            XCTAssertEqual(ShortcutBinding.key(for: try event(code, flags: [.maskCommand, .maskShift])), ",")
+            XCTAssertEqual(ShortcutBinding.key(for: try event(code, flags: [.maskCommand])), ",")
+        }
+        if let code = (UInt16(0)...50).first(where: { layout.symbol(for: $0) == "," }) {
+            XCTAssertEqual(ShortcutBinding.key(for: try event(code, flags: [.maskAlternate, .maskCommand])), ",")
+            XCTAssertEqual(ShortcutBinding.key(for: try event(code, flags: [.maskAlternate, .maskShift, .maskCommand])), ",")
+        }
         let letter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .capsLock],
             timestamp: 0, windowNumber: 0, context: nil, characters: "A", charactersIgnoringModifiers: "A",
             isARepeat: false, keyCode: 0))
