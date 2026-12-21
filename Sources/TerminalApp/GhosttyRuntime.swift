@@ -14,7 +14,7 @@ final class GhosttyRuntime {
 
     @MainActor private var notificationLimiter = AttentionLimiter()
 
-    @MainActor var deliverNotification: (UNNotificationRequest) -> Void = { request in
+    @MainActor lazy var deliverNotification: (UNNotificationRequest) -> Void = { request in
         let center = UNUserNotificationCenter.current()
         center.delegate = NSApp.delegate as? UNUserNotificationCenterDelegate
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
