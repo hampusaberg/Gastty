@@ -21,6 +21,8 @@ If the pickers seem to have no effect, check your user files for a theme or expl
 
 Menu shortcuts use the active layout. Press ⌘, for **Settings** and add Shift on the same key for **Reload Config**. On Dvorak – QWERTY ⌘ and Russian layouts, use the QWERTY comma key because holding Command switches the layout. The menu may show the shifted character, such as a semicolon on Swedish or German keyboards or a question mark on French AZERTY. Include Shift when the layout needs it to type a symbol such as the equals sign in **Equalize Splits** (⌃⌘=). [Quick Terminal](COMMAND-PALETTE.md#quick-terminal) follows a physical key.
 
+On French AZERTY, Gastty treats the number row as digits for Command shortcuts. For example, ⌘& and ⇧⌘& both match **Show Tab 1**. The same applies to keys with accented letters, so ⌘é matches **Show Tab 2** and ⌘à matches **Actual Size**. Settings checks both forms for conflicts and keeps the digit when you switch layouts.
+
 ## Tab position and rows
 
 Choose **Top** or **Sidebar** in **Settings → Appearance**. Use **View → Use Tab Sidebar** (⌥⌘S) to switch live. **Sidebar rows** controls whether the selected pane’s directory or SSH host appears under each title. See [Tab layouts](LAYOUT.md) for compact tabs, narrow windows and the conditional terminal header.

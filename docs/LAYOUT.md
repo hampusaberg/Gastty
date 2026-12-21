@@ -45,7 +45,9 @@ Only `settings.json` requires an existing symlink target because its absence nor
 
 Gastty coordinates saves through a lock in the data directory. When another copy saves compatible data, Gastty reads the latest settings and snippets before edits and merges changes to connection records and workspaces by ID. If both copies change the same record or layout, the last save can win. Gastty backs up a changed file before replacing it. An older build or another editor may ignore the lock. Quit other copies before restoring files.
 
-If another copy deletes the workspace you have open, Gastty keeps it in the list and shows a notice when it detects the deletion. Your windows, shells, SSH sessions and tunnels stay open. The next layout save recreates `state.json`. This cannot recover files the other copy already removed. If you select a workspace that another copy deleted, Gastty explains what happened and leaves you in your current workspace.
+If another copy deletes the workspace you have open, Gastty keeps it in the list and shows a notice when it detects the deletion. Your windows, shells, SSH sessions and tunnels stay open. Editing a connection folder or adding a connection to the workspace saves its current folders and connection list, even before the next layout save. The next layout save recreates `state.json`. Gastty can only restore data it still has in memory.
+
+If both copies delete the same workspace, it stays deleted. If you try to switch to a workspace that another copy deleted, Gastty explains what happened and leaves you in your current workspace.
 
 When a folder merge leaves an item without a parent, Gastty moves it to the top level. It also breaks folder cycles so every branch stays reachable.
 
