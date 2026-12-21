@@ -112,16 +112,20 @@ struct PIVOptionsView: View {
         }
     }
 
-    private func submit(_ target: CardSlot, _ request: PIVRequest) -> some View {
+    @ViewBuilder private func submit(_ target: CardSlot, _ request: PIVRequest) -> some View {
         let replacing = request.operation == .replace
         let title = request.operation == .finish ? "Finish Certificate…" : replacing ? "Replace key in 9A…" : "Create Key…"
-        return Button(title, role: replacing ? .destructive : nil) {
+        let blocker = device.generationBlocker(request, in: target, hasYubico: model.hasYubico)
+        Button(title, role: replacing ? .destructive : nil) {
             if replacing {
                 let detail = target.ownership + "\n\nThe old key can’t be recovered. You must remove its public key from servers. "
                     + "Mac login and other services may stop working. Confirm independent recovery access first."
                 guard model.confirm("Replace key in 9A?", detail, button: "Replace key in 9A", typed: "REPLACE 9A") else { return }
             }
             prompt = KeyPrompt(device, .generate, request: request)
-        }.disabled(!device.canGenerate(request, in: target) || (request.operation != .finish && !apple && !model.hasYubico))
+        }.disabled(blocker != nil)
+        if let blocker {
+            Label(blocker, systemImage: "info.circle").fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

@@ -107,10 +107,15 @@ enum DeviceAction: Equatable {
     }
 }
 
+struct KeyInput {
+    let current: String
+    let new: String
+    let management: String
+}
+
 protocol SecurityKeyProvider {
     func listDevices() async throws -> [KeyDevice]
-    func perform(_ action: DeviceAction, on device: KeyDevice, current: String, new: String,
-                 management: String) async throws -> [Resident]
+    func perform(_ action: DeviceAction, on device: KeyDevice, input: KeyInput, touch: PIVTouchPrompt?) async throws -> [Resident]
 }
 
 struct SSHAvailability {
@@ -190,8 +195,7 @@ struct YubiKeyProvider: SecurityKeyProvider {
         return devices
     }
 
-    func perform(_ action: DeviceAction, on device: KeyDevice, current: String, new: String,
-                 management: String) async throws -> [Resident] {
+    func perform(_ action: DeviceAction, on device: KeyDevice, input: KeyInput, touch: PIVTouchPrompt?) async throws -> [Resident] {
         if case .generate(let request) = action, request.operation != .finish, request.provider.library == nil {
             throw Self.changed
         }
@@ -202,14 +206,14 @@ struct YubiKeyProvider: SecurityKeyProvider {
                 try await fresh.inspect(piv)
                 if action == .repairCHUID { try await fresh.inspectCHUID(piv) }
             }
-            guard fresh.validSnapshot(device, for: action), action.valid(fresh, current: current, new: new) else {
+            guard fresh.validSnapshot(device, for: action), action.valid(fresh, current: input.current, new: input.new) else {
                 throw Self.changed
             }
             try Task.checkCancellation()
             if let ctap {
-                residents = try await fresh.update(ctap, action, current, new)
+                residents = try await fresh.update(ctap, action, input.current, input.new)
             } else if let piv {
-                try await fresh.update(piv, action, current, new, management)
+                try await fresh.update(piv, action, input.current, input.new, input.management, touch: touch)
             } else { throw Self.changed }
         }
         guard matches.count == 1 else { throw Self.changed }

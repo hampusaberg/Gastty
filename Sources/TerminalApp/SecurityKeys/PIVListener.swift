@@ -9,9 +9,13 @@ final class PIVListener {
     private let lastFailure = OSAllocatedUnfairLock<KeyInstaller.PIVFailure?>(initialState: nil)
     var failure: KeyInstaller.PIVFailure? { lastFailure.withLock { $0 } }
 
-    init(_ agent: PIVAgent, sign: @escaping PIVAgent.Sign = { request in
-        try await PIVSigningQueue.shared.run { try await request.signOnCard() }
-    }) throws {
+    convenience init(_ agent: PIVAgent, touch: PIVTouchPrompt? = nil) throws {
+        try self.init(agent) { request in
+            try await PIVSigningQueue.shared.run { try await request.signOnCard(touch: touch) }
+        }
+    }
+
+    init(_ agent: PIVAgent, sign: @escaping PIVAgent.Sign) throws {
         directory = agent.directory
         let error = KeyFailure("Couldn’t start the private YubiKey agent. SSH stopped without requesting a PIN.")
         var address = sockaddr_un()

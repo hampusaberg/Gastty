@@ -281,8 +281,7 @@ private actor FakeProvider: SecurityKeyProvider {
     var history = [DeviceAction]()
     init(_ devices: [KeyDevice]) { self.devices = devices }
     func listDevices() async throws -> [KeyDevice] { devices }
-    func perform(_ action: DeviceAction, on device: KeyDevice, current: String, new: String,
-                 management: String) async throws -> [Resident] {
+    func perform(_ action: DeviceAction, on device: KeyDevice, input: KeyInput, touch: PIVTouchPrompt?) async throws -> [Resident] {
         history.append(action)
         throw KeyFailure("Rejected")
     }
@@ -315,6 +314,51 @@ extension SecurityKeyTests {
 }
 
 extension SecurityKeyTests {
+    func testGenerationBlockerFollowsSetupOrder() {
+        let slot = device.slots[0]
+        func check(_ message: String) {
+            for operation in [PIVRequest.Operation.create, .replace, .finish] {
+                let request = PIVRequest(operation: operation)
+                XCTAssertEqual(device.generationBlocker(request, in: slot), message)
+                XCTAssertFalse(device.canGenerate(request, in: slot))
+            }
+        }
+        device.isDefaultPIN = true
+        device.isDefaultPUK = true
+        device.pinAttemptsRemaining = 0
+        check("The PIV PIN is blocked. Check your recovery options.")
+        device.pinAttemptsRemaining = 3
+        check("Change the factory PIV PIN first (step 1).")
+        device.isDefaultPIN = false
+        check("Change the factory PUK first (step 1).")
+        device.isDefaultPUK = false
+        device.fidoPINState = .set(8)
+        check("Protect the management key first (step 1).")
+        device.managementKeyState = .protected
+        XCTAssertNil(device.generationBlocker(PIVRequest(), in: slot))
+        XCTAssertTrue(device.canGenerate(PIVRequest(), in: slot))
+    }
+
+    func testGenerationBlockerChecksProviderSlotAndPolicy() {
+        device.managementKeyState = .custom(24)
+        let slot = device.slots[0]
+        let yubico = PIVRequest(type: .ecc, provider: .yubico)
+        XCTAssertNil(device.generationBlocker(yubico, in: slot))
+        XCTAssertFalse(device.canGenerate(yubico, in: slot, hasYubico: false))
+        XCTAssertTrue(device.generationBlocker(yubico, in: slot, hasYubico: false)?.contains("Install Yubico") == true)
+        XCTAssertTrue(device.generationBlocker(PIVRequest(type: .ecc), in: slot)?.contains("Select Yubico") == true)
+        XCTAssertTrue(device.generationBlocker(PIVRequest(type: .ecc), in: slot, hasYubico: false)?.contains("Install Yubico") == true)
+        XCTAssertTrue(device.generationBlocker(PIVRequest(operation: .replace), in: slot)?.contains("empty") == true)
+        XCTAssertTrue(device.generationBlocker(PIVRequest(operation: .finish), in: slot)?.contains("unfinished") == true)
+        var occupied = slot
+        occupied.publicKey = .ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)
+        XCTAssertTrue(device.generationBlocker(PIVRequest(), in: occupied)?.contains("isn’t empty") == true)
+        XCTAssertNil(device.generationBlocker(PIVRequest(operation: .replace), in: occupied))
+        device.pivFIPS = true
+        let noPIN = PIVRequest(policy: PIVPolicy(pin: .never))
+        XCTAssertTrue(device.generationBlocker(noPIN, in: slot)?.contains("FIPS") == true)
+    }
+
     func testProviderSlotsAndPolicy() {
         device.managementKeyState = .protected
         XCTAssertEqual(PIVRequest().slot, .authentication)
@@ -465,7 +509,7 @@ extension SecurityKeyTests {
 }
 
 extension SecurityKeyTests {
-    func testPolicyPassedToCardAndCertificateSigned() async throws {
+    @MainActor func testPolicyPassedToCardAndCertificateSigned() async throws {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -475,12 +519,68 @@ extension SecurityKeyTests {
                 let card = FakeCard()
                 let policy = PIVPolicy(pin: pin, touch: touch)
                 let request = PIVRequest(type: .ecc, provider: .yubico, policy: policy)
-                try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+                let prompt = PIVTouchPrompt()
+                var events = [String?]()
+                prompt.onChange = { events.append($0) }
+                try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults, touch: prompt)
+                XCTAssertEqual(events, touch == .never ? [] : [device.model, nil])
                 XCTAssertEqual(card.slot.policy, policy)
                 XCTAssertEqual(card.log.contains("verify fixture"), pin == .always)
                 try checkSignature(XCTUnwrap(card.slot.certificate), algorithm: .ecdsaSignatureMessageX962SHA256)
             }
         }
+    }
+
+    @MainActor func testTouchPromptDismissesOnFailureAndIgnoresLateEvents() async {
+        let prompt = PIVTouchPrompt()
+        var events = [String?]()
+        prompt.onChange = { events.append($0) }
+        do {
+            _ = try await PIVPolicy().signing(on: device.model, prompt: prompt) {
+                throw KeyFailure("Interrupted")
+            }
+            XCTFail()
+        } catch {
+            XCTAssertEqual(events, [device.model, nil])
+        }
+        prompt.show(device.model)
+        prompt.close()
+        prompt.show("Late request")
+        XCTAssertEqual(events, [device.model, nil, device.model, nil])
+    }
+
+    @MainActor func testProviderTouchTraceMatchesSlotKeyAndPolicy() async throws {
+        let publicKey = PublicKey.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)
+        let key = try XCTUnwrap(SSHPublicKey(publicKey))
+        var identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9a-example.pub"), key: key)
+        let prompt = PIVTouchPrompt()
+        var events = [String?]()
+        prompt.onChange = { events.append($0) }
+        device.slots[0].publicKey = publicKey
+        device.slots[0].policy = PIVPolicy(touch: .never)
+        XCTAssertTrue(PIVSigningTrace(cards: [device], identities: [identity]).devices.isEmpty)
+        device.slots[0].policy = PIVPolicy(touch: .cached)
+        identity.pinNever = true
+        XCTAssertTrue(PIVSigningTrace(cards: [device], identities: [identity]).devices.isEmpty)
+        identity.pinNever = false
+        let wrongSlot = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9c-example.pub"), key: key)
+        XCTAssertTrue(PIVSigningTrace(cards: [device], identities: [wrongSlot]).devices.isEmpty)
+        let trace = PIVSigningTrace(cards: [device], identities: [identity])
+        let start = "debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:"
+        trace.consume("debug1: Authenticating to example\n" + start + "wrong\n", prompt: prompt)
+        XCTAssertTrue(events.isEmpty)
+        let runner = KeyCommandRunner { lines in trace.consume(lines, prompt: prompt) }
+        let script = #"printf '%s' "$1" >&2; sleep 0.02; printf '%s\r\n' "$2" >&2"#
+        let result = try await runner.run("/bin/sh", ["-c", script, "fixture", start, key.fingerprint])
+        XCTAssertTrue(result.error.contains(start + key.fingerprint))
+        XCTAssertEqual(events, [device.model])
+        trace.consume("debug3: send packet: type 50\n", prompt: prompt)
+        XCTAssertEqual(events, [device.model, nil])
+        trace.consume(start + key.fingerprint + "\nsign_and_send_pubkey: signing failed for fixture\n", prompt: prompt)
+        trace.consume("Authenticated to example\n" + start + key.fingerprint + "\n", prompt: prompt)
+        trace.consume("debug1: Sending command: true\n", prompt: prompt)
+        trace.consume("debug1: Authenticating to example\n" + start + key.fingerprint + "\n", prompt: prompt)
+        XCTAssertEqual(events, [device.model, nil, device.model, nil])
     }
 
     func testAppleCannotProvisionSignatureSlot() async throws {
@@ -550,12 +650,16 @@ extension SecurityKeyTests {
         var target = try InstallTarget(connection: host, jump: nil, identities: [identity], account: { _ in nil })
         XCTAssertTrue(target.bootstrapUsesPIV)
         XCTAssertFalse(target.jumpUsesPIV)
+        target.bootstrapCard = "42"
+        XCTAssertTrue(KeyInstaller.installationSSH(target).contains("-vvv"))
         host.securityKeyID = nil
         host.jumphostConnectionID = hop.id
         hop.securityKeyID = identity.id
         target = try InstallTarget(connection: host, jump: hop, identities: [identity], account: { _ in nil })
         XCTAssertFalse(target.bootstrapUsesPIV)
         XCTAssertTrue(target.jumpUsesPIV)
+        XCTAssertTrue(target.route.joined().contains("-vvv"))
+        XCTAssertFalse(try host.jumpRoute(hop, identities: [identity]).arguments.joined().contains("-vvv"))
     }
 }
 

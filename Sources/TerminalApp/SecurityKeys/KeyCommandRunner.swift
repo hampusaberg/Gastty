@@ -7,6 +7,8 @@ struct KeyToolResult {
 }
 
 struct KeyCommandRunner {
+    var onErrorLines: (@MainActor (String) -> Void)?
+
     func run(_ executable: String, _ args: [String], input: String = "", timeout: TimeInterval = 10,
              environment: [String: String] = [:], onStart: (@Sendable (Int32) -> Void)? = nil) async throws -> KeyToolResult {
         let task = Process(), stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
@@ -48,6 +50,7 @@ struct KeyCommandRunner {
             }
         }
         var closed = false
+        var lineStart = 0
         while true {
             try Task.checkCancellation()
             guard ProcessInfo.processInfo.systemUptime < deadline else { throw KeyFailure("Command timed out.") }
@@ -58,7 +61,12 @@ struct KeyCommandRunner {
                 } else if errno != EAGAIN && errno != EINTR { pending.removeAll() }
             }
             if pending.isEmpty && !closed { try writer.close(); closed = true }
+            let previous = error.count
             let outDone = try drain(stdout, &output), errDone = try drain(stderr, &error)
+            if let onErrorLines, let end = error[previous...].lastIndex(of: 10) {
+                if let lines = String(bytes: error[lineStart...end], encoding: .utf8) { await onErrorLines(lines) }
+                lineStart = end + 1
+            }
             if outDone && errDone && !task.isRunning { break }
             var descriptors = [pollfd(fd: wake.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)]
             if !outDone { descriptors.append(pollfd(fd: stdout.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)) }

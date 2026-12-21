@@ -44,6 +44,7 @@ struct PIVPolicy: Equatable {
     var pin: PIV.PinPolicy = .once
     var touch: PIV.TouchPolicy = .always
 
+    var expectsTouch: Bool { touch == .always || touch == .cached }
     var requiresPerSignaturePIN: Bool { pin == .always || pin == .matchAlways }
     var requiresConfirmation: Bool { pin == .never && touch == .never }
     var warning: String? {
@@ -82,18 +83,43 @@ extension KeyDevice {
     var supportsCachedTouch: Bool { supports(.touchCached) }
     var supportsEd: Bool { supports(.ed25519) }
 
-    func canGenerate(_ request: PIVRequest, in slot: CardSlot, defaults: UserDefaults = .standard) -> Bool {
-        guard serial != "0", supportsMetadata, (pinAttemptsRemaining ?? 0) > 0, !isDefaultPIN,
-              managementKeyState != .factory, managementKeyState != .unknown,
-              !slot.unknown, request.slot == slot.slot else { return false }
-        if request.operation == .finish {
-            return isPending(slot, defaults: defaults) && slot.publicKey?.enrollment == request.type && slot.policy == request.policy
+    func canGenerate(_ request: PIVRequest, in slot: CardSlot, hasYubico: Bool = true, defaults: UserDefaults = .standard) -> Bool {
+        generationBlocker(request, in: slot, hasYubico: hasYubico, defaults: defaults) == nil
+    }
+
+    func generationBlocker(_ request: PIVRequest, in slot: CardSlot, hasYubico: Bool = true,
+                           defaults: UserDefaults = .standard) -> String? {
+        guard serial != "0" else { return "Setup requires a YubiKey with a readable serial number." }
+        guard supportsMetadata else { return "PIV setup requires firmware 5.3 or later." }
+        guard let attempts = pinAttemptsRemaining else { return "Refresh to check the PIV PIN attempts." }
+        guard attempts > 0 else { return "The PIV PIN is blocked. Check your recovery options." }
+        if isDefaultPIN { return "Change the factory PIV PIN first (step 1)." }
+        if managementKeyState == .factory {
+            if isDefaultPUK {
+                if pukAttemptsRemaining == 0 { return "The PUK is blocked. Check your recovery options." }
+                return "Change the factory PUK first (step 1)."
+            }
+            return "Protect the management key first (step 1)."
         }
-        guard request.provider.supports(slot.slot, type: request.type, policy: request.policy),
-              request.type != .ed || supportsEd, request.policy.touch != .cached || supportsCachedTouch,
-              request.policy.pin != .never || !pivFIPS else { return false }
-        if request.operation == .replace { return slot.slot == .authentication && !slot.empty }
-        return slot.empty
+        guard managementKeyState != .unknown else { return "Couldn’t verify the management key. Refresh and check its settings." }
+        guard !slot.unknown, request.slot == slot.slot else { return "Refresh to verify the selected slot." }
+        if request.operation == .finish {
+            guard isPending(slot, defaults: defaults), slot.publicKey?.enrollment == request.type, slot.policy == request.policy else {
+                return "The unfinished key no longer matches this slot. Refresh and check the key."
+            }
+            return nil
+        }
+        let supported = request.provider.supports(slot.slot, type: request.type, policy: request.policy)
+        if !hasYubico && (request.provider == .yubico || !supported) { return "Install Yubico’s libykcs11 and click Refresh." }
+        guard supported else { return "Select Yubico (libykcs11) for this slot, key type or PIN policy." }
+        if request.type == .ed && !supportsEd { return "This YubiKey doesn’t support Ed25519. Choose another key type." }
+        if request.policy.touch == .cached && !supportsCachedTouch { return "Cached touch requires firmware 4.3 or later." }
+        if request.policy.pin == .never && pivFIPS { return "Choose a PIN policy other than Never for a FIPS key." }
+        if request.operation == .replace {
+            guard slot.slot == .authentication else { return "Only keys in slot 9A can be replaced." }
+            return slot.empty ? "Slot 9A is empty. Create a key instead." : nil
+        }
+        return slot.empty ? nil : "This slot isn’t empty. Choose another slot."
     }
 
     func isPending(_ slot: CardSlot, defaults: UserDefaults = .standard) -> Bool {

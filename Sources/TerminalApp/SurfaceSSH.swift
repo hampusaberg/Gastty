@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyKit
+import SwiftUI
 
 extension SSHLogin {
     init(_ connection: SavedConnection, withoutYubiKey: Bool = false) throws {
@@ -17,10 +18,13 @@ struct SSHLaunch {
     let command: String
     let result: SSHExitStatus
     let listeners: [PIVListener]
+    let touch: PIVTouchPrompt
 
-    init(_ login: SSHLogin) throws {
+    @MainActor init(_ login: SSHLogin) throws {
         self.login = login
-        listeners = try login.transport.agents.map { try PIVListener($0) }
+        let touch = PIVTouchPrompt()
+        self.touch = touch
+        listeners = try login.transport.agents.map { try PIVListener($0, touch: touch) }
         result = try SSHExitStatus()
         command = try login.command(statusFile: result.path)
     }
@@ -42,8 +46,28 @@ final class PaneOverlayStack: NSStackView {
 }
 
 extension SurfaceHostView {
-    func childExited(_ reported: UInt32) {
+    func stopSigning() {
+        launch?.touch.close()
         launch?.listeners.forEach { $0.stop() }
+    }
+
+    func showTouchPrompt(_ device: String?) {
+        touchOverlay?.removeFromSuperview()
+        guard let device, !closing, !disconnected else { return }
+        let overlay = NSHostingView(rootView: PIVTouchView(device: device) { [weak self] in
+            self?.stopSigning()
+        })
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(overlay)
+        touchOverlay = overlay
+        NSLayoutConstraint.activate([
+            overlay.centerXAnchor.constraint(equalTo: centerXAnchor),
+            overlay.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    func childExited(_ reported: UInt32) {
+        stopSigning()
         prompts?.close()
         upload?.cancel()
         guard connectionID != nil else { return }

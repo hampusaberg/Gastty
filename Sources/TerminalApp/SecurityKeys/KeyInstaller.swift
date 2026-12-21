@@ -19,8 +19,10 @@ struct InstallTarget {
     var confirmationLabel: String {
         label + hop + (missingSecurityKey ? " — Saved security key is gone. SSH will use the normal login." : "")
     }
-    var bootstrapUsesPIV = false
-    var jumpUsesPIV = false
+    var bootstrapIdentity: KeyIdentity?
+    var jumpIdentity: KeyIdentity?
+    var bootstrapUsesPIV: Bool { bootstrapIdentity?.pivSlot != nil }
+    var jumpUsesPIV: Bool { jumpIdentity?.pivSlot != nil }
     var route: [String] = []
     var jump: String?
 
@@ -176,14 +178,22 @@ enum KeyInstaller {
         return attempt.reversed().joined(separator: "\n")
     }
 
+    static let signingTrace = ["-vvv", "-o", "FingerprintHash=sha256"]
+
+    static func signingFingerprint(_ line: Substring) -> Substring? {
+        guard line.hasPrefix("debug3: sign_and_send_pubkey: signing using ") else { return nil }
+        return line.split(separator: " ").last
+    }
+
     static func installationSSH(_ target: InstallTarget) -> [String] {
         let identity = target.bootstrapFile.map { ["-i", ($0 as NSString).expandingTildeInPath] } ?? []
-        return [target.bootstrapSSH, "-o", "StrictHostKeyChecking=ask"]
+        let trace = target.bootstrapCard == nil ? [] : signingTrace
+        return [target.bootstrapSSH] + trace + ["-o", "StrictHostKeyChecking=ask"]
             + target.bootstrapArgs + target.args + identity + ["--", "\(target.user)@\(target.host)"]
     }
 
     static func verify(_ target: InstallTarget, ssh: String, identity: [String]) -> [String] {
-        [ssh, "-vvv", "-o", "FingerprintHash=sha256", "-o", "StrictHostKeyChecking=yes", "-o", "PreferredAuthentications=publickey",
+        [ssh] + signingTrace + ["-o", "StrictHostKeyChecking=yes", "-o", "PreferredAuthentications=publickey",
          "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "BatchMode=no"]
             + target.args + identity + ["--", "\(target.user)@\(target.host)", "true"]
     }
@@ -238,8 +248,8 @@ enum KeyInstaller {
             if line.hasPrefix("debug1: Authenticating to ") {
                 signed = false
                 verified = false
-            } else if line.hasPrefix("debug3: sign_and_send_pubkey: signing using ") {
-                signed = line.split(separator: " ").last == Substring("SHA256:" + key.fingerprint)
+            } else if let fingerprint = signingFingerprint(line) {
+                signed = fingerprint == "SHA256:" + key.fingerprint
                 verified = false
             } else if line.hasPrefix("Authenticated to ") {
                 let host = line.dropFirst("Authenticated to ".count).prefix { $0 != " " }

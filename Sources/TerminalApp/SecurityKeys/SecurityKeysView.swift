@@ -66,7 +66,13 @@ struct SecurityKeysView: View {
         .frame(minWidth: 640, idealWidth: 660, minHeight: 610, idealHeight: 680)
         .disabled(model.busy)
         .overlay(alignment: .bottomTrailing) {
-            if model.busy { Button("Cancel") { model.cancel() }.padding() }
+            if model.busy && model.touchDevice == nil { Button("Cancel") { model.cancel() }.padding() }
+        }
+        .overlay {
+            if let device = model.touchDevice {
+                Color.black.opacity(0.22)
+                PIVTouchView(device: device, cancel: model.cancel)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: ConnectionStore.changedNotification)) { _ in
             model.connections = ConnectionStore.shared.allConnections
@@ -180,6 +186,8 @@ struct SecurityKeysView: View {
                 Button(device.fidoPINState == .unset ? "Set FIDO2 PIN…" : "Change FIDO2 PIN…") {
                     prompt = KeyPrompt(device, .fidoPIN)
                 }.disabled(device.fidoPINState.attempts == 0)
+                Text("The FIDO2 PIN is for passkeys. SSH keys use a separate PIV PIN, PUK and management key.")
+                    .foregroundStyle(.secondary)
             }
         }
         if device.pinAttemptsRemaining != nil {
