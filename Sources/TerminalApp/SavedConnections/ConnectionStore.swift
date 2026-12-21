@@ -329,6 +329,7 @@ final class ConnectionStore {
     }
 
     private let directory: URL?
+    private let restoreWorkspace: ((UUID) throws -> Bool)?
     private let activeWorkspaceID: () -> UUID
     private var globalFile: JSONFile?
     private var workspaceFiles: [UUID: JSONFile] = [:]
@@ -346,10 +347,17 @@ final class ConnectionStore {
         }
     }
 
+    convenience init(workspaces store: WorkspaceStore, onSaveFailure: ((String, URL?) -> Void)? = nil) {
+        self.init(directory: store.directory, workspaceIDs: store.workspaces.map(\.id),
+                  restoreWorkspace: store.restoreOpenWorkspace, onSaveFailure: onSaveFailure) { store.activeID }
+    }
+
     init(directory: URL?, workspaceIDs: [UUID],
+         restoreWorkspace: ((UUID) throws -> Bool)? = nil,
          onSaveFailure: ((String, URL?) -> Void)? = nil,
          activeWorkspaceID: @escaping () -> UUID) {
         self.directory = directory
+        self.restoreWorkspace = restoreWorkspace
         if let directory { PrivateStorage.prepare(directory) }
         self.onSaveFailure = onSaveFailure
         self.activeWorkspaceID = activeWorkspaceID
@@ -357,9 +365,7 @@ final class ConnectionStore {
     }
 
     private convenience init() {
-        let store = WorkspaceStore.shared
-        self.init(directory: store.directory, workspaceIDs: store.workspaces.map(\.id),
-                  onSaveFailure: Self.sharedSaveFailure) { store.activeID }
+        self.init(workspaces: .shared, onSaveFailure: Self.sharedSaveFailure)
         Self.isSharedLoaded = true
         NotificationCenter.default.addObserver(
             self,
@@ -404,7 +410,7 @@ final class ConnectionStore {
         globalFile = global
         allConnections = (try? global.read(decode: GlobalConnectionsFile.decode))?.connections ?? []
         var known = Set(allConnections.map(\.id))
-        workspaceFiles = WorkspaceStore.workspaceFiles("connections.json", ids: workspaceIDs, directory: directory, keepBackup: true)
+        workspaceFiles = connectionFiles(for: workspaceIDs, in: directory)
         for id in workspaceIDs {
             foldersByWorkspace[id] = []
             refsByWorkspace[id] = []
@@ -502,10 +508,14 @@ final class ConnectionStore {
         NotificationCenter.default.post(name: Self.changedNotification, object: self)
     }
 
+    private func connectionFiles(for ids: [UUID], in directory: URL) -> [UUID: JSONFile] {
+        WorkspaceStore.workspaceFiles("connections.json", ids: ids, directory: directory, keepBackup: true, restore: restoreWorkspace)
+    }
+
     private func workspaceFile(_ id: UUID) -> JSONFile? {
         if let file = workspaceFiles[id] { return file }
         guard let directory else { return nil }
-        let file = WorkspaceStore.workspaceFiles("connections.json", ids: [id], directory: directory, keepBackup: true)[id]
+        let file = connectionFiles(for: [id], in: directory)[id]
         workspaceFiles[id] = file
         return file
     }

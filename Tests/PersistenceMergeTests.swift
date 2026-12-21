@@ -18,6 +18,53 @@ extension PersistenceSafetyTests {
         return events.withLock { $0 }
     }
 
+    func testRefusedSaveReportsFailureAndCanBeRetried() throws {
+        var allowed = false
+        let file = JSONFile(state) { allowed }
+        let value = PersistedAppState(windows: [])
+        XCTAssertThrowsError(try file.save(value)) {
+            XCTAssertEqual(($0 as? StorageIssue)?.reason, .write)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: state.path))
+        XCTAssertEqual(issues.map(\.url), [state])
+        allowed = true
+        try file.save(value)
+        XCTAssertNotNil(try JSONFile(state).read(PersistedAppState.self))
+    }
+
+    func testFolderEditRestoresDeletedOpenWorkspaceAndConnectionMembership() throws {
+        let local = WorkspaceStore(directory: directory)
+        let open = local.add(name: "Work", iconSymbol: "star")
+        local.switchTo(open.id)
+        let connections = ConnectionStore(workspaces: local)
+        let folder = connections.addFolder(name: "Old")
+        connections.add(record, activeFolderID: folder.id)
+        WorkspaceStore(directory: directory).remove(open.id)
+        let events = notifications(from: local) { connections.renameFolder(folder.id, to: "New") }
+        XCTAssertEqual(events, [WorkspaceStore.didChange])
+        connections.flushPending()
+        let restarted = WorkspaceStore(directory: directory)
+        XCTAssertEqual(restarted.active, open)
+        let restored = ConnectionStore(workspaces: restarted)
+        XCTAssertEqual(restored.folder(with: folder.id)?.name, "New")
+        XCTAssertEqual(restored.connections(in: folder.id), [record])
+        XCTAssertEqual(issues.map(\.reason), [.keptWorkspace])
+    }
+
+    func testFirstConnectionSaveRestoresWorkspaceAddedAfterConnectionsLoaded() {
+        let local = WorkspaceStore(directory: directory)
+        let connections = ConnectionStore(workspaces: local)
+        let open = local.add(name: "Work", iconSymbol: "star")
+        local.switchTo(open.id)
+        connections.syncWorkspaces(Set(local.workspaces.map(\.id)))
+        WorkspaceStore(directory: directory).remove(open.id)
+        connections.add(record)
+        let restarted = WorkspaceStore(directory: directory)
+        XCTAssertEqual(restarted.active, open)
+        XCTAssertEqual(ConnectionStore(workspaces: restarted).connections, [record])
+        XCTAssertEqual(issues.map(\.reason), [.keptWorkspace])
+    }
+
     func testMergedActiveDeletionKeepsOpenWorkspaceAndFutureSaves() throws {
         let local = WorkspaceStore(directory: directory)
         let survivor = local.activeID

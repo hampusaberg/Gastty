@@ -115,10 +115,12 @@ extension PersistenceSafetyTests {
         XCTAssertEqual(WorkspaceStore(directory: directory).active, item)
         right.switchTo(left.activeID)
         WorkspaceStore(directory: directory).remove(item.id)
-        try file.save(PersistedAppState(windows: []))
+        XCTAssertThrowsError(try file.save(PersistedAppState(windows: []))) {
+            XCTAssertEqual(($0 as? StorageIssue)?.reason, .write)
+        }
         XCTAssertFalse(fm.fileExists(atPath: file.url.deletingLastPathComponent().path))
         XCTAssertEqual(WorkspaceStore(directory: directory).workspaces, left.workspaces)
-        XCTAssertEqual(issues.map(\.reason), [.keptWorkspace])
+        XCTAssertEqual(issues.map(\.reason), [.keptWorkspace, .write])
     }
 
     func testMissingIndexRecoversDirectoriesWithBrokenBackupAndSkipsPendingDeletion() throws {

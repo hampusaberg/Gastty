@@ -221,7 +221,7 @@ final class JSONFile {
     func save<T: Codable>(_ value: T, merge: ((Data?, Data) throws -> T)? = nil) throws -> T {
         do {
             return try StorageLock.withLock(in: directory) {
-                guard try canSave() else { return value }
+                guard try canSave() else { throw StorageIssue.report(url, .write) }
                 if let issue {
                     guard issue.reason == .unreadable else { throw issue }
                     do {

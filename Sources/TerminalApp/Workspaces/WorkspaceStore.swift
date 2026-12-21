@@ -30,15 +30,19 @@ final class WorkspaceStore {
     var stateFile: JSONFile? {
         guard let directory else { return nil }
         if let file = states[activeID] { return file }
-        let files = Self.workspaceFiles("state.json", ids: [activeID], directory: directory) { [weak self] id in
+        let files = Self.workspaceFiles("state.json", ids: [activeID], directory: directory, restore: restoreOpenWorkspace)
+        let file = files[activeID]
+        states[activeID] = file
+        return file
+    }
+
+    var restoreOpenWorkspace: (UUID) throws -> Bool {
+        { [weak self] id in
             guard let self, self.activeID == id else { return false }
             try self.commit()
             self.didChange()
             return true
         }
-        let file = files[activeID]
-        states[activeID] = file
-        return file
     }
 
     static func workspaceFiles(_ name: String, ids: [UUID], directory: URL, keepBackup: Bool = false,
