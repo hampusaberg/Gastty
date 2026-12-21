@@ -37,11 +37,23 @@ The terminal has no header in normal use. A narrow strip appears for zoom, a rea
 
 ## Your data
 
-Gastty keeps your workspace list in `workspaces.json`, with layouts and connection folders under `workspaces/<ID>/`. The top-level `connections.json` holds saved hosts and forwards. Gastty keeps the previous version of these connection files and the workspace list beside each file with a `.bak` suffix.
+Gastty keeps your workspace list in `workspaces.json`, with layouts and connection folders under `workspaces/<ID>/`. The top-level `connections.json` holds saved hosts and forwards. Gastty keeps a rolling `.bak` of the previous workspace list, connection files and credential metadata. Passwords stay in Keychain. New JSON files use mode 0600. A symlink stays in place when Gastty replaces its target, and the replacement retains the target’s permissions.
 
-If a file is damaged, unreadable or from a newer release, **Gastty Data Recovery** lists it. Gastty leaves the file in place. Whenever possible it saves an additional timestamped copy ending in `.corrupt` or `.bak`. That copy preserves the problem file and may have the same damage. If the workspace list is unavailable, workspaces can be temporary. Changes to affected data may disappear when you quit.
+### Running two copies
 
-Choose **Reveal in Finder**, save any work you need and quit Gastty. Keep copies of the original and its backups. Correct access permissions, open the file with a compatible Gastty release, or copy a known-good backup into place under the original filename. Reopen Gastty and check the affected settings, workspace or connections. An interrupted workspace import or deletion resumes on launch.
+Gastty coordinates saves through a lock in the data directory. When another copy saves compatible data, Gastty reads the latest settings and snippets before edits and merges changes to connection records and workspaces by ID. If both copies change the same record or layout, the last save can win. Gastty backs up a changed file before replacing it. An older build or another editor may ignore the lock. Quit other copies before restoring files.
+
+### When a file needs attention
+
+**Gastty Data Recovery** shows the affected path when a file is damaged, unreadable, newer than this release or cannot be saved. If settings cannot be loaded safely, Gastty opens terminals and skips first-run setup. Appearance edits can still affect the current session. Protected JSON stays untouched, and Gastty refuses edits to protected credentials before changing Keychain. After a write error, check available space and permissions and retry the edit. Pending connection saves retry on later edits and at quit. Changes may be lost when you quit.
+
+Where possible, Gastty preserves the affected bytes in a timestamped `.corrupt` or `.bak` copy. These copies can contain the same damage as the original. Repeated failures reuse identical content. Gastty keeps five recent distinct copies beside the file and packs older versions into a binary `.recovery.plist` keyed by SHA-256. To extract an archived version into a new file, list the keys with `plutil -p settings.json.recovery.plist` and use `plutil -extract HASH raw -o - settings.json.recovery.plist | base64 -D > recovered.json` with the chosen key and an unused output name.
+
+Choose **Reveal in Finder** or press Return with the panel active. Escape dismisses the panel. Keep copies of the original and its backups, save your work and quit Gastty before making repairs. Download an evicted cloud file, fix permissions, update Gastty or restore a known-good copy under the original filename. Reopen Gastty and check the affected settings, workspace or connections.
+
+### Workspace recovery
+
+A missing workspace list with existing workspace folders opens temporary workspaces. Gastty tries the rolling backup and recovers additional folders by ID, excluding pending deletions. Gastty records imports and removals in the index before changing directories. If removal fails, the workspace stays out of the list and cleanup resumes on the next launch. An already removed folder counts as a successful deletion.
 
 ## Onboarding integration
 
