@@ -145,7 +145,10 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         let existing = credentials[row]
         guard let w = window else { return }
         Task {
-            await refreshTask?.value
+            while let task = refreshTask {
+                await task.value
+                if task == refreshTask { break }
+            }
             guard w.isVisible, !removing, w.attachedSheet == nil, credentials.contains(existing) else { return }
             let canClear = metadataError != nil || passwordIDs.contains(existing.id)
             CredentialEditor.present(over: w, editing: existing, hasPassword: canClear) { credential, password in
