@@ -17,15 +17,34 @@ struct SavedPasswordSubmissions {
     private let accounts: [String: UUID]
     private var submitted = [String: Set<Int32>]()
 
-    init(accounts: [String: UUID]) { self.accounts = accounts }
+    private let destinationHost: String?
+
+    init(accounts: [String: UUID], destinationHost: String? = nil) {
+        self.destinationHost = destinationHost.map(InstallTarget.unbracketedHost)
+        var normalized = [String: UUID]()
+        for (account, id) in accounts {
+            guard let at = account.lastIndex(of: "@") else { continue }
+            let host = InstallTarget.unbracketedHost(String(account[account.index(after: at)...]))
+            let name = String(account[...at]) + host
+            guard normalized.updateValue(id, forKey: name) == nil else {
+                self.accounts = [:]
+                return
+            }
+        }
+        self.accounts = normalized
+    }
 
     private func allows(_ account: String, from pid: Int32) -> Bool {
         let processes = submitted[account] ?? []
         return pid > 0 && processes.count < 2 && !processes.contains(pid)
     }
 
-    func availableAccounts(for pid: Int32) -> [String] {
-        accounts.keys.filter { allows($0, from: pid) }
+    func availableAccounts(for pid: Int32, destination: Bool = true) -> [String] {
+        accounts.keys.filter { account in
+            guard allows(account, from: pid) else { return false }
+            guard let destinationHost else { return true }
+            return account.hasSuffix("@" + destinationHost) == destination
+        }
     }
 
     func credential(for account: String) -> UUID? { accounts[account] }
@@ -65,7 +84,6 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     private var currentAttempts: Int?
     private let targetProcess: SSHTargetProcess?
     @MainActor var processID: (() -> pid_t)?
-    private let destinationHost: String?
     let timeoutInterval: TimeInterval
     private var expectsPIN = false
     @MainActor func controlTextDidChange(_ notification: Notification) {
@@ -96,9 +114,8 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         guard Thread.isMainThread, let helper, FileManager.default.isExecutableFile(atPath: helper) else { return nil }
         self.target = target
         self.targetProcess = targetProcess
-        self.destinationHost = destinationHost
         self.timeoutInterval = timeoutInterval
-        passwords = SavedPasswordSubmissions(accounts: accounts)
+        passwords = SavedPasswordSubmissions(accounts: accounts, destinationHost: destinationHost)
         self.attempts = attempts
         self.jumpAttempts = jumpAttempts
         pins = PINSubmissions(hopCount: hopCount)
@@ -143,14 +160,26 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     private static func isSSH(_ pid: pid_t) -> Bool {
         var bytes = [CChar](repeating: 0, count: 4096)
         guard proc_pidpath(pid, &bytes, UInt32(bytes.count)) > 0 else { return false }
-        return (String(cString: bytes) as NSString).lastPathComponent == "ssh"
+        return isSSH(path: String(cString: bytes))
+    }
+
+    static func isSSH(path: String) -> Bool {
+        if path == "/usr/bin/ssh" { return true }
+        guard path.hasSuffix("/ssh"), let directory = KeyTools.fidoDirectory else { return false }
+        let ssh = URL(fileURLWithPath: directory).appendingPathComponent("ssh")
+        return path == ssh.path || path == ssh.resolvingSymlinksInPath().path
+    }
+
+    static func acceptsParent(of request: AskpassMessage) -> Bool {
+        if request.authenticated { return true }
+        switch request.classify(accounts: []) {
+        case .input, .pin, .saved: return isSSH(request.parentPID)
+        default: return true
+        }
     }
 
     private func receive(_ request: AskpassMessage) -> AskpassMessage? {
-        let kind = request.classify(accounts: [])
-        if !request.authenticated, kind == .input || kind == .pin {
-            guard Self.isSSH(request.parentPID) else { return nil }
-        }
+        guard Self.acceptsParent(of: request) else { return nil }
         let destination: Bool
         if let targetProcess {
             guard let match = targetProcess.isDestination(request.parentPID, requireDescendant: true) else { return nil }
@@ -158,10 +187,13 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         } else {
             var ancestor = request.parentPID
             var nested = false
-            while ancestor > 1, ancestor != getpid(), let parent = AskpassSocket.parent(of: ancestor) {
+            for _ in 0..<64 {
+                if ancestor == getpid() { break }
+                guard ancestor > 1, let parent = AskpassSocket.parent(of: ancestor) else { return nil }
                 if Self.isSSH(parent) { nested = true; break }
                 ancestor = parent
             }
+            guard nested || ancestor == getpid() else { return nil }
             destination = !nested
         }
         let answer = Reply()
@@ -203,10 +235,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             close()
             return
         }
-        let accounts = passwords.availableAccounts(for: request.parentPID).filter { account in
-            guard let destinationHost else { return true }
-            return account.hasSuffix("@" + destinationHost) == destination
-        }
+        let accounts = passwords.availableAccounts(for: request.parentPID, destination: destination)
         var kind = request.classify(accounts: accounts)
         if case .saved(let name) = kind, let id = passwords.credential(for: name) {
             if !(await CredentialStore.shared.keychain.hasPassword(for: id)) { kind = .input }

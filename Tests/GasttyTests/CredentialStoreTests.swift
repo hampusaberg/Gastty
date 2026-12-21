@@ -423,3 +423,31 @@ extension CredentialStoreTests {
         XCTAssertFalse(AskpassSigning.team("ABC1234567").accepts(audit_token_t(), identifier: "com.hampusaberg.GasttyAskpass"))
     }
 }
+
+extension CredentialStoreTests {
+    func testInputAndPINRejectNonSSHParents() {
+        XCTAssertTrue(AskpassSession.isSSH(path: "/usr/bin/ssh"))
+        XCTAssertFalse(AskpassSession.isSSH(path: "/tmp/ssh"))
+        XCTAssertFalse(AskpassSession.isSSH(path: "/usr/bin/ssh-keygen"))
+        for prompt in ["Password:", "alex@dest's password: ", "Enter PIN for 'PIV_II'"] {
+            let request = AskpassMessage(id: UUID(), text: prompt, hint: "", parentPID: getpid())
+            XCTAssertFalse(AskpassSession.acceptsParent(of: request), prompt)
+        }
+    }
+
+    func testJumpAndDestinationOfferOnlyTheirOwnIPv6Credential() throws {
+        let gateID = UUID(), targetID = UUID()
+        let jump = SavedConnection(name: "", host: "[2001:db8::1]", user: "alex", credentialID: gateID)
+        let saved = SavedConnection(name: "", host: "[2001:db8::2]", user: "alex",
+                                    jumphostConnectionID: jump.id, credentialID: targetID)
+        let target = try InstallTarget(connection: saved, jump: jump, identities: [], account: { _ in "alex" })
+        XCTAssertEqual(target.host, "2001:db8::2")
+        for host in [saved.host, target.host] {
+            var passwords = SavedPasswordSubmissions(accounts: target.accounts, destinationHost: host)
+            XCTAssertEqual(passwords.availableAccounts(for: 101, destination: false), ["alex@2001:db8::1"])
+            XCTAssertEqual(passwords.availableAccounts(for: 102, destination: true), ["alex@2001:db8::2"])
+            XCTAssertEqual(passwords.consume("alex@2001:db8::1", from: 101), gateID)
+            XCTAssertEqual(passwords.consume("alex@2001:db8::2", from: 102), targetID)
+        }
+    }
+}
