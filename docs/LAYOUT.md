@@ -47,6 +47,8 @@ Gastty coordinates saves through a lock in the data directory. When another copy
 
 If another copy deletes the workspace you have open, Gastty keeps it in the list and shows a notice when it detects the deletion. Your windows, shells, SSH sessions and tunnels stay open. Editing a connection folder or adding a connection to the workspace saves its current folders and connection list, even before the next layout save. The next layout save recreates `state.json`. Gastty can only restore data it still has in memory.
 
+If another copy deletes a workspace you don’t have open, you can still edit a connection that belonged to it. When you change its workspace assignments, Gastty skips the deleted workspace and saves the other changes without a Data Recovery warning.
+
 If both copies delete the same workspace, it stays deleted. If you try to switch to a workspace that another copy deleted, Gastty explains what happened and leaves you in your current workspace.
 
 When a folder merge leaves an item without a parent, Gastty moves it to the top level. It also breaks folder cycles so every branch stays reachable.

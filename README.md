@@ -36,7 +36,7 @@ The [welcome tour](docs/ONBOARDING.md) opens while Gastty checks for updates. En
 
 Terminal panes and the Quick Terminal use [macOS text input](docs/APPEARANCE.md#text-input-and-clipboard) for dead keys, input methods, Character Viewer and Dictation. Held letters repeat by default. Broadcast sends committed text to writable peers. Native confirmation sheets preview unsafe pastes and clipboard text requested by programs.
 
-Zoom In accepts **⌘+** and **⌘=** by default. On French AZERTY, Gastty recognizes [number-row shortcuts](docs/APPEARANCE.md#keyboard-layouts) with or without Shift. Changing or clearing a menu shortcut frees the old combination for Ghostty bindings and terminal programs.
+Zoom In accepts **⌘+** and **⌘=** by default. On French AZERTY, Gastty recognizes [number-row shortcuts](docs/APPEARANCE.md#keyboard-layouts) with or without Shift across Gastty windows. Changing or clearing a menu shortcut frees the old combination for Ghostty bindings and terminal programs.
 
 If another copy of Gastty deletes your [open workspace](docs/LAYOUT.md#running-two-copies), Gastty keeps it, leaves your sessions running and saves your connection folder edits.
 
