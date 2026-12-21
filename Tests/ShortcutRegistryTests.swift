@@ -132,7 +132,7 @@ final class ShortcutRegistryTests: XCTestCase {
         }
     }
 
-    @MainActor func testCommandPunctuationUsesCommandLayerUnlessOptionIsHeld() throws {
+    @MainActor func testCommandPunctuationUsesCommandLayerWithOtherModifiers() throws {
         let source = try layout("DVORAK-QWERTYCMD", type: 40)
         let base = try XCTUnwrap(source.symbol(for: 43))
         let command = try XCTUnwrap(source.symbol(for: 43, command: true))
@@ -144,7 +144,8 @@ final class ShortcutRegistryTests: XCTestCase {
             return ShortcutBinding.key(for: event)
         }
         XCTAssertEqual(try recorded(.command, text: command), ",")
-        XCTAssertEqual(try recorded([.command, .option], text: "≤"), base)
+        XCTAssertEqual(try recorded([.command, .option], text: "≤"), command)
+        XCTAssertEqual(try recorded([.command, .control], text: command), command)
     }
 
     @MainActor func testImplicitShiftConflictsWithPhysicalHotkey() throws {

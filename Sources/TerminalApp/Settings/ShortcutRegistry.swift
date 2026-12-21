@@ -52,7 +52,7 @@ struct ShortcutBinding: Codable, Hashable {
            isPrintableSymbol(base) {
             return base
         }
-        if useCommand, let text = event.characters,
+        if flags.contains(.command), let text = event.characters(byApplyingModifiers: .command),
            text.first?.isLetter == true || (!flags.contains(.shift) && isPrintableSymbol(text)) {
             return text.lowercased()
         }
@@ -120,7 +120,7 @@ struct ShortcutBinding: Codable, Hashable {
 
     func displayString(in layout: ShortcutLayout?) -> String {
         guard isBound else { return "—" }
-        let key = resolvedKey(in: layout)
+        let key = resolvedKey(in: layout, command: mods.contains(.command))
         if key == " " { return mods.displayString + "Space" }
         guard key.unicodeScalars.count == 1, let scalar = key.unicodeScalars.first else {
             return mods.displayString + key.uppercased()
