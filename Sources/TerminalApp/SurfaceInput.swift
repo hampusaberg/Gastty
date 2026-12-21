@@ -11,22 +11,95 @@ extension SurfaceHostView {
             }
             return
         }
-        forwardKey(event: event, action: event.ghosttyKeyDownAction)
+        guard !disconnected, !closing, let surface else { return }
+        lastKeyEquivalent = nil
+        let translated = event.translated(for: surface)
+        let wasMarked = hasMarkedText()
+        let layout = runtime.keyboardLayoutRevision
+        textInput.begin()
+        let consumed: Bool
+        if !wasMarked, translated.isPlainASCII, let inputContext {
+            consumed = inputContext.handleEvent(translated) && !textInput.needsPreedit
+        } else {
+            interpretKeyEvents([translated])
+            consumed = (!wasMarked && layout != runtime.keyboardLayoutRevision) ||
+                (textInput.needsPreedit && TerminalTextInput.isControl(translated.characters ?? ""))
+        }
+        if textInput.needsPreedit { syncPreedit() }
+        let output = textInput.finish(
+            fallback: translated.ghosttyText,
+            consumed: consumed,
+            rememberLetter: !requestsSecureInput && !SecureKeyboard.shared.enabled &&
+                event.modifierFlags.isDisjoint(with: [.control, .command, .option])
+        )
+        switch output {
+        case .consumed:
+            return
+        case let .commit(text, replace):
+            commit(text, replaceLetter: replace, action: event.ghosttyKeyDownAction)
+            guard wasMarked, TerminalTextInput.replayAfterCommit(keyCode: event.keyCode, flags: translated.modifierFlags) else { return }
+            sendKey(event.ghosttyKeyEvent(event.ghosttyKeyDownAction, translationMods: translated.modifierFlags))
+        case let .key(text, composing):
+            var key = event.ghosttyKeyEvent(event.ghosttyKeyDownAction, translationMods: translated.modifierFlags)
+            key.composing = composing
+            sendKey(key, text: text)
+        }
     }
 
     override func keyUp(with event: NSEvent) {
-        forwardKey(event: event, action: GHOSTTY_ACTION_RELEASE)
+        sendKey(event.ghosttyKeyEvent(GHOSTTY_ACTION_RELEASE))
     }
 
     override func flagsChanged(with event: NSEvent) {
-        guard let pressed = event.modifierFlags.pressedModifier(keyCode: event.keyCode) else { return }
-        forwardKey(event: event, action: pressed ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE)
+        guard let pressed = event.modifierFlags.pressedModifier(keyCode: event.keyCode, composing: hasMarkedText()) else { return }
+        sendKey(event.ghosttyKeyEvent(pressed ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE))
     }
 
-    private func forwardKey(event: NSEvent, action: ghostty_input_action_e) {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown, window?.firstResponder === self, !disconnected, !closing, let surface,
+              !event.modifierFlags.isDisjoint(with: [.command, .control, .option, .function]) else { return false }
+        let flags = event.modifierFlags
+        var key = event.ghosttyKeyEvent(GHOSTTY_ACTION_PRESS)
+        let binding = (event.characters ?? "").withCString { pointer in
+            key.text = pointer
+            return ghostty_surface_key_is_binding(surface, key, nil)
+        }
+        let control = flags.contains(.control) && flags.isDisjoint(with: [.shift, .command, .option])
+        let slash = control && event.charactersIgnoringModifiers == "/"
+        if binding || slash || (control && event.charactersIgnoringModifiers == "\r") {
+            if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
+            keyDown(with: slash && !binding ? event.withCharacters("_", flags: flags) : event)
+            return true
+        }
+        lastKeyEquivalent = event.timestamp != 0 && !flags.isDisjoint(with: [.control, .command]) ? event.timestamp : nil
+        return false
+    }
+
+    override func doCommand(by selector: Selector) {
+        guard let lastKeyEquivalent, let event = NSApp.currentEvent,
+              event.type == .keyDown, event.timestamp == lastKeyEquivalent else { return }
+        keyDown(with: event)
+    }
+
+    func commit(_ text: String, replaceLetter: Bool, action: ghostty_input_action_e = GHOSTTY_ACTION_PRESS) {
+        guard acceptsInput, !text.isEmpty else { return }
+        var key = ghostty_input_key_s()
+        if replaceLetter {
+            key.action = GHOSTTY_ACTION_PRESS
+            key.keycode = 51
+            sendKey(key)
+            key.action = GHOSTTY_ACTION_RELEASE
+            sendKey(key)
+        }
+        key.action = action
+        key.keycode = UInt32.max
+        sendKey(key, text: text)
+    }
+
+    private func sendKey(_ key: ghostty_input_key_s, text: String? = nil) {
         guard !disconnected, !closing, let surface else { return }
         func send(_ key: ghostty_input_key_s) {
-            let mirror = showsBroadcast && !ghostty_surface_key_is_binding(surface, key, nil)
+            let mirror = showsBroadcast && !key.composing && !ghostty_surface_key_is_binding(surface, key, nil)
             _ = ghostty_surface_key(surface, key)
             if mirror {
                 for peer in broadcastPeers {
@@ -34,14 +107,11 @@ extension SurfaceHostView {
                 }
             }
         }
-        var key = event.ghosttyKeyEvent(action)
-
-        let text = event.ghosttyText
-        if let text, !text.isEmpty,
-           let first = text.utf8.first, first >= 0x20 {
+        if let text {
             text.withCString { ptr in
-                key.text = ptr
-                send(key)
+                var event = key
+                event.text = ptr
+                send(event)
             }
         } else {
             send(key)
@@ -58,6 +128,7 @@ extension SurfaceHostView {
     override func mouseExited(with event: NSEvent) { pointer.reset(in: self) }
 
     override func mouseDown(with event: NSEvent) {
+        discardComposition()
         window?.makeFirstResponder(self)
         if let outputPicker {
             outputPicker.select(at: convert(event.locationInWindow, from: nil), in: self)
@@ -126,6 +197,27 @@ extension NSEvent {
 }
 
 private extension NSEvent {
+    var isPlainASCII: Bool {
+        guard modifierFlags.isDisjoint(with: [.command, .control, .option, .function]),
+              let characters, characters.utf8.count == 1, let byte = characters.utf8.first else { return false }
+        return (0x20...0x7e).contains(byte)
+    }
+
+    func translated(for surface: ghostty_surface_t) -> NSEvent {
+        guard modifierFlags.contains(.option),
+              ghostty_surface_key_translation_mods(surface, ghosttyModsFrom(modifierFlags)).rawValue & GHOSTTY_MODS_ALT.rawValue == 0
+        else { return self }
+        let flags = modifierFlags.subtracting(.option).subtracting(.init(rawValue: UInt(NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK)))
+        return withCharacters(characters(byApplyingModifiers: flags) ?? "", flags: flags)
+    }
+
+    func withCharacters(_ text: String, flags: ModifierFlags) -> NSEvent {
+        NSEvent.keyEvent(with: type, location: locationInWindow, modifierFlags: flags, timestamp: timestamp,
+                         windowNumber: windowNumber, context: nil, characters: text,
+                         charactersIgnoringModifiers: charactersIgnoringModifiers ?? "",
+                         isARepeat: isARepeat, keyCode: keyCode) ?? self
+    }
+
     func ghosttyKeyEvent(
         _ action: ghostty_input_action_e,
         translationMods: NSEvent.ModifierFlags? = nil

@@ -30,12 +30,15 @@ extension KeyEventTests {
             XCTAssertEqual(leftOnly.pressedModifier(keyCode: right), false)
             XCTAssertEqual(rightOnly.pressedModifier(keyCode: left), false)
             for key in [left, right] {
+                XCTAssertNil(leftOnly.union(rightOnly).pressedModifier(keyCode: key, composing: true))
+                XCTAssertNil(NSEvent.ModifierFlags().pressedModifier(keyCode: key, composing: true))
                 XCTAssertEqual(leftOnly.union(rightOnly).pressedModifier(keyCode: key), true)
                 XCTAssertEqual(flag.pressedModifier(keyCode: key), true)
                 XCTAssertEqual(NSEvent.ModifierFlags().pressedModifier(keyCode: key), false)
             }
         }
         XCTAssertEqual(NSEvent.ModifierFlags.capsLock.pressedModifier(keyCode: 0x39), true)
+        XCTAssertEqual(NSEvent.ModifierFlags().pressedModifier(keyCode: 0x39), false)
         XCTAssertNil(NSEvent.ModifierFlags.shift.pressedModifier(keyCode: 0))
     }
 }

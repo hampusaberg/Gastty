@@ -258,6 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func keyboardLayoutChanged() {
+        GhosttyRuntime.shared.keyboardLayoutChanged()
         NotificationCenter.default.post(name: ShortcutRegistry.changedNotification, object: nil)
     }
 

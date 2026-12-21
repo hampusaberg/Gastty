@@ -5,6 +5,8 @@ import QuartzCore
 final class SurfaceHostView: NSView, SecureInputHost {
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
+    var textInput = TerminalTextInput()
+    var lastKeyEquivalent: TimeInterval?
     private(set) var presentation: SurfacePresentation?
     var defersPresentation = false
     var requestsSecureInput = false {
@@ -18,6 +20,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     func prepareForClose() {
         guard !closing else { return }
         closing = true
+        discardComposition()
         stopSigning()
         outputPicker = nil
         progressBar?.stop()
@@ -31,6 +34,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var inputMode = PaneInputMode.writable {
         didSet {
             guard inputMode != oldValue else { return }
+            if inputMode != .writable { discardComposition() }
             session?.broadcasting = false
             refreshIndicators()
         }
@@ -276,6 +280,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
 
     override func resignFirstResponder() -> Bool {
+        discardComposition()
         syncPresentation(isFirstResponder: false)
         return super.resignFirstResponder()
     }

@@ -7,6 +7,13 @@ final class GhosttyRuntime {
     static let shared = GhosttyRuntime()
     private static let wakeups = WakeupCoalescer()
 
+    @MainActor private(set) var keyboardLayoutRevision = 0
+
+    @MainActor func keyboardLayoutChanged() {
+        keyboardLayoutRevision &+= 1
+        if let app { ghostty_app_keyboard_changed(app) }
+    }
+
     @MainActor private var notificationLimiter = AttentionLimiter()
 
     @MainActor var deliverNotification: (UNNotificationRequest) -> Void = { request in
