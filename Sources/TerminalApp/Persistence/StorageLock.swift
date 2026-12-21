@@ -3,7 +3,7 @@ import Foundation
 
 enum StorageLock {
     private static let acquisition = DispatchQueue(label: "Gastty.credentials.acquire")
-    private static let release = DispatchQueue(label: "Gastty.credentials.release")
+    private static let metadata = DispatchQueue(label: "Gastty.credentials.metadata")
 
     private static let contextKey = "Gastty.storageLocks"
 
@@ -38,6 +38,14 @@ enum StorageLock {
         return try body()
     }
 
+    static func credentialIO<T>(_ operation: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            metadata.async {
+                continuation.resume(with: Result { try operation() })
+            }
+        }
+    }
+
     static func withCredentialLock<T>(in directory: URL, _ body: () async throws -> T) async throws -> T {
         let fd: Int32 = try await withCheckedThrowingContinuation { continuation in
             acquisition.async {
@@ -60,7 +68,7 @@ enum StorageLock {
             result = .failure(error)
         }
         await withCheckedContinuation { continuation in
-            release.async {
+            metadata.async {
                 close(fd)
                 continuation.resume()
             }

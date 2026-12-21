@@ -52,6 +52,10 @@ unwrap in Session.swift:189 have no demonstrated failure path.
 
 ## Review follow-ups
 
+* H2 · December 21. A workspace merge keeps the open workspace and clears any pending deletion for it. A missing switch destination leaves the current selection unchanged. Only an explicit switch sends switch notifications. Workspace changes reach connection observers after unlocking and before the switch completes. Tests cover recreated layouts, stale state handles and conflicting deletions that would leave an empty index.
+* H2 recovery cleanup reuses matching loose copies without queuing work. It gives the latest copy precedence over future timestamps, hashes and encodes outside the storage lock, then checks the loose files and archive identity again before replacing or removing files.
+* H1 and H2 credential transactions coordinate through a separate file lock. A dispatch queue handles metadata reads, writes and rollback, and a serial Keychain queue handles password operations. Tests use mock Keychain calls and temporary files. GUI checks for the recovery panel, live sessions and password sheets remain pending.
+
 * Q7 and M4 now attach the surface container once and resolve the tab stack's
   layout after interrupting a settle animation. Finishing a drag also clears
   animations from the lifted tab before returning it to the stack. Tab and

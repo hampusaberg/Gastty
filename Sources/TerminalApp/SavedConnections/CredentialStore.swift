@@ -183,13 +183,15 @@ final class CredentialStore {
                       file: JSONFile, current: File) async throws -> [SavedCredential] {
         do {
             return try await StorageLock.withCredentialLock(in: file.url.deletingLastPathComponent()) {
-                let previous = try file.changedValue(File.self, missing: File(credentials: [])) ?? current
+                let previous = try await StorageLock.credentialIO {
+                    try file.changedValue(File.self, missing: File(credentials: [])) ?? current
+                }
                 do {
                     return try await self.persist(operation, credential: credential, password: password,
                                                   replacing: previous, in: file)
                 } catch {
                     do {
-                        let restored = try file.read(File.self)
+                        let restored = try await StorageLock.credentialIO { try file.read(File.self) }
                         await self.refresh(restored?.credentials ?? [])
                     } catch {
                         NSLog("Couldn’t refresh credentials: %@", error.localizedDescription)
@@ -209,7 +211,7 @@ final class CredentialStore {
         if operation == .add, let password {
             try await keychain.add(password, for: id)
             do {
-                try file.save(next)
+                try await StorageLock.credentialIO { _ = try file.save(next) }
             } catch let original {
                 do {
                     try await keychain.write("", for: id)
@@ -220,12 +222,12 @@ final class CredentialStore {
                 throw original
             }
         } else {
-            try file.save(next)
+            try await StorageLock.credentialIO { _ = try file.save(next) }
             do {
                 if let password { try await keychain.write(password, for: id) }
             } catch let original {
                 do {
-                    try file.save(previous)
+                    try await StorageLock.credentialIO { _ = try file.save(previous) }
                 } catch {
                     throw KeyFailure("\(original.localizedDescription) Metadata rollback failed. \(error.localizedDescription) "
                                      + "Credential metadata may no longer match Keychain.")

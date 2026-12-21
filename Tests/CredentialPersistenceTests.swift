@@ -12,6 +12,12 @@ extension PersistenceSafetyTests {
     }
 
     @MainActor func testCredentialWriteFailureRollsBackAdditionAndNeverDeletesAnExistingPassword() async throws {
+        StorageIssue.present = { [weak self] issue in
+            XCTAssertFalse(StorageLock.isHeld)
+            XCTAssertFalse(Thread.isMainThread)
+            withUnsafeCurrentTask { XCTAssertNil($0) }
+            self?.issues.append(issue)
+        }
         var mock = rejectingKeychain
         let events = OSAllocatedUnfairLock(initialState: [String]())
         let item = SavedCredential(name: "Existing", user: "alex")
@@ -173,6 +179,36 @@ extension PersistenceSafetyTests {
         _ = CredentialStore(keychain: rejectingKeychain, directory: directory)
         XCTAssertEqual(issues.map(\.reason), [.malformed])
         XCTAssertEqual(try Data(contentsOf: url), bytes)
+    }
+
+    func testCredentialMetadataWorkLeavesCooperativePool() async throws {
+        try await StorageLock.withCredentialLock(in: directory) {
+            try await StorageLock.credentialIO {
+                XCTAssertFalse(Thread.isMainThread)
+                withUnsafeCurrentTask { XCTAssertNil($0) }
+                let file = JSONFile(self.directory.appendingPathComponent("credentials.json"))
+                try file.save(["name": "fixture"])
+                XCTAssertEqual(try file.read([String: String].self), ["name": "fixture"])
+            }
+        }
+    }
+
+    @MainActor func testCredentialAdditionUsesQueuedAddBeforeMetadata() async throws {
+        let item = SavedCredential(name: "New", user: "alex")
+        let url = directory.appendingPathComponent("credentials.json")
+        let added = expectation(description: "Queued add")
+        let mock = CredentialKeychain(copy: rejectingKeychain.copy, update: rejectingKeychain.update, add: { query in
+            XCTAssertFalse(Thread.isMainThread)
+            withUnsafeCurrentTask { XCTAssertNil($0) }
+            XCTAssertEqual(query[kSecValueData] as? Data, Data("fixture".utf8))
+            XCTAssertEqual(query[kSecAttrAccount] as? String, "credential:\(item.id)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+            added.fulfill()
+            return errSecSuccess
+        }, delete: rejectingKeychain.delete)
+        try await CredentialStore(keychain: mock, directory: directory).add(item, password: "fixture")
+        await fulfillment(of: [added], timeout: 1)
+        XCTAssertEqual(CredentialStore(keychain: mock, directory: directory).credentials, [item])
     }
 
     func testCredentialLockReleasesWhileAnotherWriterWaits() async throws {
