@@ -17,8 +17,8 @@ Usage:
         --release-url https://github.com/.../releases/tag/v0.7.0 \\
         docs/appcast.xml
 
-The `--sig-attrs` value is the raw stdout of `sign_update` — Sparkle's
-CLI prints exactly the two attributes we need to embed.
+The workflow combines the verified signature from `sign_update -p` with
+the archive size to produce the two enclosure attributes in `--sig-attrs`.
 """
 
 import argparse
