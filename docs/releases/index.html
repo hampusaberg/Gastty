@@ -83,6 +83,46 @@
 </head>
 <body>
   <div class="page-header">Gastty — All Releases</div>
+  <section class="release" id="0-8-4">
+    <div class="release-tag">v0.8.4<span class="pub-date">Mon, 21 Dec 2026</span></div>
+    <h1 class="release-title">v0.8.4</h1>
+    <h2>What's new</h2>
+<p>Gastty 0.8.4 makes typing feel native in any language, keeps your data safe when something goes wrong, and makes saved SSH passwords safer.</p>
+<h3>Typing and keyboard</h3>
+<ul>
+<li><strong>Type in any language.</strong> Dead keys, Japanese, Chinese and Korean input methods, the emoji and Character Viewer (<strong>⌃⌘Space</strong>) and Dictation all work in terminal panes and the Quick Terminal. While you're choosing a word, it appears right at the cursor.</li>
+<li><strong>Holding a key repeats it.</strong> Holding <code class="notranslate">l</code> in Vim moves the cursor, as in Ghostty, iTerm2 and Kitty. Accents still work with dead keys. If you prefer the macOS accent picker, see <a href="https://github.com/hampusaberg/Gastty/blob/main/docs/APPEARANCE.md#text-input-and-clipboard">Text input</a>.</li>
+<li><strong>Shortcuts follow your keyboard layout.</strong> <strong>⌘,</strong> opens Settings and <strong>⇧⌘,</strong> reloads the config on Swedish, German, French, Dvorak – QWERTY ⌘ and Russian layouts too. Zoom In accepts <strong>⌘+</strong> and <strong>⌘=</strong>. On French AZERTY, the number row works for <strong>⌘1</strong>–<strong>⌘9</strong> with or without Shift.</li>
+<li><strong>Free up any shortcut.</strong> Clearing a shortcut in <strong>Settings → Keyboard</strong> hands that key back to your Ghostty bindings and terminal programs. For example, you can clear <strong>Close</strong> to use <strong>⌘W</strong> in your own binding.</li>
+</ul>
+<h3>Clipboard</h3>
+<ul>
+<li><strong>Look before you paste.</strong> Pasting text that could run commands shows a preview first. <strong>Cancel</strong> or Escape sends nothing.</li>
+<li><strong>You decide what programs can read.</strong> Programs that read the clipboard with OSC 52, locally or over SSH, are denied by default. Set <code class="notranslate">clipboard-read = ask</code> to see a preview and approve each request.</li>
+</ul>
+<h3>Your data</h3>
+<ul>
+<li><strong>No more lost settings.</strong> Gastty saves safely even if the Mac crashes mid-write. It no longer overwrites data from a newer version, and it keeps symlinked config files as links.</li>
+<li><strong>Recovery when a file is damaged.</strong> If a file can't be read, Gastty still opens your terminal and shows <strong>Gastty Data Recovery</strong>, with a backup you can reveal in Finder.</li>
+<li><strong>Two Gastty windows play nicely.</strong> Running two copies no longer loses changes. If another copy deletes the workspace you have open, Gastty keeps it, your sessions keep running and your edits are saved.</li>
+</ul>
+<h3>SSH</h3>
+<ul>
+<li><strong>Safer saved passwords.</strong> Gastty hands a saved password only to the SSH session it belongs to, over a private, verified channel, and only when you click <strong>Use Saved Password</strong>. It never fills a passphrase, PIN or unclear prompt.</li>
+<li><strong>Faster credentials list.</strong> <strong>Connections → Credentials…</strong> opens instantly, even with many entries, and no longer asks for Keychain access while you scroll.</li>
+<li><strong>Your own SSH client.</strong> Saved logins without a security key use the <code class="notranslate">ssh</code> on your <code class="notranslate">PATH</code>, such as Homebrew OpenSSH.</li>
+</ul>
+<h3>Polish</h3>
+<ul>
+<li><strong>Smoother first launch.</strong> The welcome tour opens immediately, even offline. If an update is available, an <strong>Update</strong> button appears at the top.</li>
+<li><strong>Notifications only when you ask.</strong> Gastty no longer requests permission on its own. Turn it on in <strong>Settings → Notifications</strong>.</li>
+<li><strong>Live opacity and blur.</strong> The sliders preview while you drag and save when you let go.</li>
+<li><strong>Lighter resizing.</strong> Moving windows between displays and dragging split dividers do less work, so they stay smooth.</li>
+</ul>
+<h3>Installing</h3>
+<p>Download <strong>Gastty-v0.8.4.dmg</strong> below, or use <strong>Gastty → Check for Updates…</strong>. Gastty runs on Apple Silicon Macs only and isn't notarized by Apple yet. If macOS blocks the first launch, open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>Open Anyway</strong>.</p>
+<p><strong>Full Changelog</strong>: <a class="commit-link" href="https://github.com/hampusaberg/Gastty/compare/v0.8.3...v0.8.4">hampusaberg/Gastty@<tt>v0.8.3...v0.8.4</tt></a></p>
+  </section>
   <section class="release" id="0-8-3">
     <div class="release-tag">v0.8.3<span class="pub-date">Mon, 21 Dec 2026</span></div>
     <h1 class="release-title">v0.8.3</h1>
