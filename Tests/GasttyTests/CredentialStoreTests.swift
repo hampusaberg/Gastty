@@ -28,6 +28,8 @@ final class CredentialStoreTests: XCTestCase {
             AskpassMessage(id: request.id, text: secret, hint: "")
         }
         defer { listener.stop() }
+        let attributes = try FileManager.default.attributesOfItem(atPath: listener.path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
         let env = ["GASTTY_PROMPT_PORT": listener.path]
         let args = ["Enter passphrase for key 'fixture': "]
         XCTAssertFalse((Array(env.values) + args).contains { $0.contains(secret) })
@@ -408,5 +410,16 @@ extension CredentialStoreTests {
             bytes.wipeSecret()
             XCTAssertEqual(bytes, Data(repeating: 0, count: size))
         }
+    }
+}
+
+extension CredentialStoreTests {
+    func testOnlyAdHocSigningSkipsTheTeamRequirement() {
+        XCTAssertEqual(AskpassSigning(flags: [.adhoc, .runtime], team: nil), .adHoc)
+        XCTAssertEqual(AskpassSigning(flags: [.runtime], team: "ABC1234567"), .team("ABC1234567"))
+        XCTAssertEqual(AskpassSigning(flags: [], team: nil), .reject)
+        XCTAssertEqual(AskpassSigning(flags: [.runtime], team: ""), .reject)
+        XCTAssertEqual(AskpassSigning(flags: [], team: "invalid team"), .reject)
+        XCTAssertFalse(AskpassSigning.team("ABC1234567").accepts(audit_token_t(), identifier: "com.hampusaberg.GasttyAskpass"))
     }
 }

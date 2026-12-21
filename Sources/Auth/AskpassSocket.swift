@@ -28,22 +28,20 @@ struct AskpassSocket {
         }
         guard status == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         if listening {
-            guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0, listen(fd, 4) == 0 else { throw POSIXError(.EIO) }
+            guard chmod(path, 0o600) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0,
+                  listen(fd, 4) == 0 else { throw POSIXError(.EIO) }
         }
     }
 
-    func peer() throws -> (pid: pid_t, path: String) {
-        var uid: uid_t = 0, gid: gid_t = 0
+    func peer(identifier: String) throws -> (pid: pid_t, path: String) {
         var token = audit_token_t()
-        var pid: pid_t = 0
-        var pidSize = socklen_t(MemoryLayout.size(ofValue: pid))
         var size = socklen_t(MemoryLayout.size(ofValue: token))
         var bytes = [CChar](repeating: 0, count: 4096)
-        guard getpeereid(fd, &uid, &gid) == 0, uid == geteuid(),
-              getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pidSize) == 0,
-              getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0,
-              proc_pidpath_audittoken(&token, &bytes, UInt32(bytes.count)) > 0 else { throw POSIXError(.EACCES) }
-        return (pid, String(cString: bytes))
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0,
+              size == MemoryLayout.size(ofValue: token), audit_token_to_euid(token) == geteuid(),
+              proc_pidpath_audittoken(&token, &bytes, UInt32(bytes.count)) > 0,
+              AskpassSigning.current.accepts(token, identifier: identifier) else { throw POSIXError(.EACCES) }
+        return (audit_token_to_pid(token), String(cString: bytes))
     }
 
     static func parent(of pid: pid_t) -> pid_t? {
@@ -65,7 +63,8 @@ struct AskpassSocket {
     }
 
     func send(_ message: AskpassMessage) throws {
-        let bytes = try JSONEncoder().encode(message)
+        var bytes = try JSONEncoder().encode(message)
+        defer { bytes.wipeSecret() }
         guard bytes.count <= 65536 else { throw POSIXError(.EMSGSIZE) }
         try file.write(contentsOf: bytes)
         guard shutdown(fd, SHUT_WR) == 0 else { throw POSIXError(.EIO) }
@@ -73,7 +72,9 @@ struct AskpassSocket {
 
     func receive() throws -> AskpassMessage {
         var bytes = Data()
-        while let chunk = try file.read(upToCount: 8192), !chunk.isEmpty {
+        defer { bytes.wipeSecret() }
+        while var chunk = try file.read(upToCount: 8192), !chunk.isEmpty {
+            defer { chunk.wipeSecret() }
             guard bytes.count + chunk.count <= 65536 else { throw POSIXError(.EMSGSIZE) }
             bytes.append(chunk)
         }
@@ -103,7 +104,8 @@ final class AskpassListener {
         source.setEventHandler {
             let client = accept(listener.file.fileDescriptor, nil, nil)
             guard client >= 0, let channel = try? AskpassSocket(client),
-                  fcntl(client, F_SETFL, 0) == 0, let peer = try? channel.peer(), peer.path == executable,
+                  fcntl(client, F_SETFL, 0) == 0,
+                  let peer = try? channel.peer(identifier: "com.hampusaberg.GasttyAskpass"), peer.path == executable,
                   let parent = AskpassSocket.parent(of: peer.pid), AskpassSocket.descends(parent, from: getpid()),
                   let request = try? channel.receive(), request.parentPID == parent,
                   let result = reply(request) else { return }

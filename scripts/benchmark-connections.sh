@@ -45,7 +45,7 @@ for count in [100, 1000, 5000] {
     print(String(format: "%d records, median %.3f ms/filter", count, samples.sorted()[10]))
 }
 SWIFT
-swiftc -O "$tmp/main.swift" "$store" "$src"/SavedConnections/{SavedConnection,CredentialStore,AskpassSession}.swift \
+swiftc -O -lbsm "$tmp/main.swift" "$store" "$src"/SavedConnections/{SavedConnection,CredentialStore,AskpassSession}.swift \
   Sources/Auth/*.swift "$src"/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift \
   "$src"/Persistence/{SavedConnectionDecoding,PrivateStorage}.swift "$src"/Workspaces/{Workspace,WorkspaceStore}.swift \
   -o "$tmp/measure"

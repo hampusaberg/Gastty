@@ -4,10 +4,8 @@ func fallback(_ prompt: AskpassMessage) -> Never {
     guard !prompt.authenticated, prompt.hint != "none" else { exit(0) }
     let kind = prompt.classify(accounts: [])
     guard kind != .changedHost, kind != .pin else { exit(1) }
-    var bytes = [CChar](repeating: 0, count: 4096)
     let flags = RPP_REQUIRE_TTY | (kind == .confirm ? RPP_ECHO_ON : 0)
-    guard readpassphrase(prompt.text, &bytes, bytes.count, flags) != nil else { exit(1) }
-    let response = String(cString: bytes)
+    guard let response = readResponse(prompt.text, flags: flags) else { exit(1) }
     if prompt.hint == "confirm" {
         guard response.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "yes" else { exit(1) }
         print("yes")
@@ -15,6 +13,17 @@ func fallback(_ prompt: AskpassMessage) -> Never {
         print(response)
     }
     exit(0)
+}
+
+func readResponse(_ prompt: String, flags: Int32) -> String? {
+    var bytes = [CChar](repeating: 0, count: 4096)
+    defer {
+        bytes.withUnsafeMutableBytes { buffer in
+            if let base = buffer.baseAddress { _ = memset_s(base, buffer.count, 0, buffer.count) }
+        }
+    }
+    guard readpassphrase(prompt, &bytes, bytes.count, flags) != nil else { return nil }
+    return String(cString: bytes)
 }
 
 let env = ProcessInfo.processInfo.environment
@@ -34,7 +43,7 @@ do {
     } catch POSIXError.ECONNREFUSED {
         fallback(request)
     }
-    let peer = try channel.peer()
+    let peer = try channel.peer(identifier: "com.hampusaberg.Gastty")
     guard peer.pid > 1, AskpassSocket.descends(getppid(), from: peer.pid) else { exit(1) }
     try channel.send(request)
     let reply = try channel.receive()

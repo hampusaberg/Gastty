@@ -33,7 +33,7 @@ done < "$objects/Gastty.LinkFileList"
 
 # GhosttyKit has one macOS slice. The native and universal archives have different names.
 archive=$(plutil -extract AvailableLibraries.0.LibraryPath raw -o - Frameworks/GhosttyKit.xcframework/Info.plist)
-swiftc -parse-as-library -module-name Smoke -target "$arch-apple-macosx13.0" \
+swiftc -parse-as-library -lbsm -module-name Smoke -target "$arch-apple-macosx13.0" \
   -I "$products" -I "$products/include" -F "$products" \
   -framework Sparkle -framework Carbon -framework Metal \
   -framework QuartzCore -framework AppKit \
