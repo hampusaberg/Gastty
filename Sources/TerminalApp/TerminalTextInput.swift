@@ -15,6 +15,19 @@ struct TerminalTextInput {
     private var wasMarked = false
     private var inserted: String?
     private var leadSurrogate: UInt16?
+    private var consumedKeys: Set<UInt16> = []
+
+    mutating func recordPress(_ keyCode: UInt16, consumed: Bool) {
+        if consumed {
+            consumedKeys.insert(keyCode)
+        } else if !consumedKeys.isEmpty {
+            consumedKeys.remove(keyCode)
+        }
+    }
+
+    mutating func consumeRelease(_ keyCode: UInt16) -> Bool {
+        !consumedKeys.isEmpty && consumedKeys.remove(keyCode) != nil
+    }
 
     var hasMarkedText: Bool { !marked.isEmpty }
 
@@ -46,7 +59,11 @@ struct TerminalTextInput {
     }
 
     mutating func decode(_ value: Any) -> String? {
-        if let string = value as? NSString, string.length == 1 {
+        guard let string = value as? NSString else {
+            leadSurrogate = nil
+            return (value as? NSAttributedString)?.string
+        }
+        if string.length == 1 {
             let unit = string.character(at: 0)
             if UTF16.isLeadSurrogate(unit) {
                 leadSurrogate = unit
@@ -59,7 +76,7 @@ struct TerminalTextInput {
             }
         }
         leadSurrogate = nil
-        return (value as? NSAttributedString)?.string ?? value as? String
+        return string as String
     }
 
     private func replacesPreviousLetter(_ range: NSRange) -> Bool {

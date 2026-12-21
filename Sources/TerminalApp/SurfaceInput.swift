@@ -34,12 +34,15 @@ extension SurfaceHostView {
         )
         switch output {
         case .consumed:
-            return
+            if !event.isARepeat { textInput.recordPress(event.keyCode, consumed: true) }
         case let .commit(text, replace):
+            let replay = wasMarked && TerminalTextInput.replayAfterCommit(keyCode: event.keyCode, flags: translated.modifierFlags)
+            if !event.isARepeat { textInput.recordPress(event.keyCode, consumed: !replay) }
             commit(text, replaceLetter: replace, action: event.ghosttyKeyDownAction)
-            guard wasMarked, TerminalTextInput.replayAfterCommit(keyCode: event.keyCode, flags: translated.modifierFlags) else { return }
+            guard replay else { return }
             sendKey(event.ghosttyKeyEvent(event.ghosttyKeyDownAction, translationMods: translated.modifierFlags))
         case let .key(text, composing):
+            if !event.isARepeat { textInput.recordPress(event.keyCode, consumed: composing) }
             var key = event.ghosttyKeyEvent(event.ghosttyKeyDownAction, translationMods: translated.modifierFlags)
             key.composing = composing
             sendKey(key, text: text)
@@ -47,6 +50,7 @@ extension SurfaceHostView {
     }
 
     override func keyUp(with event: NSEvent) {
+        guard !textInput.consumeRelease(event.keyCode) else { return }
         sendKey(event.ghosttyKeyEvent(GHOSTTY_ACTION_RELEASE))
     }
 

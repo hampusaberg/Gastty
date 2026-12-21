@@ -91,6 +91,17 @@ final class TerminalTextInputTests: XCTestCase {
         }
     }
 
+    func testCandidateKeysDoNotLeakReleasesToTerminalProtocols() {
+        input.recordPress(36, consumed: true)
+        input.recordPress(0, consumed: false)
+        XCTAssertFalse(input.consumeRelease(0))
+        XCTAssertTrue(input.consumeRelease(36))
+        XCTAssertFalse(input.consumeRelease(36))
+        input.recordPress(53, consumed: true)
+        input.recordPress(53, consumed: false)
+        XCTAssertFalse(input.consumeRelease(53))
+    }
+
     func testReplayOnlyNavigationAfterCommit() {
         XCTAssertFalse(TerminalTextInput.replayAfterCommit(keyCode: 36, flags: []))
         XCTAssertFalse(TerminalTextInput.replayAfterCommit(keyCode: 123, flags: []))
