@@ -5,6 +5,7 @@ import QuartzCore
 final class SurfaceHostView: NSView, SecureInputHost {
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
+    weak var clipboardDecision: ClipboardDecision?
     var textInput = TerminalTextInput()
     var lastKeyEquivalent: TimeInterval?
     private(set) var presentation: SurfacePresentation?
@@ -20,6 +21,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     func prepareForClose() {
         guard !closing else { return }
         closing = true
+        clipboardDecision?.cancel()
         discardComposition()
         stopSigning()
         outputPicker = nil
@@ -34,7 +36,10 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var inputMode = PaneInputMode.writable {
         didSet {
             guard inputMode != oldValue else { return }
-            if inputMode != .writable { discardComposition() }
+            if inputMode != .writable {
+                clipboardDecision?.cancel()
+                discardComposition()
+            }
             session?.broadcasting = false
             refreshIndicators()
         }
@@ -160,6 +165,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { clipboardDecision?.cancel() }
         if let window {
             launch?.touch.window = window
             if surface == nil && !disconnected { createSurface(in: window) }
