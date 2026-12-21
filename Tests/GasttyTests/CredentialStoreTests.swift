@@ -265,3 +265,82 @@ extension CredentialStoreTests {
         XCTAssertTrue(manager.fileExists(atPath: link.appendingPathComponent("socket").path))
     }
 }
+
+extension CredentialStoreTests {
+    @MainActor func testMetadataIsOneBackgroundQueryWithoutSecrets() async throws {
+        let id = UUID()
+        let keychain = CredentialKeychain(copy: { query in
+            XCTAssertFalse(Thread.isMainThread)
+            XCTAssertEqual(query[kSecReturnAttributes] as? Bool, true)
+            XCTAssertEqual(query[kSecMatchLimit] as? String, kSecMatchLimitAll as String)
+            XCTAssertNil(query[kSecAttrAccount])
+            XCTAssertNil(query[kSecReturnData])
+            XCTAssertNil(query[kSecValueData])
+            let rows = ["credential:\(id)", "unrelated:\(UUID())", "credential:invalid"].map { [kSecAttrAccount: $0] }
+            return (errSecSuccess, rows as NSArray)
+        }, update: { _, _ in XCTFail(); return errSecParam }, add: { _ in XCTFail(); return errSecParam },
+           delete: { _ in XCTFail(); return errSecParam })
+        let ids = try await keychain.passwordIDs()
+        XCTAssertEqual(ids, [id])
+    }
+
+    @MainActor func testDeniedChangesPreserveCredentialsAndFile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let credential = SavedCredential(name: "Existing", user: "alex")
+        let added = SavedCredential(name: "New", user: "sam")
+        let keychain = CredentialKeychain(copy: { _ in XCTFail(); return (errSecParam, nil) }, update: { item, _ in
+            XCTAssertFalse(Thread.isMainThread)
+            return item[kSecAttrAccount] as? String == "credential:\(added.id)" ? errSecItemNotFound : errSecAuthFailed
+        }, add: { _ in
+            XCTAssertFalse(Thread.isMainThread)
+            return errSecInteractionNotAllowed
+        }, delete: { _ in
+            XCTAssertFalse(Thread.isMainThread)
+            return errSecUserCanceled
+        })
+        let store = CredentialStore(keychain: keychain, directory: directory)
+        try await store.add(credential)
+        let url = directory.appendingPathComponent("credentials.json")
+        let data = try Data(contentsOf: url)
+        var edited = credential
+        edited.user = "changed"
+        func denied(_ status: OSStatus, operation: () async throws -> Void) async throws {
+            do {
+                try await operation()
+                XCTFail("Expected failure")
+            } catch let error as CredentialKeychain.Failure {
+                XCTAssertEqual(error.status, status)
+                XCTAssertFalse(error.localizedDescription.isEmpty)
+            }
+            XCTAssertEqual(store.credentials, [credential])
+            XCTAssertEqual(try Data(contentsOf: url), data)
+        }
+        try await denied(errSecInteractionNotAllowed) { try await store.add(added, password: "fixture") }
+        try await denied(errSecAuthFailed) { try await store.update(edited, password: "fixture") }
+        try await denied(errSecUserCanceled) { try await store.update(edited, password: "") }
+        try await denied(errSecUserCanceled) { try await store.remove(credential) }
+    }
+
+    @MainActor func testSuccessfulWriteAndAlreadyAbsentDelete() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secret = UUID().uuidString
+        let keychain = CredentialKeychain(copy: { _ in XCTFail(); return (errSecParam, nil) }, update: { _, _ in
+            errSecItemNotFound
+        }, add: { item in
+            XCTAssertEqual(item[kSecValueData] as? Data, Data(secret.utf8))
+            return errSecSuccess
+        }, delete: { _ in errSecItemNotFound })
+        let store = CredentialStore(keychain: keychain, directory: directory)
+        let credential = SavedCredential(name: "New", user: "alex")
+        try await store.add(credential, password: secret)
+        XCTAssertEqual(store.credentials, [credential])
+        let data = try Data(contentsOf: directory.appendingPathComponent("credentials.json"))
+        XCTAssertNil(data.range(of: Data(secret.utf8)))
+        try await store.remove(credential)
+        XCTAssertTrue(store.credentials.isEmpty)
+    }
+}

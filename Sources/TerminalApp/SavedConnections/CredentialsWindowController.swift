@@ -11,7 +11,9 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
 
     private var credentials: [SavedCredential] = []
     private var passwordIDs = Set<UUID>()
-    private var refreshID = UUID()
+    private var refreshTask: Task<Void, Never>?
+    private var metadataError: Error?
+    private var removing = false
 
     init() {
         let window = NSWindow(
@@ -25,7 +27,6 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         super.init(window: window)
         window.delegate = self
         layoutContents()
-        refresh()
         NotificationCenter.default.addObserver(self,
             selector: #selector(refresh),
             name: CredentialStore.changedNotification,
@@ -101,44 +102,54 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
     }
 
     @objc private func refresh() {
+        guard window?.isVisible == true, !removing else { return }
+        refreshTask?.cancel()
         let store = CredentialStore.shared
         credentials = store.credentials
         table.reloadData()
-        let ids = credentials.map(\.id)
-        let request = UUID()
-        refreshID = request
-        DispatchQueue.global(qos: .userInitiated).async {
-            let present = Set(ids.filter { store.hasPassword(for: $0) })
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.refreshID == request else { return }
+        guard !credentials.isEmpty else { passwordIDs = []; return }
+        refreshTask = Task { [weak self] in
+            do {
+                let present = try await store.keychain.passwordIDs()
+                guard !Task.isCancelled, let self else { return }
+                self.metadataError = nil
                 self.passwordIDs = present
-                self.table.reloadData()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.metadataError = error
             }
+            self?.table.reloadData()
         }
     }
 
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
 
+    func windowWillClose(_ notification: Notification) { refreshTask?.cancel() }
+
     @objc private func add(_ sender: Any?) {
         guard let w = window else { return }
         CredentialEditor.present(over: w, editing: nil) { credential, password in
-            CredentialStore.shared.add(credential, password: password)
+            try await CredentialStore.shared.add(credential, password: password)
         }
     }
 
     @objc private func editSelected(_ sender: Any?) {
         let row = table.selectedRow
-        guard row >= 0, row < credentials.count else { return }
+        guard !removing, row >= 0, row < credentials.count else { return }
         let existing = credentials[row]
         guard let w = window else { return }
-        CredentialEditor.present(over: w, editing: existing) { credential, password in
-            CredentialStore.shared.update(credential, password: password)
+        Task {
+            await refreshTask?.value
+            guard w.isVisible, !removing, w.attachedSheet == nil, credentials.contains(existing) else { return }
+            CredentialEditor.present(over: w, editing: existing, hasPassword: passwordIDs.contains(existing.id)) { credential, password in
+                try await CredentialStore.shared.update(credential, password: password)
+            }
         }
     }
 
     @objc private func removeSelected(_ sender: Any?) {
         let row = table.selectedRow
-        guard row >= 0, row < credentials.count else { return }
+        guard !removing, row >= 0, row < credentials.count else { return }
         let cred = credentials[row]
         let alert = NSAlert()
         alert.messageText = "Remove credential \"\(cred.name.isEmpty ? "Unnamed" : cred.name)\"?"
@@ -146,7 +157,25 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn {
-            CredentialStore.shared.remove(cred)
+            removing = true
+            let buttons = [addButton, editButton, removeButton]
+            buttons.forEach { $0.isEnabled = false }
+            Task {
+                defer {
+                    removing = false
+                    buttons.forEach { $0.isEnabled = true }
+                    refresh()
+                }
+                do {
+                    try await CredentialStore.shared.remove(cred)
+                } catch {
+                    if let window, window.isVisible {
+                        _ = await NSAlert(error: error).beginSheetModal(for: window)
+                    } else {
+                        NSAlert(error: error).runModal()
+                    }
+                }
+            }
         }
     }
 
@@ -174,12 +203,14 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
                 ])
                 return v
             }()
+        cell.toolTip = nil
         switch tableColumn?.identifier.rawValue {
         case "name":     cell.textField?.stringValue = cred.name.isEmpty ? "(unnamed)" : cred.name
         case "user":     cell.textField?.stringValue = cred.user
         case "identity": cell.textField?.stringValue = cred.identityFile ?? ""
-        case "password": cell.textField?.stringValue =
-            passwordIDs.contains(cred.id) ? "●●●●" : ""
+        case "password":
+            cell.toolTip = metadataError?.localizedDescription
+            cell.textField?.stringValue = metadataError == nil ? (passwordIDs.contains(cred.id) ? "●●●●" : "") : "Unknown"
         default:         cell.textField?.stringValue = ""
         }
         return cell
@@ -197,27 +228,29 @@ final class CredentialEditor: NSObject {
                                                target: nil, action: nil)
 
     private let existing: SavedCredential?
-    private let completion: (SavedCredential, String?) -> Void
+    private var cancelButton: NSButton?
+    private let draftID = UUID()
+    private let completion: (SavedCredential, String?) async throws -> Void
 
     private init(existing: SavedCredential?,
-                 completion: @escaping (SavedCredential, String?) -> Void) {
+                 completion: @escaping (SavedCredential, String?) async throws -> Void) {
         self.existing = existing
         self.completion = completion
         super.init()
     }
 
     static func present(over parent: NSWindow,
-                        editing existing: SavedCredential?,
-                        completion: @escaping (SavedCredential, String?) -> Void) {
+                        editing existing: SavedCredential?, hasPassword: Bool = false,
+                        completion: @escaping (SavedCredential, String?) async throws -> Void) {
         let editor = CredentialEditor(existing: existing, completion: completion)
-        editor.show(over: parent)
+        editor.show(over: parent, hasPassword: hasPassword)
     }
 
-    private func show(over parent: NSWindow) {
+    private func show(over parent: NSWindow, hasPassword: Bool) {
         let alert = NSAlert()
         alert.messageText = existing == nil ? "Add Credential" : "Edit Credential"
         let saveButton = alert.addButton(withTitle: existing == nil ? "Add" : "Save")
-        alert.addButton(withTitle: "Cancel")
+        cancelButton = alert.addButton(withTitle: "Cancel")
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -244,7 +277,7 @@ final class CredentialEditor: NSObject {
         pwRow.addArrangedSubview(passwordField)
         stack.addArrangedSubview(pwRow)
 
-        if let existing, CredentialStore.shared.hasPassword(for: existing.id) {
+        if hasPassword {
             clearPasswordButton.state = .off
             let cbRow = NSStackView()
             cbRow.orientation = .horizontal
@@ -271,7 +304,7 @@ final class CredentialEditor: NSObject {
 
     @objc private func save(_ sender: NSButton) {
         guard let sheet = sender.window, let parent = sheet.sheetParent else { return }
-        var credential = existing ?? SavedCredential(name: "", user: NSUserName())
+        var credential = existing ?? SavedCredential(id: draftID, name: "", user: NSUserName())
         credential.name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         credential.user = userField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let identity = identityField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -280,15 +313,22 @@ final class CredentialEditor: NSObject {
             errorLabel.stringValue = issue
             return
         }
-        parent.endSheet(sheet)
-
         let typed = passwordField.stringValue
-        if !typed.isEmpty {
-            completion(credential, typed)
-        } else if clearPasswordButton.state == .on {
-            completion(credential, "")
-        } else {
-            completion(credential, nil)
+        let password = typed.isEmpty ? (clearPasswordButton.state == .on ? "" : nil) : typed
+        let controls: [NSControl] = [sender, nameField, userField, identityField, passwordField, clearPasswordButton]
+        controls.forEach { $0.isEnabled = false }
+        cancelButton?.isEnabled = false
+        errorLabel.stringValue = ""
+        Task {
+            do {
+                try await completion(credential, password)
+                passwordField.stringValue = ""
+                parent.endSheet(sheet)
+            } catch {
+                controls.forEach { $0.isEnabled = true }
+                cancelButton?.isEnabled = true
+                _ = await NSAlert(error: error).beginSheetModal(for: sheet)
+            }
         }
     }
 

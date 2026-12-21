@@ -28,6 +28,8 @@ struct SavedPasswordSubmissions {
         accounts.keys.filter { allows($0, from: pid) }
     }
 
+    func credential(for account: String) -> UUID? { accounts[account] }
+
     mutating func consume(_ account: String, from pid: Int32) -> UUID? {
         guard let id = accounts[account], allows(account, from: pid) else { return nil }
         submitted[account, default: []].insert(pid)
@@ -159,7 +161,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             destination = !nested
         }
         let answer = Reply()
-        DispatchQueue.main.async { self.present(request, destination: destination, answer: answer) }
+        Task { @MainActor in await self.present(request, destination: destination, answer: answer) }
         guard answer.ready.wait(timeout: .now() + timeoutInterval + 1) == .success else { return nil }
         return AskpassMessage(id: request.id, text: answer.value ?? "", hint: "", cancelled: answer.value == nil)
     }
@@ -186,7 +188,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         return ([key, main].compactMap { $0 } + ordered).first { $0.isVisible && !$0.isSheet && $0.canBecomeKey }
     }
 
-    @MainActor private func present(_ request: AskpassMessage, destination: Bool, answer: Reply) {
+    @MainActor private func present(_ request: AskpassMessage, destination: Bool, answer: Reply) async {
         guard listener != nil, !cancelled else { answer.finish(nil); return }
         if let processID {
             let root = processID()
@@ -201,7 +203,11 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             guard let destinationHost else { return true }
             return account.hasSuffix("@" + destinationHost) == destination
         }
-        let kind = request.classify(accounts: accounts)
+        var kind = request.classify(accounts: accounts)
+        if case .saved(let name) = kind, let id = passwords.credential(for: name) {
+            if !(await CredentialStore.shared.keychain.hasPassword(for: id)) { kind = .input }
+            guard listener != nil else { answer.finish(nil); return }
+        }
         if kind == .notification { answer.finish(""); return }
         if kind == .changedHost { cancelled = true; answer.finish(nil); return }
         let attempts = destination ? self.attempts : jumpAttempts
@@ -260,7 +266,18 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
                 answer.finish(value.isEmpty ? nil : value)
             } else if response == .alertThirdButtonReturn, case .saved(let name) = kind,
                       let id = self.passwords.consume(name, from: request.parentPID) {
-                answer.finish(CredentialStore.shared.password(for: id))
+                self.pendingReply = answer
+                Task {
+                    do {
+                        let value = try await CredentialStore.shared.keychain.password(for: id)
+                        self.pendingReply = nil
+                        answer.finish(self.listener == nil ? nil : value)
+                    } catch {
+                        self.pendingReply = nil
+                        answer.finish(nil)
+                        if self.listener != nil, let parent { _ = await NSAlert(error: error).beginSheetModal(for: parent) }
+                    }
+                }
             } else {
                 self.cancelled = true
                 if kind == .pin { self.touchPrompt?.endPIN(submitted: false) }
