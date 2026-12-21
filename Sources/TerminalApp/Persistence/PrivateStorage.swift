@@ -76,6 +76,7 @@ enum PrivateStorage {
         defer { unlinkat(parent, temp, 0) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try handle.write(contentsOf: data)
+        try handle.synchronize()
         try handle.close()
         guard renameat(parent, temp, parent, name) == 0 else { throw lastError() }
     }
@@ -98,10 +99,10 @@ enum PrivateStorage {
                 return
             }
         }
-        try write(data, to: url)
+        try write(data, to: url, durable: false)
     }
 
-    static func write(_ data: Data, to url: URL) throws {
+    static func write(_ data: Data, to url: URL, ifAbsent: Bool = false, durable: Bool = true) throws {
         let directory = url.deletingLastPathComponent()
         let template = directory.appendingPathComponent(".gastty.XXXXXX").path
         var path = Array(template.utf8CString)
@@ -115,7 +116,15 @@ enum PrivateStorage {
         defer { unlink(path) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try handle.write(contentsOf: data)
+        if durable { try handle.synchronize() }
         try handle.close()
-        guard rename(path, url.path) == 0 else { throw lastError() }
+        let flags = ifAbsent ? UInt32(RENAME_EXCL) : 0
+        guard renamex_np(path, url.path, flags) == 0 else { throw lastError() }
+        guard durable else { return }
+        let parent = open(directory.path, O_RDONLY | O_CLOEXEC | O_DIRECTORY)
+        if parent >= 0 {
+            fsync(parent)
+            close(parent)
+        }
     }
 }
