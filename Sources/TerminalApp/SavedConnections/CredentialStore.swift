@@ -43,22 +43,42 @@ struct CredentialKeychain: Sendable {
     }
 
     func write(_ password: String, for id: UUID) async throws {
+        if password.isEmpty {
+            try await delete(for: id)
+        } else {
+            try await update(password, for: id, addIfMissing: true)
+        }
+    }
+
+    func add(_ password: String, for id: UUID) async throws {
+        try await withPassword(password, for: id) { [self] query, attributes in
+            add(query.merging(attributes) { _, value in value })
+        }
+    }
+
+    func update(_ password: String, for id: UUID, addIfMissing: Bool = false) async throws {
+        try await withPassword(password, for: id) { [self] query, attributes in
+            let status = update(query, attributes)
+            guard addIfMissing, status == errSecItemNotFound else { return status }
+            return add(query.merging(attributes) { _, value in value })
+        }
+    }
+
+    func delete(for id: UUID) async throws {
         try await perform { [self] in
-            let query = CredentialStore.passwordItem(id)
-            var status: OSStatus
-            if password.isEmpty {
-                status = delete(query)
-                if status == errSecItemNotFound { return }
-            } else {
-                var attributes = CredentialStore.passwordAttributes(password)
-                defer {
-                    if var data = attributes.removeValue(forKey: kSecValueData) as? Data { data.wipeSecret() }
-                }
-                status = update(query, attributes)
-                if status == errSecItemNotFound {
-                    status = add(query.merging(attributes) { _, value in value })
-                }
+            let status = delete(CredentialStore.passwordItem(id))
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
+        }
+    }
+
+    private func withPassword(_ password: String, for id: UUID,
+                              operation: @escaping @Sendable (Item, Item) -> OSStatus) async throws {
+        try await perform {
+            var attributes = CredentialStore.passwordAttributes(password)
+            defer {
+                if var data = attributes.removeValue(forKey: kSecValueData) as? Data { data.wipeSecret() }
             }
+            let status = operation(CredentialStore.passwordItem(id), attributes)
             guard status == errSecSuccess else { throw Failure(status: status) }
         }
     }

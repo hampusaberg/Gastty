@@ -510,3 +510,59 @@ extension CredentialStoreTests {
         }
     }
 }
+
+extension CredentialStoreTests {
+    @MainActor func testIndividualPasswordMutationsRunOnTheKeychainQueue() async throws {
+        let id = UUID()
+        let added = expectation(description: "add")
+        let updated = expectation(description: "update")
+        let deleted = expectation(description: "delete")
+        @Sendable func check(_ item: CredentialKeychain.Item) {
+            XCTAssertFalse(Thread.isMainThread)
+            withUnsafeCurrentTask { XCTAssertNil($0) }
+            XCTAssertEqual(item[kSecAttrAccount] as? String, "credential:\(id)")
+        }
+        let keychain = CredentialKeychain(copy: { _ in XCTFail(); return (errSecParam, nil) }, update: { query, attributes in
+            check(query)
+            XCTAssertNil(query[kSecValueData])
+            XCTAssertEqual(attributes[kSecValueData] as? Data, Data("changed".utf8))
+            updated.fulfill()
+            return errSecSuccess
+        }, add: { item in
+            check(item)
+            XCTAssertEqual(item[kSecValueData] as? Data, Data("fixture".utf8))
+            XCTAssertEqual(item[kSecAttrAccessible] as? String, kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+            added.fulfill()
+            return errSecSuccess
+        }, delete: { query in
+            check(query)
+            XCTAssertNil(query[kSecValueData])
+            deleted.fulfill()
+            return errSecSuccess
+        })
+        try await keychain.add("fixture", for: id)
+        try await keychain.update("changed", for: id)
+        try await keychain.delete(for: id)
+        await fulfillment(of: [added, updated, deleted], timeout: 1, enforceOrder: true)
+    }
+
+    func testIndividualPasswordChangesPreserveDuplicateAndMissingErrors() async throws {
+        let id = UUID()
+        let keychain = CredentialKeychain(copy: { _ in XCTFail(); return (errSecParam, nil) },
+                                          update: { _, _ in errSecItemNotFound }, add: { _ in errSecDuplicateItem },
+                                          delete: { _ in errSecItemNotFound })
+        do {
+            try await keychain.add("fixture", for: id)
+            XCTFail("Duplicate add succeeded")
+        } catch let error as CredentialKeychain.Failure {
+            XCTAssertEqual(error.status, errSecDuplicateItem)
+        }
+        do {
+            try await keychain.update("fixture", for: id)
+            XCTFail("Missing update succeeded")
+        } catch let error as CredentialKeychain.Failure {
+            XCTAssertEqual(error.status, errSecItemNotFound)
+        }
+        try await keychain.delete(for: id)
+    }
+}
