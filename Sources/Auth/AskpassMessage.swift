@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 struct AskpassMessage: Codable {
@@ -8,26 +7,6 @@ struct AskpassMessage: Codable {
     var cancelled = false
     var parentPID: Int32 = 0
     var authenticated = false
-
-    func encode(with key: SymmetricKey, reply: Bool = false) throws -> Data {
-        try AES.GCM.seal(JSONEncoder().encode(self), using: key, authenticating: Data([reply ? 1 : 0])).combined!
-    }
-
-    static func decode(_ data: Data, with key: SymmetricKey, reply: Bool = false) throws -> Self {
-        let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: key,
-                                     authenticating: Data([reply ? 1 : 0]))
-        return try JSONDecoder().decode(Self.self, from: plain)
-    }
-
-    struct Inbox {
-        private var seen = Set<UUID>()
-
-        mutating func receive(_ data: Data, with key: SymmetricKey) -> AskpassMessage? {
-            guard let request = try? AskpassMessage.decode(data, with: key),
-                  seen.insert(request.id).inserted else { return nil }
-            return request
-        }
-    }
 
     enum Kind: Equatable { case notification, confirm, changedHost, pin, saved(String), input }
     func classify(accounts: [String]) -> Kind {

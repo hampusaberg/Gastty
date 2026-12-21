@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 func fallback(_ prompt: AskpassMessage) -> Never {
@@ -23,17 +22,25 @@ let completed = CommandLine.arguments.dropFirst().elementsEqual(["--gastty", "au
 guard completed || CommandLine.arguments.count == 2 else { exit(1) }
 let request = AskpassMessage(id: UUID(), text: CommandLine.arguments[1], hint: env["SSH_ASKPASS_PROMPT"] ?? "",
                              parentPID: getppid(), authenticated: completed)
-guard let name = env["GASTTY_PROMPT_PORT"], let secret = env["GASTTY_PROMPT_KEY"],
-      let data = Data(base64Encoded: secret), data.count == 32,
-      let port = CFMessagePortCreateRemote(nil, name as CFString) else { fallback(request) }
-let key = SymmetricKey(data: data)
-guard let payload = try? request.encode(with: key) else { exit(1) }
-var answer: Unmanaged<CFData>?
+guard let path = env["GASTTY_PROMPT_PORT"] else { fallback(request) }
 let timeout = env["GASTTY_PROMPT_TIMEOUT"].flatMap(TimeInterval.init) ?? 60
 guard timeout > 0, timeout <= 120 else { exit(1) }
-let status = CFMessagePortSendRequest(port, 1, payload as CFData, 3, timeout + 5, CFRunLoopMode.defaultMode.rawValue, &answer)
-guard status == kCFMessagePortSuccess, let bytes = answer?.takeRetainedValue(),
-      let reply = try? AskpassMessage.decode(bytes as Data, with: key, reply: true),
-      reply.id == request.id, !reply.cancelled, !reply.text.contains(where: \.isNewline) else { exit(1) }
-if request.hint == "confirm" && reply.text != "yes" { exit(1) }
-if !completed { print(reply.text) }
+do {
+    let channel = try AskpassSocket(timeout: timeout + 5)
+    do {
+        try channel.open(path, listening: false)
+    } catch POSIXError.ENOENT {
+        fallback(request)
+    } catch POSIXError.ECONNREFUSED {
+        fallback(request)
+    }
+    let peer = try channel.peer()
+    guard peer.pid > 1, AskpassSocket.descends(getppid(), from: peer.pid) else { exit(1) }
+    try channel.send(request)
+    let reply = try channel.receive()
+    guard reply.id == request.id, !reply.cancelled, !reply.text.contains(where: \.isNewline),
+          request.hint != "confirm" || reply.text == "yes" else { exit(1) }
+    if !completed { print(reply.text) }
+} catch {
+    exit(1)
+}

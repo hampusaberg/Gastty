@@ -135,7 +135,7 @@ final class CredentialStore {
         let route = promptRoute(for: connection, jump: jump, account: account)
         guard !route.accounts.isEmpty else { return nil }
         return AskpassSession(target: connection.displayName, accounts: route.accounts, hopCount: route.hopCount,
-                              window: window, helper: helper)
+                              window: window, destinationHost: connection.host, helper: helper)
     }
 
     static func passwordAccount(_ id: UUID) -> String? {

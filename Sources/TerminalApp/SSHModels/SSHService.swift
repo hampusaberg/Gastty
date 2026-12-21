@@ -2,6 +2,7 @@ import Foundation
 
 final class SSHService: @unchecked Sendable {
     private let process = Process()
+    var processID: pid_t { process.processIdentifier }
     private let lifetime = Pipe()
     private let writerCloseOnExec: Bool
     private let closeLock = NSLock()

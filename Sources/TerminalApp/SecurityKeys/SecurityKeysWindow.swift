@@ -419,7 +419,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
                                             accounts: verifying ? [:] : server.accounts,
                                             attempts: attempts, jumpAttempts: jumpAttempts,
                                             hopCount: server.hopCount, targetProcess: process,
-                                            timeoutInterval: KeyInstaller.sshTimeout, window: window) else {
+                                            timeoutInterval: KeyInstaller.sshTimeout, window: window, destinationHost: server.host) else {
             throw KeyFailure("Native prompts unavailable. Use a terminal tab for this account.")
         }
         promptSession = session

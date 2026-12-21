@@ -15,15 +15,13 @@ final class SSHTunnel {
         }
         let login = try SSHLogin(connection)
         let transport = login.transport
-        var args = ["-N", "-T"]
-        args += transport.options + transport.route
-        args += try PortForward.arguments(connection.forwards)
-        args += ["--", transport.destination]
+        let args = try transport.loginArguments(forwards: connection.forwards, tunnel: true)
         listeners = try transport.agents.map { try PIVListener($0) }
         prompts = try login.servicePrompts(window: window)
         service = SSHService(launcher: helper, ssh: transport.binary ?? "/usr/bin/ssh", arguments: args,
                              environment: prompts.environment)
         do {
+            prompts.processID = { [service] in service.processID }
             try service.start { [weak self, prompts] in
                 prompts.close()
                 guard let self else { return }
@@ -153,7 +151,7 @@ extension SSHLogin {
     func servicePrompts(window: NSWindow) throws -> AskpassSession {
         let route = CredentialStore.promptRoute(for: connection, jump: jump)
         guard let prompts = AskpassSession(target: transport.destination, accounts: route.accounts,
-                                           hopCount: route.hopCount, window: window) else {
+                                           hopCount: route.hopCount, window: window, destinationHost: connection.host) else {
             throw KeyFailure("The SSH prompt helper is unavailable.")
         }
         return prompts

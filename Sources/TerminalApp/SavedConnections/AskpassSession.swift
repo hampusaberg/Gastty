@@ -1,6 +1,4 @@
 import AppKit
-import CryptoKit
-import os
 
 struct PINSubmissions {
     let hopCount: Int
@@ -48,26 +46,24 @@ final class SSHTargetProcess: @unchecked Sendable {
         condition.broadcast()
     }
 
-    func isDestination(_ parentPID: Int32, until deadline: Date = Date().addingTimeInterval(2)) -> Bool? {
+    func isDestination(_ parentPID: Int32, requireDescendant: Bool = false, until deadline: Date = Date().addingTimeInterval(2)) -> Bool? {
         condition.lock()
         defer { condition.unlock() }
         while pid == nil {
             if !condition.wait(until: deadline) { return nil }
         }
+        guard let pid, !requireDescendant || AskpassSocket.descends(parentPID, from: pid) else { return nil }
         return pid == parentPID
     }
 }
 
 final class AskpassSession: NSObject, NSTextFieldDelegate {
-    private let queue = DispatchQueue(label: "Gastty SSH prompts")
-    private static let sessions = OSAllocatedUnfairLock(initialState: [String: AskpassSession]())
-    private let name = "com.hampusaberg.askpass." + UUID().uuidString
-    private let key = SymmetricKey(size: .bits256)
-    private var port: CFMessagePort?
-    private var inbox = AskpassMessage.Inbox()
+    private var listener: AskpassListener?
     private var pins: PINSubmissions
     private var currentAttempts: Int?
     private let targetProcess: SSHTargetProcess?
+    @MainActor var processID: (() -> pid_t)?
+    private let destinationHost: String?
     let timeoutInterval: TimeInterval
     private var expectsPIN = false
     @MainActor func controlTextDidChange(_ notification: Notification) {
@@ -93,11 +89,12 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
 
     init?(target: String, accounts: [String: UUID], attempts: Int? = nil, jumpAttempts: Int? = nil,
           hopCount: Int = 1, targetProcess: SSHTargetProcess? = nil, timeoutInterval: TimeInterval = 60,
-          window: NSWindow? = nil,
+          window: NSWindow? = nil, destinationHost: String? = nil,
           helper: String? = AskpassSession.bundledHelper) {
         guard Thread.isMainThread, let helper, FileManager.default.isExecutableFile(atPath: helper) else { return nil }
         self.target = target
-        self.targetProcess = hopCount > 1 ? targetProcess : nil
+        self.targetProcess = targetProcess
+        self.destinationHost = destinationHost
         self.timeoutInterval = timeoutInterval
         passwords = SavedPasswordSubmissions(accounts: accounts)
         self.attempts = attempts
@@ -105,18 +102,9 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         pins = PINSubmissions(hopCount: hopCount)
         self.window = window
         super.init()
-        guard let local = CFMessagePortCreateLocal(nil, name as CFString, { port, _, data, _ in
-            guard let port, let data, CFDataGetLength(data) <= 65536,
-                  let name = CFMessagePortGetName(port) as String? else { return nil }
-            let session = AskpassSession.sessions.withLock { $0[name] }
-            guard let session, let result = session.receive(data as Data) else { return nil }
-            return Unmanaged.passRetained(result as CFData)
-        }, nil, nil) else { return nil }
-        port = local
-        Self.sessions.withLock { $0[name] = self }
-        CFMessagePortSetDispatchQueue(local, queue)
-        environment = ["SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "GASTTY_PROMPT_PORT": name,
-                       "GASTTY_PROMPT_KEY": key.withUnsafeBytes { Data($0).base64EncodedString() }]
+        guard let listener = try? AskpassListener(helper: helper, reply: receive) else { return nil }
+        self.listener = listener
+        environment = ["SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "GASTTY_PROMPT_PORT": listener.path]
         environment["GASTTY_PROMPT_TIMEOUT"] = String(timeoutInterval)
         let timeout = Timer(timeInterval: timeoutInterval, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
@@ -132,12 +120,8 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         if pendingReply != nil && expectsPIN { touchPrompt?.endPIN(submitted: false) }
         pendingReply?.finish(nil)
         pendingReply = nil
-        Self.sessions.withLock { $0[name] = nil }
-        if let port {
-            nonisolated(unsafe) let closing = port
-            queue.async { CFMessagePortInvalidate(closing) }
-        }
-        port = nil
+        listener?.stop()
+        listener = nil
         if let sheet {
             if let parent = sheet.window.sheetParent {
                 parent.endSheet(sheet.window, returnCode: .cancel)
@@ -150,20 +134,34 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         passwords = SavedPasswordSubmissions(accounts: [:])
     }
 
-    private func receive(_ data: Data) -> Data? {
-        guard let request = inbox.receive(data, with: key) else { return nil }
+    private static func isSSH(_ pid: pid_t) -> Bool {
+        var bytes = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &bytes, UInt32(bytes.count)) > 0 else { return false }
+        return (String(cString: bytes) as NSString).lastPathComponent == "ssh"
+    }
+
+    private func receive(_ request: AskpassMessage) -> AskpassMessage? {
+        let kind = request.classify(accounts: [])
+        if !request.authenticated, kind == .input || kind == .pin {
+            guard Self.isSSH(request.parentPID) else { return nil }
+        }
         let destination: Bool
         if let targetProcess {
-            guard let match = targetProcess.isDestination(request.parentPID) else { return nil }
+            guard let match = targetProcess.isDestination(request.parentPID, requireDescendant: true) else { return nil }
             destination = match
         } else {
-            destination = true
+            var ancestor = request.parentPID
+            var nested = false
+            while ancestor > 1, ancestor != getpid(), let parent = AskpassSocket.parent(of: ancestor) {
+                if Self.isSSH(parent) { nested = true; break }
+                ancestor = parent
+            }
+            destination = !nested
         }
         let answer = Reply()
         DispatchQueue.main.async { self.present(request, destination: destination, answer: answer) }
         guard answer.ready.wait(timeout: .now() + timeoutInterval + 1) == .success else { return nil }
-        let reply = AskpassMessage(id: request.id, text: answer.value ?? "", hint: "", cancelled: answer.value == nil)
-        return try? reply.encode(with: key, reply: true)
+        return AskpassMessage(id: request.id, text: answer.value ?? "", hint: "", cancelled: answer.value == nil)
     }
 
     private final class Reply {
@@ -189,13 +187,21 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     }
 
     @MainActor private func present(_ request: AskpassMessage, destination: Bool, answer: Reply) {
-        guard port != nil, !cancelled else { answer.finish(nil); return }
+        guard listener != nil, !cancelled else { answer.finish(nil); return }
+        if let processID {
+            let root = processID()
+            guard root > 1, AskpassSocket.descends(request.parentPID, from: root) else { answer.finish(nil); return }
+        }
         if request.authenticated {
             answer.finish("")
             close()
             return
         }
-        let kind = request.classify(accounts: passwords.availableAccounts(for: request.parentPID))
+        let accounts = passwords.availableAccounts(for: request.parentPID).filter { account in
+            guard let destinationHost else { return true }
+            return account.hasSuffix("@" + destinationHost) == destination
+        }
+        let kind = request.classify(accounts: accounts)
         if kind == .notification { answer.finish(""); return }
         if kind == .changedHost { cancelled = true; answer.finish(nil); return }
         let attempts = destination ? self.attempts : jumpAttempts
@@ -240,7 +246,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         let respond: (NSApplication.ModalResponse) -> Void = { response in
             self.sheet = nil
             self.pendingReply = nil
-            guard self.port != nil else { answer.finish(nil); return }
+            guard self.listener != nil else { answer.finish(nil); return }
             if kind == .confirm {
                 self.cancelled = response != .alertSecondButtonReturn
                 answer.finish(self.cancelled ? "no" : "yes")

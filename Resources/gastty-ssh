@@ -84,7 +84,7 @@ resolve_config() {
 export TERM=xterm-256color
 options=()
 native_askpass=
-if [[ -n ${GASTTY_PROMPT_PORT-} && -n ${GASTTY_PROMPT_KEY-} && -n ${SSH_ASKPASS-} ]]; then
+if [[ -n ${GASTTY_PROMPT_PORT-} && -n ${SSH_ASKPASS-} ]]; then
     # Keep stricter host policies. Even if the config normally accepts new
     # hosts automatically, require confirmation before offering a saved password.
     resolved=$(resolve_config "$@")
@@ -223,7 +223,7 @@ trap 'interrupted HUP' HUP
 # Never change persistence or close a socket managed by the user.
 mux=()
 if [[ ! $socket && $* != *IdentityAgent=/tmp/gastty-piv-* ]]; then
-    dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh.XXXXXXXX) || exec "$ssh_bin" "${options[@]}" "$@"
+    dir=$(/usr/bin/mktemp -d /tmp/gastty-ssh-$$.XXXXXXXX) || exec "$ssh_bin" "${options[@]}" "$@"
     if [[ $private_login ]] || default_control_path; then
         /bin/rm -f "$dir/config"
         socket=$dir/socket
@@ -265,7 +265,7 @@ if [[ $key && $status -lt 128 ]]; then
         umask 077
         [[ ! -L $cache && ! -L $entry && ! -d $entry ]] || exit 1
         /bin/mkdir -p "$cache" && /bin/chmod 700 "$cache" || exit 1
-        tmp=$(/usr/bin/mktemp "$cache/.entry.XXXXXXXX") || exit 1
+        tmp=$(/usr/bin/mktemp "$cache/.entry-$$.XXXXXXXX") || exit 1
         trap '/bin/rm -f "$tmp"' EXIT
         printf '%s %s\n' "$TERM" "$((now + ttl))" > "$tmp" &&
             /bin/mv -f "$tmp" "$entry"

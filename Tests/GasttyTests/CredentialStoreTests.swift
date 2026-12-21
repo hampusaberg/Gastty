@@ -1,4 +1,3 @@
-import CryptoKit
 import Security
 import XCTest
 
@@ -21,16 +20,23 @@ final class CredentialStoreTests: XCTestCase {
         }
     }
 
-    func testReplayAndDirection() throws {
-        let key = SymmetricKey(size: .bits256)
-        let request = AskpassMessage(id: UUID(), text: "fixture", hint: "none")
-        var inbox = AskpassMessage.Inbox()
-        let bytes = try request.encode(with: key)
-        XCTAssertThrowsError(try AskpassMessage.decode(bytes, with: key, reply: true))
-        XCTAssertNil(inbox.receive(try request.encode(with: key, reply: true), with: key))
-        XCTAssertEqual(inbox.receive(bytes, with: key)?.id, request.id)
-        XCTAssertNil(inbox.receive(bytes, with: key))
-        XCTAssertNil(inbox.receive(try request.encode(with: key), with: key))
+    func testSecretCrossesOnlyTheCheckedSocket() async throws {
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let helper = products.appendingPathComponent("Gastty.app/Contents/MacOS/GasttyAskpass").path
+        let secret = UUID().uuidString + " ' 雪"
+        let listener = try AskpassListener(helper: helper) { request in
+            AskpassMessage(id: request.id, text: secret, hint: "")
+        }
+        defer { listener.stop() }
+        let env = ["GASTTY_PROMPT_PORT": listener.path]
+        let args = ["Enter passphrase for key 'fixture': "]
+        XCTAssertFalse((Array(env.values) + args).contains { $0.contains(secret) })
+        let success = try await KeyCommandRunner().run(helper, args, environment: env)
+        XCTAssertEqual(success.status, 0)
+        XCTAssertEqual(success.output, secret + "\n")
+        let path = listener.path
+        listener.stop()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
     }
 
     func testSavedPasswordOncePerProcessForProbeAndLogin() {
@@ -72,9 +78,11 @@ final class CredentialStoreTests: XCTestCase {
         let session = try XCTUnwrap(CredentialStore.promptSession(for: connection, window: nil, helper: "/usr/bin/true",
                                                                   account: { _ in "me" }))
         defer { session.close() }
-        let secret = try XCTUnwrap(session.environment["GASTTY_PROMPT_KEY"])
+        XCTAssertNil(session.environment["GASTTY_PROMPT_KEY"])
+        XCTAssertEqual(session.environment["SSH_ASKPASS_REQUIRE"], "force")
+        let path = try XCTUnwrap(session.environment["GASTTY_PROMPT_PORT"])
         let command = connection.command(jump: nil, identities: [])
-        XCTAssertFalse(command.contains(secret))
+        XCTAssertFalse(command.contains(path))
         XCTAssertFalse(command.contains("GASTTY_PROMPT_KEY"))
         XCTAssertFalse(command.contains("GASTTY_PROMPT_PORT"))
     }
@@ -135,7 +143,12 @@ extension CredentialStoreTests {
         let success = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
         XCTAssertEqual(success.status, 0)
         XCTAssertEqual(success.output, "\n")
-        env["GASTTY_PROMPT_KEY"] = Data(repeating: 0, count: 32).base64EncodedString()
+        let wrongPeer = try AskpassListener(helper: "/usr/bin/true") { _ in
+            XCTFail("Unrecognized executable")
+            return nil
+        }
+        defer { wrongPeer.stop() }
+        env["GASTTY_PROMPT_PORT"] = wrongPeer.path
         let denied = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
         XCTAssertNotEqual(denied.status, 0)
         XCTAssertTrue(denied.output.isEmpty)
@@ -203,5 +216,52 @@ extension CredentialStoreTests {
         XCTAssertEqual(query[kSecReturnAttributes] as? Bool, true)
         XCTAssertNil(query[kSecReturnData])
         XCTAssertNil(query[kSecValueData])
+    }
+}
+
+extension CredentialStoreTests {
+    func testPaneTunnelAndInstallKeepLiteralArguments() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("Sam's \"雪\" $HOME *").path
+        let status = file + ".status"
+        let launcher = file + ".bash"
+        try "printf '%s\\0' \"$@\"".write(toFile: launcher, atomically: true, encoding: .utf8)
+        let jump = SavedConnection(name: "", host: "gate", user: "sam", identityFile: file + ".jump")
+        let connection = SavedConnection(name: "", host: "dest", user: "me", identityFile: file, jumphostConnectionID: jump.id)
+        let transport = try connection.transport(jump: jump, identities: [])
+        let command = try connection.command(using: transport, statusFile: status, launcher: launcher)
+        let result = try await KeyCommandRunner().run("/bin/bash", ["--noprofile", "--norc", "-c", "exec -l " + command])
+        let expected = ["pane", status, "auto"] + transport.options + ["-t"] + transport.route + ["--", "me@dest"]
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(result.output.components(separatedBy: "\0"), expected + [""])
+        XCTAssertEqual(transport.options.suffix(2), ["-i", file])
+        XCTAssertTrue(transport.route.last?.contains(KeyTools.quote(file + ".jump")) == true)
+        XCTAssertEqual(try transport.loginArguments(forwards: [], tunnel: true),
+                       ["-N", "-T"] + transport.options + transport.route + ["--", "me@dest"])
+        let target = try InstallTarget(connection: connection, jump: jump, identities: [])
+        XCTAssertEqual(KeyInstaller.installationSSH(target).suffix(4), ["-i", file, "--", "me@dest"])
+    }
+
+    func testStalePromptCleanupPreservesLiveSessionsAndSymlinks() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: root) }
+        let stale = root.appendingPathComponent("gastty-prompt-2147483647-" + UUID().uuidString)
+        let live = root.appendingPathComponent("gastty-prompt-\(getpid())-" + UUID().uuidString)
+        let link = root.appendingPathComponent("gastty-prompt-2147483647-" + UUID().uuidString)
+        for directory in [live, stale] {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try Data().write(to: directory.appendingPathComponent("socket"))
+        }
+        try manager.createSymbolicLink(at: link, withDestinationURL: live)
+        let status = root.appendingPathComponent("gastty-status-2147483647.abcdef")
+        try Data().write(to: status)
+        SSHTemporaryFiles.cleanStale(root: root.path, temporary: root.path, cache: root.path)
+        XCTAssertFalse(manager.fileExists(atPath: stale.path))
+        XCTAssertFalse(manager.fileExists(atPath: status.path))
+        XCTAssertTrue(manager.fileExists(atPath: link.appendingPathComponent("socket").path))
     }
 }

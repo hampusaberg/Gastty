@@ -3,7 +3,7 @@ set -euo pipefail
 export HOME
 HOME=$(mktemp -d)
 trap 'rm -rf "$HOME"' EXIT
-export GASTTY_SSH_BIN="$HOME/client" GASTTY_PROMPT_PORT=fixture GASTTY_PROMPT_KEY=fixture SSH_ASKPASS=/usr/bin/false
+export GASTTY_SSH_BIN="$HOME/client" GASTTY_PROMPT_PORT=fixture SSH_ASKPASS=/usr/bin/false
 cat > "$GASTTY_SSH_BIN" <<'SH'
 #!/bin/bash
 if [[ $1 == -G ]]; then

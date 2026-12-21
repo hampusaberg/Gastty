@@ -169,7 +169,7 @@ foreach {shell flags start} {
 }
 
 # A disconnected helper must reject a negative or ambiguous TTY confirmation.
-unset -nocomplain env(GASTTY_PROMPT_PORT) env(GASTTY_PROMPT_KEY)
+unset -nocomplain env(GASTTY_PROMPT_PORT)
 set env(SSH_ASKPASS_PROMPT) confirm
 foreach {answer status} {no 1 "" 1 y 1 "yes please" 1 "  YeS  " 0} {
     spawn "$env(RESOURCES)/../MacOS/GasttyAskpass" "Confirm fixture?"
