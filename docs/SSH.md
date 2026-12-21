@@ -26,6 +26,8 @@ After a security key authentication failure, choose **Connect Without YubiKey** 
 
 Open **File → Security Keys…** (no default shortcut). Start with a spare key and a test server. Keep an independent login open until the new key is verified. **Device** shows the slot metadata, PIN attempts and certificate details. Setup requires readable metadata (firmware 5.3+). **Set Up** defaults to Apple’s built-in SSH provider, RSA-2048, 9A and Recommended. Gastty never switches slots automatically. Apple offers only RSA. Select Yubico for P-256 or supported Ed25519 keys.
 
+On a new or reset key, change the factory PIV PIN and PUK, then choose **Protect Management Key…** in step 1. The FIDO2 PIN is separate and protects passkeys. If **Create Key…**, **Replace key in 9A…** or **Finish Certificate…** is disabled, look below the button for the first step to resolve.
+
 | Slot | SSH setup |
 | --- | --- |
 | 9A · Authentication | Recommended. May already be used for Mac login. |
@@ -45,6 +47,8 @@ Open **File → Security Keys…** (no default shortcut). Start with a spare key
 | Touch Cached | Firmware 4.3+. More signatures can follow a touch for 15 seconds, including from other apps. Useful for ProxyJump or Git bursts. |
 
 Choose **Custom** to mix policies. The device fixes both at generation. Changing either requires a new key and server installation. Even PIN Never needs your current PIN during setup. PIN Always verifies it again immediately before certificate signing. Touch whenever the key blinks for an expected operation. Stop after a rejection and check attempts. See the [setup walkthrough](yubikey-demo/README.md) for management keys, recovery and installation.
+
+For **Touch Always** and **Touch Cached**, watch for **Touch your YubiKey** during certificate signing, installation and the verification login. Saved SSH panes also show it when Gastty’s private agent signs. Tap the gold contact when it blinks for an operation you started. A cached signature can dismiss the prompt immediately. **Cancel** stops the operation but can’t undo a key or server change already made.
 
 For a **PIN Never** key saved by an earlier version, plug it in and open **File → Security Keys…** or click **Refresh** once before connecting. Gastty records the policy when it reads the matching key and slot. The saved public file and connection stay the same.
 

@@ -92,11 +92,19 @@ struct KeyIdentity: Identifiable, Hashable {
     var label: String { (id as NSString).deletingPathExtension.replacingOccurrences(of: "/", with: "-") }
     var file: String { key.isFIDO ? url.deletingPathExtension().path : url.path }
     var usesYubicoProvider: Bool { url.lastPathComponent.hasPrefix("YKCS11-") }
+    var usesPIVProvider: Bool { pivSlot != nil && !pinNever }
     var pivSlot: String? {
         let parts = url.lastPathComponent.split(separator: "-", maxSplits: 2)
         guard !key.isFIDO, parts.count == 3, ["PIV", "YKCS11"].contains(parts[0]) else { return nil }
         let slot = parts[1].lowercased()
         return ["9a", "9c", "9d", "9e"].contains(slot) ? slot : nil
+    }
+
+    func card(in cards: [KeyDevice]) -> KeyDevice? {
+        guard let slot = pivSlot else { return nil }
+        return cards.first { card in
+            card.slots.contains { !$0.unknown && $0.id == slot && $0.key == key }
+        }
     }
 
     static func isPIV(_ id: String?, in identities: [KeyIdentity]) -> Bool {

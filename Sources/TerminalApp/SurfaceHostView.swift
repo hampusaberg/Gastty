@@ -18,7 +18,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     func prepareForClose() {
         guard !closing else { return }
         closing = true
-        launch?.listeners.forEach { $0.stop() }
+        stopSigning()
         outputPicker = nil
         progressBar?.stop()
         upload?.cancel()
@@ -86,6 +86,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     weak var prompts: AskpassSession?
     let connectionID: UUID?
     let launch: SSHLaunch?
+    weak var touchOverlay: NSView?
     var upload: UploadIndicator? {
         didSet {
             for case let badge as PaneBadge in subviews { badge.position(in: self) }
@@ -125,6 +126,8 @@ final class SurfaceHostView: NSView, SecureInputHost {
                                                             .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
                                        owner: self, userInfo: nil))
         registerForDraggedTypes([.fileURL])
+        prompts?.touchPrompt = launch?.touch
+        launch?.touch.onChange = { [weak self] in self?.showTouchPrompt($0) }
         if restoredID != nil { showDisconnected(status: nil) }
     }
 
@@ -154,6 +157,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window {
+            launch?.touch.window = window
             if surface == nil && !disconnected { createSurface(in: window) }
             syncDisplay()
         }
@@ -186,7 +190,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
             return ghostty_surface_new(app, &cfg)
         }
         guard surface != nil else {
-            launch?.listeners.forEach { $0.stop() }
+            stopSigning()
             prompts?.close()
             if connectionID != nil { showDisconnected(status: nil) }
             return

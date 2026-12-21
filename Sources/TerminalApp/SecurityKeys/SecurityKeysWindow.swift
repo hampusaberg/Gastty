@@ -33,6 +33,8 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
     @Published var chosen = "" { didSet { if chosen != oldValue { residents = nil } } }
     var device: KeyDevice? { devices.first { $0.id == chosen } }
     weak var window: NSWindow?
+    @Published private(set) var touchDevice: String?
+    private var touchPrompt: PIVTouchPrompt?
     private var promptSession: AskpassSession?
     private var pendingRows = Set<Int>()
     private let provider: SecurityKeyProvider
@@ -115,9 +117,18 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         })
     }
 
+    private func startTouchPrompt() -> PIVTouchPrompt {
+        let prompt = PIVTouchPrompt()
+        prompt.window = window
+        prompt.onChange = { [weak self] in self?.touchDevice = $0 }
+        touchPrompt = prompt
+        return prompt
+    }
+
     func cancel() {
         request = UUID()
         operation?.cancel()
+        touchPrompt?.close()
         promptSession?.close()
         for row in pendingRows where results.indices.contains(row) { results[row] += " — Cancelled" }
         pendingRows.removeAll()
@@ -261,11 +272,13 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         var status = "Touch your YubiKey when it flashes."
         if case .generate(let request) = action {
             guard request.operation == .finish || request.provider == sshProvider else { return }
-            status = request.policy.touch == .never ? "Setting up the key and signing its certificate…" :
-                "Signing the certificate may require another touch. Touch the key whenever it blinks."
+            status = "Setting up the key and signing its certificate…"
         }
-        work(status, invalidateOnFailure: true, run: {
-            try await provider.perform(action, on: device, current: current, new: new, management: management)
+        work(status, invalidateOnFailure: true, run: { @MainActor in
+            let touch = self.startTouchPrompt()
+            defer { touch.close() }
+            let input = KeyInput(current: current, new: new, management: management)
+            return try await provider.perform(action, on: device, input: input, touch: touch)
         }, done: { entries in
             switch action {
             case .list: self.residents = entries
@@ -283,10 +296,6 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         })
     }
 
-    private func cardSerial(for key: SSHPublicKey) -> String? {
-        devices.first { card in card.slots.contains { $0.key == key } }?.serial
-    }
-
     func install(_ targets: [SavedConnection], address: String?) {
         guard let primary else { return }
         attempt {
@@ -301,8 +310,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             for connection in targets {
                 do {
                     let jump = connections.first { $0.id == connection.jumphostConnectionID }
-                    let target = try InstallTarget(connection: connection, jump: jump, identities: identities,
-                                                   cardSerial: cardSerial(for:))
+                    let target = try InstallTarget(connection: connection, jump: jump, identities: identities)
                     if connection.securityKeyID == nil || target.missingSecurityKey {
                         updates[servers.count] = ConnectionKeyUpdate(connection, jump: jump)
                     }
@@ -325,11 +333,10 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             if !primary.pinNever, let device, device.pinAttemptsRemaining == 0, device.slots.contains(where: { $0.key == primary.key }) {
                 throw KeyFailure("The PIV PIN is blocked. Stop and check recovery options.")
             }
-            let selectedCard = primary.pinNever ? nil : cardSerial(for: primary.key)
             installBatch(servers, primary: primary, updates: option?.state == .on ? updates : [:]) { server, progress in
                 try await KeyInstaller.session(target: server, primary: primary, backup: second,
                     execute: { args, input, agents in
-                        try await self.ssh(args, input: input, agents: agents, server: server, serial: selectedCard)
+                        try await self.ssh(args, input: input, agents: agents, server: server, primary: primary)
                     }, progress: progress)
             }
         }
@@ -342,7 +349,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         let labels = servers.map { $0.name.isEmpty ? $0.label : $0.name + " (" + $0.label + ")" }
         results += labels.map { $0 + " — Waiting" }
         pendingRows = Set(start..<results.count)
-        work("Installing. Touch your YubiKey when it flashes.", timeout: UInt64(servers.count) * 240, run: { @MainActor in
+        work("Installing and verifying the key…", timeout: UInt64(servers.count) * 240, run: { @MainActor in
             var verified = [Int: ConnectionKeyUpdate]()
             for (offset, server) in servers.enumerated() {
                 try Task.checkCancellation()
@@ -381,21 +388,31 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
         })
     }
 
+    func sshCards(destination: KeyIdentity?, jump: KeyIdentity?) async throws -> [KeyDevice] {
+        guard destination?.usesPIVProvider == true || jump?.usesPIVProvider == true else { return [] }
+        return try await provider.listDevices()
+    }
+
     private func ssh(_ args: [String], input: String, agents: [PIVAgent],
-                     server: InstallTarget, serial: String?) async throws -> KeyToolResult {
+                     server: InstallTarget, primary: KeyIdentity) async throws -> KeyToolResult {
         let verifying = input.isEmpty
-        let destination = verifying ? serial : server.bootstrapCard
-        let cards = destination == nil && server.jumpCard == nil ? [] : try await provider.listDevices()
-        func remaining(_ serial: String?) throws -> Int? {
-            guard let serial else { return nil }
-            guard let count = cards.first(where: { $0.serial == serial })?.pinAttemptsRemaining,
-                  count > 0 else { throw YubiKeyProvider.changed }
+        let destination = verifying ? primary : server.bootstrapIdentity
+        let cards = try await sshCards(destination: destination, jump: server.jumpIdentity)
+        func remaining(_ identity: KeyIdentity?) throws -> Int? {
+            guard let identity, identity.usesPIVProvider else { return nil }
+            guard let card = identity.card(in: cards) else {
+                if identity.card(in: devices) != nil { throw YubiKeyProvider.changed }
+                return nil
+            }
+            guard let count = card.pinAttemptsRemaining, count > 0 else { throw YubiKeyProvider.changed }
             return count
         }
         let attempts = try remaining(destination)
-        let jumpAttempts = try remaining(server.jumpCard)
+        let jumpAttempts = try remaining(server.jumpIdentity)
         try Task.checkCancellation()
-        let listeners = try agents.map { try PIVListener($0) }
+        let touch = startTouchPrompt()
+        defer { touch.close() }
+        let listeners = try agents.map { try PIVListener($0, touch: touch) }
         defer { listeners.forEach { $0.stop() } }
         let process = SSHTargetProcess()
         guard let session = AskpassSession(target: server.label + server.hop,
@@ -406,13 +423,20 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
             throw KeyFailure("Native prompts unavailable. Use a terminal tab for this account.")
         }
         promptSession = session
+        session.touchPrompt = touch
         defer { session.close(); promptSession = nil }
         var environment = session.environment
-        if verifying, primary?.pinNever == false, server.route.isEmpty, let selector = primary?.selector {
+        if verifying, !primary.pinNever, server.route.isEmpty, let selector = primary.selector {
             environment["KEYCHAIN_CERTIFICATES"] = selector
         }
-        let result = try await KeyCommandRunner().run(args[0], Array(args.dropFirst()), input: input,
-                                                       timeout: session.timeoutInterval, environment: environment) { pid in
+        let trace = PIVSigningTrace(cards: cards, identities: [server.jumpIdentity, destination],
+                                    implicitJumps: server.route.first == "-J" || server.jump != nil ? server.hopCount - 1 : 0)
+        var runner = KeyCommandRunner()
+        if trace.expectsTouch {
+            runner.onErrorLines = { lines in trace.consume(lines, prompt: touch) }
+        }
+        let result = try await runner.run(args[0], Array(args.dropFirst()), input: input,
+                                          timeout: session.timeoutInterval, environment: environment) { pid in
             process.started(pid)
         }
         if session.cancelled { throw CancellationError() }
@@ -440,11 +464,11 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
 extension InstallTarget {
     init(connection: SavedConnection, jump: SavedConnection?, identities: [KeyIdentity],
          account: (UUID) -> String? = CredentialStore.passwordAccount,
-         cardSerial: (SSHPublicKey) -> String? = { _ in nil }, ssh: (KeyIdentity) -> String? = { $0.ssh }) throws {
+         ssh: (KeyIdentity) -> String? = { $0.ssh }) throws {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         try self.init(user: credential?.user ?? connection.user, host: connection.host, port: connection.port,
                       bootstrapFile: credential?.identityFile ?? connection.identityFile)
-        let jumpRoute = try connection.jumpRoute(jump, identities: identities)
+        let jumpRoute = try connection.jumpRoute(jump, identities: identities, tracePIV: true)
         route = jumpRoute.arguments
         jumpAgent = jumpRoute.agent
         if let id = connection.securityKeyID {
@@ -452,16 +476,14 @@ extension InstallTarget {
                 guard let tool = ssh(key) else { throw KeyFailure(key.sshRecovery) }
                 bootstrapFile = nil
                 bootstrapSSH = tool
-                bootstrapCard = key.pinNever ? nil : cardSerial(key.key)
                 (bootstrapArgs, bootstrapAgent) = key.authentication
-                bootstrapUsesPIV = key.pivSlot != nil
+                bootstrapIdentity = key
             } else {
                 missingSecurityKey = true
             }
         }
         if let id = jump?.securityKeyID, let key = identities.first(where: { $0.id == id }) {
-            jumpCard = key.pinNever ? nil : cardSerial(key.key)
-            jumpUsesPIV = key.pivSlot != nil
+            jumpIdentity = key
         }
         name = connection.displayName
         hop = route.isEmpty ? "" : " via " + jumpRoute.label

@@ -157,7 +157,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         var usesKey = false
     }
 
-    func jumpRoute(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> JumpRoute {
+    func jumpRoute(_ jump: SavedConnection?, identities: [KeyIdentity], tracePIV: Bool = false) throws -> JumpRoute {
         guard let jump else {
             guard jumphostConnectionID == nil else { throw KeyFailure("Missing saved jump host.") }
             guard let spec = jumpSpec else { return JumpRoute() }
@@ -188,6 +188,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
             guard let tool = identity.ssh else { throw KeyFailure("Jump host: " + identity.sshRecovery) }
             ssh = tool
             (options, agent) = identity.authentication
+            if tracePIV && identity.usesPIVProvider { options = KeyInstaller.signingTrace + options }
         } else if let file = effective.identityFile, !file.isEmpty {
             options = ["-o", "IdentitiesOnly=yes", "-i", expandedIdentity(file)]
         }

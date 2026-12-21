@@ -82,6 +82,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     private let target: String
     private weak var window: NSWindow?
     private var sheet: NSAlert?
+    @MainActor weak var touchPrompt: PIVTouchPrompt?
     @MainActor private var pendingReply: Reply?
     private(set) var cancelled = false
     private(set) var environment = [String: String]()
@@ -128,6 +129,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     @MainActor func close() {
         timeout?.invalidate()
         timeout = nil
+        if pendingReply != nil && expectsPIN { touchPrompt?.endPIN(submitted: false) }
         pendingReply?.finish(nil)
         pendingReply = nil
         Self.sessions.withLock { $0[name] = nil }
@@ -197,7 +199,13 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         if kind == .notification { answer.finish(""); return }
         if kind == .changedHost { cancelled = true; answer.finish(nil); return }
         let attempts = destination ? self.attempts : jumpAttempts
-        if kind == .pin && (!pins.allows(request.parentPID) || attempts == 0) { answer.finish(nil); return }
+        if kind == .pin && (!pins.allows(request.parentPID) || attempts == 0) {
+            touchPrompt?.endPIN(submitted: false)
+            answer.finish(nil)
+            return
+        }
+        expectsPIN = kind == .pin
+        if expectsPIN { touchPrompt?.beginPIN() }
         NSApp.activate(ignoringOtherApps: true)
         let parent = Self.parentWindow(owner: window, key: NSApp.keyWindow, main: NSApp.mainWindow, ordered: NSApp.orderedWindows)
         let alert = NSAlert()
@@ -222,7 +230,6 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
             }
             alert.accessoryView = field
             alert.window.initialFirstResponder = field
-            expectsPIN = kind == .pin
             field.delegate = self
             alert.addButton(withTitle: "Continue").isEnabled = false
             alert.addButton(withTitle: "Cancel")
@@ -238,15 +245,19 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
                 self.cancelled = response != .alertSecondButtonReturn
                 answer.finish(self.cancelled ? "no" : "yes")
             } else if response == .alertFirstButtonReturn {
-                if kind == .pin { self.pins.record(request.parentPID) }
                 let value = field.stringValue
                 field.stringValue = ""
+                if kind == .pin {
+                    self.pins.record(request.parentPID)
+                    self.touchPrompt?.endPIN(submitted: !value.isEmpty)
+                }
                 answer.finish(value.isEmpty ? nil : value)
             } else if response == .alertThirdButtonReturn, case .saved(let name) = kind,
                       let id = self.passwords.consume(name, from: request.parentPID) {
                 answer.finish(CredentialStore.shared.password(for: id))
             } else {
                 self.cancelled = true
+                if kind == .pin { self.touchPrompt?.endPIN(submitted: false) }
                 answer.finish(nil)
             }
         }

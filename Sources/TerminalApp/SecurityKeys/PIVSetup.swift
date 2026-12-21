@@ -69,7 +69,7 @@ extension KeyDevice {
     }
 
     func update(_ session: PIVCommands, _ action: DeviceAction, _ current: String, _ new: String,
-                _ management: String) async throws {
+                _ management: String, touch: PIVTouchPrompt? = nil) async throws {
         switch action {
         case .pin: try await session.changePin(from: current, to: new)
         case .puk: try await session.changePuk(from: current, to: new)
@@ -95,7 +95,7 @@ extension KeyDevice {
                 throw YubiKeyProvider.changed
             }
             try await authenticate(session, current, management)
-            try await provision(target, request: request, card: session, pin: current, defaults: .standard)
+            try await provision(target, request: request, card: session, pin: current, defaults: .standard, touch: touch)
         case .repairCHUID:
             guard let target = repairSlot else { throw YubiKeyProvider.changed }
             try await authenticate(session, current, management)
@@ -128,7 +128,8 @@ extension KeyDevice {
         })
     }
 
-    func provision(_ target: CardSlot, request: PIVRequest, card: PIVCommands, pin: String, defaults: UserDefaults) async throws {
+    func provision(_ target: CardSlot, request: PIVRequest, card: PIVCommands, pin: String, defaults: UserDefaults,
+                   touch: PIVTouchPrompt? = nil) async throws {
         let slot = target.slot
         let progress = progressKey(target)
         let fresh = await card.inspect(slot)
@@ -150,8 +151,11 @@ extension KeyDevice {
         try Task.checkCancellation()
         let certificate = try await request.type.certificate(key: key) { data in
             if request.policy.requiresPerSignaturePIN { try await card.checkPIN(pin) }
-            return try await card.signature(data, slot, request.type)
+            return try await request.policy.signing(on: model, prompt: touch) {
+                try await card.signature(data, slot, request.type)
+            }
         }
+        try Task.checkCancellation()
         let check = await card.inspect(slot)
         guard !check.unknown, check.publicKey == key, check.policy == request.policy,
               check.certificate?.der == fresh.certificate?.der else { throw YubiKeyProvider.changed }

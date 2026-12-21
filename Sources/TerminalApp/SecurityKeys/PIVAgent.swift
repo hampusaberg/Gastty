@@ -105,7 +105,7 @@ struct PIVSignRequest {
         let close: @Sendable () async -> Void
     }
 
-    func signOnCard() async throws -> Data {
+    func signOnCard(touch: PIVTouchPrompt?) async throws -> Data {
         try await findCard(devices: { try await USBSmartCardConnection.availableDevices() }, open: { device in
             let card = try await USBSmartCardConnection(slot: device)
             do {
@@ -115,9 +115,11 @@ struct PIVSignRequest {
                     let empty = (error as? PIVSessionError)?.responseStatus?.status == .referencedDataNotFound
                     throw empty ? KeyInstaller.PIVFailure.changed : error
                 }
-                let entry = CardSlot(slot: slot, publicKey: metadata.publicKey,
-                                     policy: PIVPolicy(pin: metadata.pinPolicy, touch: metadata.touchPolicy))
-                return Card(metadata: entry, sign: { try await sign(session, key: $0) }, close: { await card.close(error: nil) })
+                let policy = PIVPolicy(pin: metadata.pinPolicy, touch: metadata.touchPolicy)
+                let entry = CardSlot(slot: slot, publicKey: metadata.publicKey, policy: policy)
+                return Card(metadata: entry, sign: { key in
+                    try await policy.signing(on: device.name, prompt: touch) { try await sign(session, key: key) }
+                }, close: { await card.close(error: nil) })
             } catch {
                 await card.close(error: nil)
                 throw error
