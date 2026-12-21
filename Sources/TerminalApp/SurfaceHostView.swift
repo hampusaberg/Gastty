@@ -7,6 +7,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var surface: ghostty_surface_t?
     weak var clipboardDecision: ClipboardDecision?
     var textInput = TerminalTextInput()
+    var keyBindings = TerminalKeyBindings()
     var lastKeyEquivalent: TimeInterval?
     private(set) var presentation: SurfacePresentation?
     var defersPresentation = false

@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: OnboardingWindowController?
 
     private var pendingWakeRecovery = false
+    private(set) var terminalMenuShortcuts: TerminalMenuShortcuts?
     private let conflictDetector = ShortcutConflictDetector()
     private var pendingConflictDiagnostics: [ShortcutConflict] = []
     private var didShowConflictDiagnostic = false
@@ -866,6 +867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         helpItem.submenu = help
         help.addItem(withTitle: "Show Welcome Tour…", action: #selector(showWelcomeTour(_:)), keyEquivalent: "").target = self
         NSApp.helpMenu = help
+        terminalMenuShortcuts = TerminalMenuShortcuts(menu: main, registry: .shared)
         return main
     }
 }

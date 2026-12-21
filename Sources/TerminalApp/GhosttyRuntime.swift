@@ -89,6 +89,25 @@ final class GhosttyRuntime {
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
 
             switch action.tag {
+            case GHOSTTY_ACTION_KEY_SEQUENCE, GHOSTTY_ACTION_KEY_TABLE:
+                let change: TerminalKeyBindings.Change
+                if action.tag == GHOSTTY_ACTION_KEY_SEQUENCE {
+                    change = .sequence(action.action.key_sequence.active)
+                } else {
+                    switch action.action.key_table.tag {
+                    case GHOSTTY_KEY_TABLE_ACTIVATE: change = .pushTable
+                    case GHOSTTY_KEY_TABLE_DEACTIVATE: change = .popTable
+                    case GHOSTTY_KEY_TABLE_DEACTIVATE_ALL: change = .clearTables
+                    default: return false
+                    }
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { host.keyBindings.update(change) }
+                } else {
+                    DispatchQueue.main.async { host.keyBindings.update(change) }
+                }
+                return true
+
             case GHOSTTY_ACTION_READONLY:
                 let locked = action.action.readonly == GHOSTTY_READONLY_ON
                 if Thread.isMainThread {

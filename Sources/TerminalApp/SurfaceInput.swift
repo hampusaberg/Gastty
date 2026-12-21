@@ -64,19 +64,39 @@ extension SurfaceHostView {
               !event.modifierFlags.isDisjoint(with: [.command, .control, .option, .function]) else { return false }
         let flags = event.modifierFlags
         var key = event.ghosttyKeyEvent(GHOSTTY_ACTION_PRESS)
-        let binding = (event.characters ?? "").withCString { pointer in
+        var raw = ghostty_binding_flags_e(0)
+        let binding = (event.characters ?? "").withCString { pointer -> TerminalKeyBindings.Binding? in
             key.text = pointer
-            return ghostty_surface_key_is_binding(surface, key, nil)
+            guard ghostty_surface_key_is_binding(surface, key, &raw) else { return nil }
+            return TerminalKeyBindings.Binding(
+                consumed: raw.rawValue & GHOSTTY_BINDING_FLAGS_CONSUMED.rawValue != 0,
+                all: raw.rawValue & GHOSTTY_BINDING_FLAGS_ALL.rawValue != 0,
+                performable: raw.rawValue & GHOSTTY_BINDING_FLAGS_PERFORMABLE.rawValue != 0)
         }
         let control = flags.contains(.control) && flags.isDisjoint(with: [.shift, .command, .option])
         let slash = control && event.charactersIgnoringModifiers == "/"
-        if binding || slash || (control && event.charactersIgnoringModifiers == "\r") {
-            if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
-            keyDown(with: slash && !binding ? event.withCharacters("_", flags: flags) : event)
-            return true
+        let route = keyBindings.route(binding: binding, menuShortcut: isMenuShortcut(event),
+                                      controlEquivalent: slash || (control && event.charactersIgnoringModifiers == "\r")) {
+            NSApp.mainMenu?.performKeyEquivalent(with: event) == true
         }
-        lastKeyEquivalent = event.timestamp != 0 && !flags.isDisjoint(with: [.control, .command]) ? event.timestamp : nil
-        return false
+        switch route {
+        case .handled:
+            lastKeyEquivalent = nil
+            if !event.isARepeat { textInput.recordPress(event.keyCode, consumed: true) }
+            return true
+        case .terminal:
+            keyDown(with: slash && binding == nil ? event.withCharacters("_", flags: flags) : event)
+            return true
+        case .responderChain:
+            lastKeyEquivalent = event.timestamp != 0 && !flags.isDisjoint(with: [.control, .command]) ? event.timestamp : nil
+            return false
+        }
+    }
+
+    private func isMenuShortcut(_ event: NSEvent) -> Bool {
+        guard let menu = (NSApp.delegate as? AppDelegate)?.terminalMenuShortcuts,
+              let key = ShortcutBinding.key(for: event) else { return false }
+        return menu.contains(key: key, mods: ShortcutModifiers(eventFlags: event.modifierFlags))
     }
 
     override func doCommand(by selector: Selector) {
