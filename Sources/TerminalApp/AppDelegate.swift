@@ -1,6 +1,6 @@
 import AppKit
-import Carbon
 import GhosttyKit
+import os
 import Sparkle
 import UserNotifications
 
@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: OnboardingWindowController?
 
     private var pendingWakeRecovery = false
+    private(set) var terminalMenuShortcuts: TerminalMenuShortcuts?
     private let conflictDetector = ShortcutConflictDetector()
     private var pendingConflictDiagnostics: [ShortcutConflict] = []
     private var didShowConflictDiagnostic = false
@@ -47,21 +48,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        DispatchQueue.global(qos: .utility).async { PIVListener.cleanStale() }
+        UserDefaults.standard.register(defaults: TerminalTextInput.defaults)
+        DispatchQueue.global(qos: .utility).async {
+            PIVListener.cleanStale()
+            SSHTemporaryFiles.cleanStale()
+        }
         NSApp.setActivationPolicy(.regular)
+        let hadStorageIssue = OSAllocatedUnfairLock(initialState: false)
+        let present: @Sendable (StorageIssue) -> Void = { issue in
+            DispatchQueue.main.async { RecoveryNotice.shared.show(issue) }
+        }
+        StorageIssue.present = { issue in
+            hadStorageIssue.withLock { $0 = true }
+            present(issue)
+        }
+        ConnectionStore.sharedSaveFailure = { path, backup in
+            let issue = StorageIssue(url: URL(fileURLWithPath: path), reason: .write, backup: backup)
+            DispatchQueue.main.async { RecoveryNotice.shared.show(issue, reopen: true) }
+        }
         NSApp.mainMenu = makeMainMenu()
         _ = SettingsStore.shared
         syncAppFocus()
         GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance)
         appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 if GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance) {
                     self?.refreshChrome()
                 }
             }
         }
         _ = WorkspaceStore.shared
-        ConnectionStore.onSharedSaveFailure = Self.showSaveFailure
+        StorageIssue.present = present
+        if let directory = PrivateStorage.supportDirectory() {
+            DispatchQueue.global(qos: .utility).async { PrivateStorage.cleanStaleTemps(in: directory) }
+        }
 
         NotificationCenter.default.addObserver(
             self,
@@ -76,8 +96,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        if !SettingsStore.shared.settings.hasCompletedOnboarding {
-            checkForUpdateThenOnboard()
+        if SettingsStore.shared.shouldOnboard(hadStorageIssue: hadStorageIssue.withLock { $0 }) {
+            showOnboarding { [weak self] in self?.openInitialWindows() }
+            #if !DEBUG
+            checkForTourUpdate()
+            #endif
         } else {
             openInitialWindows()
         }
@@ -96,10 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(keyboardLayoutChanged),
-            name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
-            suspensionBehavior: .deliverImmediately)
+        ShortcutLayout.observeInputSourceChanges()
         QuickTerminalHotKey.shared.start { [weak self] in self?.toggleQuickTerminal(nil) }
         NotificationCenter.default.addObserver(self, selector: #selector(quickTerminalChanged),
                                                name: SettingsStore.quickTerminalChanged, object: nil)
@@ -177,20 +197,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in self?.startUpdater() }
     }
 
-    private nonisolated static func showSaveFailure(path: String, backup: URL?) {
-        DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Gastty couldn’t write your saved connection changes."
-            alert.informativeText = "File: \(TerminalContent.pastePreview(path, limit: .max))"
-            if let backup { alert.informativeText += "\nBackup: \(TerminalContent.pastePreview(backup.path, limit: .max))" }
-            alert.informativeText += "\n\nGastty will retry on the next edit and when you quit. "
-                + "If saving still fails, you’ll lose unsaved changes when you quit."
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
-        }
-    }
-
     private var pendingSwitchFrames: [NSRect] = []
 
     @objc private func workspaceWillSwitch(_ note: Notification) {
@@ -257,13 +263,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         (quickTerminal?.window as? QuickTerminalPanel)?.toggle()
     }
 
-    @objc private func keyboardLayoutChanged() {
-        NotificationCenter.default.post(name: ShortcutRegistry.changedNotification, object: nil)
-    }
-
     @objc private func shortcutsDidChange(_ note: Notification) {
-        QuickTerminalHotKey.shared.refresh()
+        if note.object != nil { GhosttyRuntime.shared.keyboardLayoutChanged() }
         NSApp.mainMenu = makeMainMenu()
+        QuickTerminalHotKey.shared.refresh()
         palette?.refreshShortcuts()
     }
 
@@ -275,7 +278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshAfterActivation() {
         if pendingWakeRecovery {
             pendingWakeRecovery = false
+            quickTerminal?.syncDisplayWhenVisible()
+            controllers.forEach { $0.syncDisplayWhenVisible() }
             NSApp.mainMenu = makeMainMenu()
+            QuickTerminalHotKey.shared.refresh()
             conflictDetector.restartBehaviouralMonitoring()
             conflictDetector.suppressBehaviouralDetection(for: 8)
         }
@@ -294,7 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func flushPendingConflictsIfPossible() {
         guard !pendingConflictDiagnostics.isEmpty,
               !didShowConflictDiagnostic,
-              let window = NSApp.keyWindow ?? controllers.last?.window else {
+              let window = (NSApp.keyWindow?.windowController as? TerminalWindowController)?.window ?? controllers.last?.window else {
             return
         }
         let conflicts = pendingConflictDiagnostics
@@ -342,67 +348,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return lines.joined(separator: "\n\n") + "\n\nYou can also reassign these shortcuts under Gastty Settings → Keyboard."
     }
 
-    private func checkForUpdateThenOnboard() {
-        let proceedToOnboarding: () -> Void = { [weak self] in
-            guard let self else { return }
-            self.showOnboarding { [weak self] in
-                self?.openInitialWindows()
-            }
-        }
-
-        #if DEBUG
-        proceedToOnboarding()
-        #else
+    private func checkForTourUpdate() {
         let info = Bundle.main.infoDictionary
-        let currentVersion = (info?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
-        let feedURLString = (info?["SUFeedURL"] as? String) ?? ""
-
-        guard let feedURL = URL(string: feedURLString) else {
-            proceedToOnboarding()
-            return
-        }
-
-        OnboardingUpdateCheck.check(feedURL: feedURL, currentVersion: currentVersion) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .upToDate:
-                proceedToOnboarding()
-            case .updateAvailable(let latest):
-                self.presentPreOnboardingUpdateAlert(
-                    current: currentVersion,
-                    latest: latest,
-                    proceed: proceedToOnboarding
-                )
-            }
-        }
-        #endif
-    }
-
-    private func presentPreOnboardingUpdateAlert(
-        current: String,
-        latest: String,
-        proceed: @escaping () -> Void
-    ) {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "A newer version of Gastty is available"
-        alert.informativeText = """
-            You're running \(current). Version \(latest) is available with the latest features and fixes.
-
-            We recommend updating before setting things up, so your preferences carry forward into the current release.
-            """
-        alert.addButton(withTitle: "Update to \(latest)…")
-        alert.addButton(withTitle: "Continue with \(current)")
-
-        NSApp.activate(ignoringOtherApps: true)
-        let response = alert.runModal()
-
-        switch response {
-        case .alertFirstButtonReturn:
-            checkForUpdates(nil)
-            proceed()
-        default:
-            proceed()
+        guard let version = info?["CFBundleShortVersionString"] as? String,
+              let feed = info?["SUFeedURL"] as? String, let url = URL(string: feed) else { return }
+        OnboardingUpdateCheck.check(feedURL: url, currentVersion: version) { [weak self, weak onboardingWindow] result in
+            guard let self, let onboardingWindow, self.onboardingWindow === onboardingWindow,
+                  case .updateAvailable(let latest) = result else { return }
+            onboardingWindow.offerUpdate(to: latest, target: self, action: #selector(self.checkForUpdates(_:)))
         }
     }
 
@@ -520,6 +473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        settingsWindow?.flushBackdrop()
         PIVListener.shutdown()
         TunnelRegistry.shared.stopAll()
         QuickTerminalHotKey.shared.stop()
@@ -723,17 +677,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return menu.addItem(withTitle: id, action: action, keyEquivalent: "")
         }
         let binding = ShortcutRegistry.shared.binding(for: id)
-        let item = menu.addItem(withTitle: entry.menuTitle,
-                                action: action,
-                                keyEquivalent: binding.currentKey)
+        let item = menu.addItem(withTitle: entry.menuTitle, action: action, keyEquivalent: "")
         item.identifier = NSUserInterfaceItemIdentifier(id)
-        item.keyEquivalentModifierMask = binding.mods.eventFlags
+        binding.apply(to: item)
         item.target = entry.usesResponderChain ? nil : self
         return item
     }
 
     private func makeMainMenu() -> NSMenu {
-        let main = NSMenu()
+        let main = ShortcutMainMenu()
+        main.shortcutLayout = .current
 
         let appItem = NSMenuItem(); main.addItem(appItem)
         let appMenu = NSMenu(); appItem.submenu = appMenu
@@ -811,8 +764,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "toggleSidebar",
                         action: #selector(toggleConnectionsSidebar(_:)))
         viewMenu.addItem(.separator())
-        addRegistryItem(to: viewMenu, id: "zoomIn",
-                        action: #selector(SurfaceHostView.zoomIn(_:)))
+        let zoomIn = addRegistryItem(to: viewMenu, id: "zoomIn", action: #selector(SurfaceHostView.zoomIn(_:)))
+        ShortcutRegistry.shared.addZoomInAlternate(for: zoomIn)
         addRegistryItem(to: viewMenu, id: "zoomOut",
                         action: #selector(SurfaceHostView.zoomOut(_:)))
         addRegistryItem(to: viewMenu, id: "zoomReset",
@@ -864,6 +817,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         helpItem.submenu = help
         help.addItem(withTitle: "Show Welcome Tour…", action: #selector(showWelcomeTour(_:)), keyEquivalent: "").target = self
         NSApp.helpMenu = help
+        terminalMenuShortcuts = TerminalMenuShortcuts(menu: main)
         return main
     }
 }

@@ -35,7 +35,7 @@ final class SSHPowerTests: XCTestCase {
         XCTAssertThrowsError(try SFTPUpload.folder("/tmp/\0"))
     }
 
-    func testForwardArguments() throws {
+    @MainActor func testForwardArguments() throws {
         let rules = [
             PortForward(kind: .local, port: 8080, host: "db", destinationPort: 80),
             PortForward(kind: .remote, bind: "::1", port: 443, host: "2001:db8::1", destinationPort: 8443),
@@ -172,7 +172,9 @@ final class SFTPTests: XCTestCase {
         return upload
     }
 
-    private func requests() throws -> [Int] {
+    private func requests() throws -> [Int] { try Self.requests(in: directory) }
+
+    private static func requests(in directory: URL) throws -> [Int] {
         try String(contentsOf: directory.appendingPathComponent("requests"), encoding: .utf8)
             .split(separator: "\n").compactMap { Int($0) }
     }
@@ -247,11 +249,11 @@ final class SFTPTests: XCTestCase {
     func testCancelClosesRemoteHandleBeforeRemovingStagingFile() throws {
         let upload = try start(pause: true)
         let finished = expectation(description: "cancelled during OPEN")
-        DispatchQueue.global().async {
+        DispatchQueue.global().async { [directory] in
             let deadline = Date().addingTimeInterval(4)
-            while (try? self.requests().last) != 3 && Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
+            while (try? Self.requests(in: directory).last) != 3 && Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
             upload.cancel()
-            try? Data().write(to: self.directory.appendingPathComponent("cancelled"))
+            try? Data().write(to: directory.appendingPathComponent("cancelled"))
             finished.fulfill()
         }
         XCTAssertThrowsError(try upload.send([file], directory: "~", confirm: { _ in .replace }, progress: { _ in })) {

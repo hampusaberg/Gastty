@@ -2,6 +2,12 @@
 
 On first launch, Gastty shows an eight-step tour before opening or restoring your terminals. Use **Help → Show Welcome Tour…** to revisit it. Choosing the menu again brings the same tour forward. Reopening skips the first-launch update check and leaves your windows and shells running.
 
+Release builds check the update feed in the background after showing the tour. If a newer version is available, an **Update** button appears at the top. You can keep going or skip the tour while offline. After the tour closes, the usual Sparkle update checks take over. If macOS App Shortcuts remaps a Gastty command, the first terminal shows the conflict.
+
+## Background notifications
+
+Choose **Settings → Notifications → Enable Notifications…** to let macOS show alerts from background terminals and report commands that finish after at least five seconds while you’re away from the pane. Command completion requires shell integration. After allowing or declining, choose **Manage in System Settings…** to change the decision. Background tab indicators work even with notifications off.
+
 ## Try a layout
 
 Choose **Top tabs** for a compact strip or **Sidebar** for a vertical list. Select **Rich** to see a folder or saved SSH host under each title, or **Minimal** to fit more rows. Gastty starts with Top tabs and remembers Rich as the default sidebar style.

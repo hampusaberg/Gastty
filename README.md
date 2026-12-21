@@ -30,6 +30,18 @@ Requires **macOS 13 Ventura or later** on an **Apple Silicon Mac**. Gastty isn�
 
 **To uninstall**, quit Gastty and move it from Applications to the Trash. This leaves your [settings and workspaces](#configuration) in place.
 
+## Status
+
+The December 21 checks passed **418 XCTest cases** and **97 Docker SSH checks**. The Release app and askpass helper are arm64 only. Complete concurrency checking is enabled in Swift 5 language mode. See the [audit follow-up](docs/AUDIT.md) for pending live checks.
+
+The [welcome tour](docs/ONBOARDING.md) opens while Gastty checks for updates. Enable background alerts in **Settings → Notifications**. [Opacity and blur](docs/APPEARANCE.md) preview live and save on release or quit. Menu shortcuts follow your keyboard layout, including layouts that switch to QWERTY when you hold Command. [Quick Terminal](docs/COMMAND-PALETTE.md#quick-terminal) pauses its global shortcut if switching layouts causes a conflict.
+
+Terminal panes and the Quick Terminal use [macOS text input](docs/APPEARANCE.md#text-input-and-clipboard) for dead keys, input methods, Character Viewer and Dictation. Held letters repeat by default. Broadcast sends committed text to writable peers. Native confirmation sheets preview unsafe pastes and clipboard text requested by programs.
+
+Zoom In accepts **⌘+** and **⌘=** by default. On French AZERTY, Gastty recognizes [number-row shortcuts](docs/APPEARANCE.md#keyboard-layouts) with or without Shift across Gastty windows. Changing or clearing a menu shortcut frees the old combination for Ghostty bindings and terminal programs.
+
+If another copy of Gastty deletes your [open workspace](docs/LAYOUT.md#running-two-copies), Gastty keeps it, leaves your sessions running and saves your connection folder edits.
+
 ## Features
 
 ### Tabs, sidebars and workspaces
@@ -65,6 +77,7 @@ Press the shortcut again to hide the panel and keep the shell running. Drag eith
 Open **File → Connections…** to save hosts, identities and jump routes. Press **⌘K** for Quick Connect or **⌘S** to browse the connections sidebar.
 
 - **Older servers.** Automatic mode checks for `xterm-ghostty`, tries to install missing terminfo for the remote user and falls back to `xterm-256color`. Choose **Always use xterm-256color** to skip setup on restricted hosts. The account keeps its usual login shell.
+- **Credentials.** Save a login password in macOS Keychain and choose when to use it for a matching [SSH prompt](docs/SSH.md#credentials-and-prompts). Gastty checks the account and host separately for the jump host and destination. Saved logins without a security key use the `ssh` client on Gastty’s `PATH`.
 - **Reconnect.** After a dropped connection, copy any output you need from the pane. **⌘R** replaces it with a fresh session.
 - **SFTP.** Hold **Option** while dropping files onto a saved SSH pane. Review the destination before uploading.
 - **Port forwards.** Save local, remote or SOCKS forwards with a connection. Choose **Start Tunnel Only** in the sidebar to run them without opening a shell.
@@ -135,6 +148,10 @@ A theme in your Ghostty config overrides the theme picker. Gastty applies its fo
 
 Gastty stores `settings.json`, workspace data, connections and snippets in `~/Library/Application Support/com.hampusaberg.Gastty/`. It generates `theme.conf` and `runtime.conf` there from Settings. Saved passwords live in macOS Keychain. Snippets are plain text, so keep secrets out of them.
 
+### Your data
+
+If Gastty can’t read or save a file, or the file needs a newer version, **Gastty Data Recovery** shows the affected path and any backup. Gastty opens terminals even when settings need repair. Changes to affected data may last only until you quit. Choose **Reveal in Finder** and follow the [recovery steps](docs/LAYOUT.md#your-data). Gastty keeps five recent distinct recovery copies per file and a limited archive of older copies. Make a separate backup before attempting repairs.
+
 ## Build from source
 
 On an Apple Silicon Mac, install Xcode with the Metal toolchain and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The installer below downloads and verifies Zig 0.17.0 in a private tool directory.
@@ -144,9 +161,9 @@ git clone --recursive https://github.com/hampusaberg/Gastty.git
 cd Gastty
 zig_dir=$(./scripts/install-zig.sh)
 PATH="$zig_dir:$PATH" ./scripts/build-libghostty.sh
-xcodegen
+xcodegen generate -q
 xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
-  -derivedDataPath build/ -destination 'platform=macOS' build
+  -derivedDataPath build/ -destination 'platform=macOS' CODE_SIGN_IDENTITY=- build
 open build/Build/Products/Debug/Gastty.app
 ```
 

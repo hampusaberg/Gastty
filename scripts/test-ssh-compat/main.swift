@@ -1,5 +1,9 @@
 import Foundation
 
+struct KeyDevice {
+    let slots: [(unknown: Bool, id: String, key: SSHPublicKey?)]
+}
+
 struct ConnectionStore {
     static let shared = ConnectionStore()
     func connection(id: UUID) -> SavedConnection? { nil }

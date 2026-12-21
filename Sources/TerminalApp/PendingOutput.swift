@@ -34,7 +34,7 @@ final class PendingOutput: Sendable {
 
     private let pending = OSAllocatedUnfairLock<Batch?>(initialState: nil)
 
-    func enqueue(for host: SurfaceHostView, _ update: (inout Batch) -> Void) {
+    func enqueue(for host: SurfaceHostView, _ update: @Sendable (inout Batch) -> Void) {
         let schedule = pending.withLock { batch in
             let first = batch == nil
             var next = batch ?? Batch()

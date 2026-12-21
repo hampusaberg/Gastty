@@ -393,10 +393,10 @@ struct Smoke {
             restoreTerminalFocus()
             precondition(delegate.palette == nil && delegate.quickTerminal == nil)
             let command = menu.first { $0.title == "Command Palette…" }!
-            precondition(command.keyEquivalent == "p" && command.keyEquivalentModifierMask.contains([.command, .shift]))
+            precondition(command.keyEquivalent == "P" && command.keyEquivalentModifierMask.contains([.command, .shift]))
             let initialItems = PaletteSources.items(for: host, windows: [wc])
             precondition(!initialItems.contains { $0.id == "command:commandPalette" })
-            precondition(initialItems.contains { $0.id == "command:toggleTabLayout" && $0.shortcut == "⌥⌘S" })
+            precondition(initialItems.contains { $0.id == "command:toggleTabLayout" && $0.shortcut.displayString == "⌥⌘S" })
             precondition(initialItems.contains { $0.id == "command:focusTabs" })
             precondition(!initialItems.contains { $0.id == "command:tabContextMenu" })
             precondition(ShortcutConflictDetector.canDispatch("commandPalette"))
@@ -881,6 +881,7 @@ struct Smoke {
         let blocker = NSWindow()
         window.beginSheet(blocker)
         let queued = AskpassSession(target: "queued", accounts: [:], window: window)!
+        queued.processID = { getpid() }
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: queued.environment["SSH_ASKPASS"]!)
         helper.arguments = [prompt]
@@ -907,7 +908,7 @@ struct Smoke {
         exec /bin/sleep 10
         """
         let command = "env /bin/bash -c " + KeyTools.quote(script)
-        precondition(!command.contains(prompts.environment["GASTTY_PROMPT_KEY"]!))
+        precondition(prompts.environment["GASTTY_PROMPT_KEY"] == nil)
         let promptTab = wc.addNewSession(title: "Fixture", command: command, prompts: prompts)
         let promptDeadline = Date().addingTimeInterval(5)
         while window.attachedSheet == nil && Date() < promptDeadline {

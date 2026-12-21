@@ -28,7 +28,7 @@ final class ShortcutConflictDetector {
         self.registry = registry
     }
 
-    deinit {
+    isolated deinit {
         if let monitor { NSEvent.removeMonitor(monitor) }
     }
 
@@ -81,7 +81,8 @@ final class ShortcutConflictDetector {
             suppressedUntil = nil
         }
         guard event.modifierFlags.contains(.command), NSApp.isActive else { return }
-        guard let chars = ShortcutBinding.key(for: event), !chars.isEmpty else { return }
+        guard (NSApp.mainMenu as? ShortcutMainMenu)?.fallbackDigit(for: event) == nil,
+              let chars = ShortcutBinding.key(for: event), !chars.isEmpty else { return }
 
         let pressed = ShortcutBinding(
             key: chars,
@@ -90,7 +91,7 @@ final class ShortcutConflictDetector {
         )
 
         guard let match = registry.entries.first(where: {
-            !$0.usesResponderChain && $0.id != "quickTerminal" && registry.binding(for: $0.id) == pressed
+            !$0.usesResponderChain && $0.id != "quickTerminal" && registry.binding(for: $0.id).matches(pressed)
         }), Self.canDispatch(match.id) else { return }
 
         let now = Date()

@@ -5,6 +5,11 @@ import QuartzCore
 final class SurfaceHostView: NSView, SecureInputHost {
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
+    private var geometry = SurfaceGeometry()
+    weak var clipboardDecision: ClipboardDecision?
+    var textInput = TerminalTextInput()
+    var keyBindings = TerminalKeyBindings()
+    var lastKeyEquivalent: TimeInterval?
     private(set) var presentation: SurfacePresentation?
     var defersPresentation = false
     var requestsSecureInput = false {
@@ -18,6 +23,9 @@ final class SurfaceHostView: NSView, SecureInputHost {
     func prepareForClose() {
         guard !closing else { return }
         closing = true
+        prompts?.close()
+        clipboardDecision?.cancel()
+        discardComposition()
         stopSigning()
         outputPicker = nil
         progressBar?.stop()
@@ -31,6 +39,10 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var inputMode = PaneInputMode.writable {
         didSet {
             guard inputMode != oldValue else { return }
+            if inputMode != .writable {
+                clipboardDecision?.cancel()
+                discardComposition()
+            }
             session?.broadcasting = false
             refreshIndicators()
         }
@@ -83,7 +95,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     weak var session: Session?
 
     let initialCommand: String?
-    weak var prompts: AskpassSession?
+    let prompts: AskpassSession?
     let connectionID: UUID?
     let launch: SSHLaunch?
     weak var touchOverlay: NSView?
@@ -126,6 +138,10 @@ final class SurfaceHostView: NSView, SecureInputHost {
                                                             .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
                                        owner: self, userInfo: nil))
         registerForDraggedTypes([.fileURL])
+        prompts?.processID = { [weak self] in
+            guard let surface = self?.surface else { return 0 }
+            return pid_t(exactly: ghostty_surface_foreground_pid(surface)) ?? 0
+        }
         prompts?.touchPrompt = launch?.touch
         launch?.touch.onChange = { [weak self] in self?.showTouchPrompt($0) }
         if restoredID != nil { showDisconnected(status: nil) }
@@ -133,7 +149,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    deinit {
+    isolated deinit {
         if let upload { DispatchQueue.main.async { upload.cancel() } }
         DispatchQueue.main.async { SecureKeyboard.shared.update() }
         if let prompts { DispatchQueue.main.async { prompts.close() } }
@@ -156,6 +172,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { clipboardDecision?.cancel() }
         if let window {
             launch?.touch.window = window
             if surface == nil && !disconnected { createSurface(in: window) }
@@ -244,26 +261,21 @@ final class SurfaceHostView: NSView, SecureInputHost {
     private func applyScaleAndSize() {
         guard let surface, let window else { return }
         let scale = window.backingScaleFactor
-
-        if layer?.contentsScale != scale {
+        let changes = geometry.update(scale: scale, pixels: convertToBacking(bounds.size))
+        if let layer, layer.contentsScale != scale {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer?.contentsScale = scale
+            layer.contentsScale = scale
             CATransaction.commit()
         }
-
-        let fb = convertToBacking(frame)
-        let xScale = frame.size.width > 0 ? fb.size.width / frame.size.width : scale
-        let yScale = frame.size.height > 0 ? fb.size.height / frame.size.height : scale
-        ghostty_surface_set_content_scale(surface, xScale, yScale)
-
-        let pxSize = convertToBacking(bounds.size)
+        if changes.scaleChanged {
+            ghostty_surface_set_content_scale(surface, scale, scale)
+        }
+        guard changes.sizeChanged else { return }
         #if DEBUG
         sizeCalls += 1
         #endif
-        ghostty_surface_set_size(surface,
-                                 UInt32(max(1, pxSize.width)),
-                                 UInt32(max(1, pxSize.height)))
+        ghostty_surface_set_size(surface, geometry.width, geometry.height)
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -276,6 +288,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
 
     override func resignFirstResponder() -> Bool {
+        discardComposition()
         syncPresentation(isFirstResponder: false)
         return super.resignFirstResponder()
     }
@@ -313,7 +326,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
             }
         }
         if text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) != nil {
-            GhosttyRuntime.confirmClipboard(on: self, operation: .paste, pasteText: text,
+            GhosttyRuntime.confirmClipboard(on: self, operation: .paste, text: text,
                                             recipientCount: peers.count + 1) { if $0 { send() } }
         } else {
             send()

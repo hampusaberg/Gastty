@@ -80,41 +80,54 @@ struct AppSettings: Codable, Equatable {
     }
 
     init() {}
+
     init(from decoder: Decoder) throws {
+        try self.init(from: decoder, invalidField: {})
+    }
+
+    init(from decoder: Decoder, invalidField: () -> Void) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
-        quickTerminalEnabled = (try? container.decode(Bool.self, forKey: .quickTerminalEnabled)) ?? quickTerminalEnabled
-        quickTerminalAutoHide = (try? container.decode(Bool.self, forKey: .quickTerminalAutoHide)) ?? quickTerminalAutoHide
-        let height = (try? container.decode(Int.self, forKey: .quickTerminalHeight)) ?? quickTerminalHeight
+        func value<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? {
+            do {
+                return try container.decodeIfPresent(type, forKey: key)
+            } catch {
+                invalidField()
+                return nil
+            }
+        }
+        quickTerminalEnabled = value(Bool.self, .quickTerminalEnabled) ?? quickTerminalEnabled
+        quickTerminalAutoHide = value(Bool.self, .quickTerminalAutoHide) ?? quickTerminalAutoHide
+        let height = value(Int.self, .quickTerminalHeight) ?? quickTerminalHeight
         quickTerminalHeight = QuickTerminalGeometry.clamp(height, to: QuickTerminalGeometry.heightLimits)
-        let width = (try? container.decode(Int.self, forKey: .quickTerminalWidth)) ?? quickTerminalWidth
+        let width = value(Int.self, .quickTerminalWidth) ?? quickTerminalWidth
         quickTerminalWidth = QuickTerminalGeometry.clamp(width, to: QuickTerminalGeometry.widthLimits)
-        fontFamily = (try? container.decode(String.self, forKey: .fontFamily)) ?? fontFamily
-        let size = (try? container.decode(Double.self, forKey: .fontSize)) ?? fontSize
+        fontFamily = value(String.self, .fontFamily) ?? fontFamily
+        let size = value(Double.self, .fontSize) ?? fontSize
         fontSize = Self.snappedFontSize(size)
-        fontThicken = (try? container.decode(Bool.self, forKey: .fontThicken)) ?? fontThicken
-        cursorStyle = (try? container.decode(CursorStyle.self, forKey: .cursorStyle)) ?? cursorStyle
-        theme = (try? container.decode(String.self, forKey: .theme)) ?? theme
-        matchesSystemAppearance = (try? container.decode(Bool.self, forKey: .matchesSystemAppearance)) ?? matchesSystemAppearance
-        lightTheme = (try? container.decode(String.self, forKey: .lightTheme)) ?? lightTheme
-        darkTheme = (try? container.decode(String.self, forKey: .darkTheme)) ?? darkTheme
-        ligatures = (try? container.decode(Bool.self, forKey: .ligatures)) ?? ligatures
-        agentIcons = (try? container.decode(Bool.self, forKey: .agentIcons)) ?? agentIcons
-        tabLayout = (try? container.decode(LayoutPreference.self, forKey: .tabLayout)) ?? tabLayout
-        sidebarRowDensity = (try? container.decode(SidebarRowDensity.self, forKey: .sidebarRowDensity)) ?? sidebarRowDensity
-        if let opacity = try? container.decode(Double.self, forKey: .windowOpacity) {
+        fontThicken = value(Bool.self, .fontThicken) ?? fontThicken
+        cursorStyle = value(CursorStyle.self, .cursorStyle) ?? cursorStyle
+        theme = value(String.self, .theme) ?? theme
+        matchesSystemAppearance = value(Bool.self, .matchesSystemAppearance) ?? matchesSystemAppearance
+        lightTheme = value(String.self, .lightTheme) ?? lightTheme
+        darkTheme = value(String.self, .darkTheme) ?? darkTheme
+        ligatures = value(Bool.self, .ligatures) ?? ligatures
+        agentIcons = value(Bool.self, .agentIcons) ?? agentIcons
+        tabLayout = value(LayoutPreference.self, .tabLayout) ?? tabLayout
+        sidebarRowDensity = value(SidebarRowDensity.self, .sidebarRowDensity) ?? sidebarRowDensity
+        if let opacity = value(Double.self, .windowOpacity) {
             windowOpacity = Self.snappedOpacity(opacity)
         } else if let opacity = try? legacy.decode(Double.self, forKey: .backgroundOpacity) {
             windowOpacity = Self.migratedOpacity(legacy: opacity)
         }
-        if let radius = try? container.decode(Int.self, forKey: .backgroundBlurRadius) {
+        if let radius = value(Int.self, .backgroundBlurRadius) {
             backgroundBlurRadius = Self.clampedBlurRadius(radius)
         } else if let blur = try? legacy.decode(Bool.self, forKey: .backgroundBlur) {
             backgroundBlurRadius = blur ? Self.translucentBlurRadius : 0
         } else if let level = try? legacy.decode(String.self, forKey: .blurLevel) {
             backgroundBlurRadius = ["light": 10, "medium": 20, "strong": 40][level] ?? 0
         }
-        hasCompletedOnboarding = (try? container.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? hasCompletedOnboarding
+        hasCompletedOnboarding = value(Bool.self, .hasCompletedOnboarding) ?? hasCompletedOnboarding
     }
 
     private func isSingleLine(_ value: String) -> Bool {

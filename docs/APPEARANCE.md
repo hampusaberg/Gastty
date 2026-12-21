@@ -15,6 +15,14 @@ If the pickers seem to have no effect, check your user files for a theme or expl
 
 **Gastty → Open Ghostty Config…** uses libghostty’s standard editor path selection. This can choose an existing Application Support file ahead of an XDG file and can create an empty file when none exists. **Reload Config** (⇧⌘,) reads changes into open terminals. Keyboard shortcuts for these commands and both input controls can be assigned under **Settings → Keyboard**.
 
+**Opacity** and **Blur** preview changes in visible terminals while you drag. Gastty saves both values together on release or when you quit during a drag. Arrow keys apply each step immediately. The welcome tour keeps a separate draft until you finish.
+
+## Keyboard layouts
+
+Menu shortcuts use the active layout. Press ⌘, for **Settings** and add Shift on the same key for **Reload Config**. On Dvorak – QWERTY ⌘ and Russian layouts, use the QWERTY comma key because holding Command switches the layout. Gastty uses that same layout when you record shortcuts with Option or Control alongside Shift and Command. The menu may show the shifted character, such as a semicolon on Swedish or German keyboards or a question mark on French AZERTY. Include Shift when the layout needs it to type a symbol such as the equals sign in **Equalize Splits** (⌃⌘=). [Quick Terminal](COMMAND-PALETTE.md#quick-terminal) follows a physical key.
+
+On French AZERTY, Gastty treats the number row as digits for Command shortcuts. For example, ⌘& and ⇧⌘& both match **Show Tab 1**. The same applies to keys with accented letters, so ⌘é matches **Show Tab 2** and ⌘à matches **Actual Size**. This works from the sidebar, Settings, Connections and Quick Terminal wherever the menu command is available. If another menu command already matches the unshifted symbol, it takes priority. Settings checks both forms for conflicts and keeps the digit when you switch layouts.
+
 ## Tab position and rows
 
 Choose **Top** or **Sidebar** in **Settings → Appearance**. Use **View → Use Tab Sidebar** (⌥⌘S) to switch live. **Sidebar rows** controls whether the selected pane’s directory or SSH host appears under each title. See [Tab layouts](LAYOUT.md) for compact tabs, narrow windows and the conditional terminal header.
@@ -36,6 +44,34 @@ A shell with title updates disabled may require refocusing the pane. Wrappers, p
 **Gastty → Secure Keyboard Entry** requests macOS secure event input while the app is active. A shield beside the new-tab button indicates that Gastty holds it. Its tooltip distinguishes manual protection from a password prompt. A focused terminal can also request protection when libghostty detects password entry. The menu shows a dash for automatic protection alone. Moving focus away ends that pane’s request. Manual protection stays selected across app switches. Gastty releases its request when inactive or quitting. Password detection depends on terminal modes and can miss prompts, including remote ones. Use the manual toggle when needed. Set `macos-auto-secure-input = false` in Ghostty config to opt out of automatic requests.
 
 **View → Read-Only Pane** toggles Ghostty’s PTY write lock for the focused pane. A padlock follows the selected pane in each tab. Output, selection and copying remain available. The lock prevents accidental input, including paste. It leaves existing processes and other panes running. Lock state and command status belong to the live shell and reset on relaunch.
+
+## Text input and clipboard
+
+Choose a macOS input source in the menu bar and type in a terminal pane or the Quick Terminal. Marked text appears at the cursor while you choose a candidate. In [Broadcast Input](SSH.md#broadcast), only the focused pane shows composition. Accepting a candidate sends the finished text to each writable pane. Cancel composition before moving to another pane if you want to discard it.
+
+Use **⌃⌘Space** for Character Viewer or the Dictation shortcut set in **System Settings → Keyboard**. Switching input sources with **⌃Space** should leave the command line unchanged.
+
+Holding a letter repeats it by default, so holding `l` in Vim normal mode moves the cursor to the right. Use a dead key to type an accent. For example, on the ABC layout press **⌥E** followed by **E** to type `é`.
+
+To use the macOS press-and-hold accent picker in Gastty, quit the app, run the following command and reopen Gastty.
+
+```sh
+defaults write com.hampusaberg.Gastty ApplePressAndHoldEnabled -bool true
+```
+
+With the picker enabled, some letters stop repeating. Gastty sends the held letter immediately. If you choose an accent, Gastty inserts it after that letter without sending Backspace, so you may see `eé`. To restore the default, quit Gastty, run `defaults delete com.hampusaberg.Gastty ApplePressAndHoldEnabled` and reopen it.
+
+If Option produces terminal escape sequences when you want a dead key, set `macos-option-as-alt = false` in Ghostty config. Use `left` or `right` to reserve one Option key for terminal Alt and keep the other for typing. Use `true` for Alt on both sides. Reload with **⇧⌘,**.
+
+**View → Zoom In** accepts both **⌘+** and **⌘=** by default. On a US keyboard you can press the equals key with or without Shift. On a Swedish keyboard use **⌘+** or **⇧⌘0**. Changing or clearing Zoom In removes the extra **⌘=** shortcut. Assigning **⌘=** to another command gives it priority.
+
+Use **Settings → Keyboard** to change or remove Gastty shortcuts. The old combination becomes available to Ghostty bindings and terminal programs. For example, clearing **Close** frees **⌘W** for a custom binding, and clearing **Show Tab Context Menu** lets Vim or tmux receive **⇧F10**. Disabled commands such as **Paste** in a read-only pane stay disabled when invoked from the keyboard.
+
+While a Ghostty key table is active, **⌘Q** still quits and **⌘1** through **⌘9** still select tabs unless your Ghostty configuration binds those keys. An explicit binding in the active table takes priority over the menu.
+
+**⌘V** asks before an unsafe paste when `clipboard-paste-protection = true` (the default). Programs using bracketed paste can receive ordinary multiline text without a prompt. Set `clipboard-paste-bracketed-safe = false` to check those pastes too. Broadcast separately confirms pastes containing line breaks or control characters for all recipients. **Cancel** or Escape sends nothing.
+
+A program running locally or over SSH can use OSC 52 to request clipboard access. Gastty defaults to `clipboard-read = deny` and `clipboard-write = allow`. Each setting accepts `ask`, `allow` or `deny`. Choose `ask` to review each request in the focused pane. A read request shows a preview of the text the program will receive. Control characters appear as escapes and an ellipsis marks a shortened preview. **Allow** shares the full text for that request only. Read-only panes deny read requests that need approval without opening a sheet. Requests that need approval are denied if the pane is in the background or another sheet is open. Changing the clipboard while a sheet is open leaves the original request unchanged.
 
 ## Verification
 

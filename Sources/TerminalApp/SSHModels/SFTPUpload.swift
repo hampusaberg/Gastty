@@ -2,6 +2,7 @@ import Foundation
 
 final class SFTPUpload: @unchecked Sendable {
     private let service: SSHService
+    var processID: pid_t { service.processID }
     private let input = Pipe()
     private let output = Pipe()
     private var sequence: UInt32 = 0

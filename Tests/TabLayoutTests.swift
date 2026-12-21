@@ -262,7 +262,7 @@ extension TabLayoutTests {
         XCTAssertFalse(title.isAccessibilityElement())
     }
 
-    func testTabContextMenuUsesRebindableFunctionKey() {
+    @MainActor func testTabContextMenuUsesRebindableFunctionKey() {
         let registry = ShortcutRegistry(overrides: [:])
         let shortcut = registry.binding(for: "tabContextMenu")
         XCTAssertEqual(shortcut.displayString, "⇧F10")
@@ -275,5 +275,32 @@ extension TabLayoutTests {
         let state = TerminalHeaderState(zoomed: true, disconnected: true, exitStatus: 255)
         XCTAssertEqual(state.title, "Disconnected (exit 255)  ·  Zoomed")
         XCTAssertEqual(TerminalHeaderState(disconnected: true).title, "Disconnected")
+    }
+}
+
+extension TabLayoutTests {
+    func testBackdropDragFlushesLatestValueOnlyOnceEvenOnQuit() {
+        let store = SettingsStore(inMemory: AppSettings())
+        let edits = BackdropEdits()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(recordChange(_:)), name: SettingsStore.changedNotification, object: store)
+        defer { center.removeObserver(self, name: nil, object: store) }
+        XCTAssertTrue(edits.stage(opacity: 0.85, blur: 1))
+        XCTAssertFalse(edits.stage(opacity: 0.8499, blur: 1))
+        for radius in 2...30 { XCTAssertTrue(edits.stage(opacity: 0.85, blur: radius)) }
+        XCTAssertTrue(layoutFlags.isEmpty)
+        XCTAssertEqual(store.settings, AppSettings())
+        store.update { $0.quickTerminalHeight = 65 }
+        edits.flush(to: store)
+        XCTAssertNil(edits.pending)
+        XCTAssertEqual(store.settings.quickTerminalHeight, 65)
+        XCTAssertEqual(store.settings.windowOpacity, 0.85)
+        XCTAssertEqual(store.settings.backgroundBlurRadius, 30)
+        edits.flush(to: store)
+        XCTAssertEqual(layoutFlags, [false])
+        XCTAssertTrue(edits.stage(opacity: 0.5, blur: 30))
+        XCTAssertTrue(edits.stage(opacity: 0.85, blur: 30))
+        edits.flush(to: store)
+        XCTAssertEqual(layoutFlags, [false])
     }
 }

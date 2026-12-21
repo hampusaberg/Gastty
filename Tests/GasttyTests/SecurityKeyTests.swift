@@ -138,20 +138,23 @@ final class SecurityKeyTests: XCTestCase {
     }
 
     func testLateSignatureAfterCancellationNeverWritesCertificate() async throws {
-        let suite = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
         let card = FakeCard()
         card.cancelDuringSignature = true
         device.managementKeyState = .protected
         let request = PIVRequest(type: .ecc, provider: .yubico)
-        let task = Task {
-            try await self.device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+        let task = Task { [device] in
+            let suite = UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            do {
+                try await device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+                XCTFail()
+            } catch is CancellationError {}
+            XCTAssertEqual(card.log, ["inspect 154", "read", "create 154 P-256", "sign 154"])
+            XCTAssertTrue(device.isPending(card.slot, defaults: defaults))
+            XCTAssertNil(card.slot.certificate)
         }
-        do { try await task.value; XCTFail() } catch is CancellationError {}
-        XCTAssertEqual(card.log, ["inspect 154", "read", "create 154 P-256", "sign 154"])
-        XCTAssertTrue(device.isPending(card.slot, defaults: defaults))
-        XCTAssertNil(card.slot.certificate)
+        try await task.value
     }
 
     func testNoOverwriteAndResume() async throws {
@@ -236,7 +239,7 @@ final class SecurityKeyTests: XCTestCase {
         }
     }
 
-    func testSessionAndPasswordIsolation() throws {
+    @MainActor func testSessionAndPasswordIsolation() throws {
         let publicKey = SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)!))!
         let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("demo.pub"), key: publicKey)
         var target = SavedConnection(name: "", host: "alias", user: "me")
@@ -275,6 +278,17 @@ final class SecurityKeyTests: XCTestCase {
         XCTAssertEqual(result.status, 7)
         XCTAssertEqual(result.output, input)
         XCTAssertEqual(result.error, "err")
+    }
+
+    @MainActor func testRunnerPreservesMalformedOutputAndReportsCompleteLinesOnMain() async throws {
+        var lines = ""
+        let runner = KeyCommandRunner(onErrorLines: { text in
+            XCTAssertTrue(Thread.isMainThread)
+            lines += text
+        })
+        let result = try await runner.run("/bin/sh", ["-c", #"printf 'a\377b\npartial' >&2"#])
+        XCTAssertEqual(lines, "a\u{FFFD}b\n")
+        XCTAssertEqual(result.error, lines + "partial")
     }
 
     func testRunnerEnforcesOutputLimit() async throws {
@@ -603,7 +617,7 @@ extension SecurityKeyTests {
         var events = [String?]()
         prompt.onChange = { events.append($0) }
         do {
-            _ = try await PIVPolicy().signing(on: device.model, prompt: prompt) {
+            _ = try await PIVPolicy().signing(on: device.model, prompt: prompt) { @Sendable in
                 throw KeyFailure("Interrupted")
             }
             XCTFail()
@@ -787,7 +801,7 @@ extension SecurityKeyTests {
         XCTAssertNil(KeyInstaller.paneFailure("sign_and_send_pubkey: signing failed for sk-ssh-ed25519", usesPIV: true))
     }
 
-    func testInstallerIdentifiesPIVBootstrapAndJump() throws {
+    @MainActor func testInstallerIdentifiesPIVBootstrapAndJump() throws {
         let key = try XCTUnwrap(SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)))
         let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9a-example.pub"), key: key)
         var host = SavedConnection(name: "", host: "destination", user: "me")
@@ -911,7 +925,7 @@ extension SecurityKeyTests {
 }
 
 extension SecurityKeyTests {
-    func testInstallerUsesOrdinaryLoginForRemovedDestinationKey() throws {
+    @MainActor func testInstallerUsesOrdinaryLoginForRemovedDestinationKey() throws {
         var host = SavedConnection(name: "", host: "destination", user: "me", identityFile: "/keys/ordinary", credentialID: UUID())
         host.securityKeyID = "PIV-9c-removed.pub"
         let target = try InstallTarget(connection: host, jump: nil, identities: [], account: { _ in "me" })
@@ -927,7 +941,7 @@ extension SecurityKeyTests {
         XCTAssertEqual(host.securityKeyID, "PIV-9c-removed.pub")
     }
 
-    func testInstallerStopsForMissingProviderOrHandle() throws {
+    @MainActor func testInstallerStopsForMissingProviderOrHandle() throws {
         let key = try XCTUnwrap(SSHPublicKey(.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)))
         let identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("YKCS11-9c-example.pub"), key: key)
         var host = SavedConnection(name: "", host: "destination", user: "me", securityKeyID: identity.id)
@@ -944,7 +958,7 @@ extension SecurityKeyTests {
         }
     }
 
-    func testInstallerStopsForRemovedJumpKey() {
+    @MainActor func testInstallerStopsForRemovedJumpKey() {
         let hop = SavedConnection(name: "", host: "jump", user: "me", securityKeyID: "PIV-9c-removed.pub")
         let host = SavedConnection(name: "", host: "destination", user: "me", jumphostConnectionID: hop.id)
         XCTAssertThrowsError(try InstallTarget(connection: host, jump: hop, identities: [])) {
@@ -1079,7 +1093,7 @@ extension SecurityKeyTests {
         XCTAssertEqual(store.allConnections, [host])
     }
 
-    func testConnectionUpdateRejectsChangedLoginOrJump() throws {
+    @MainActor func testConnectionUpdateRejectsChangedLoginOrJump() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let workspace = UUID()

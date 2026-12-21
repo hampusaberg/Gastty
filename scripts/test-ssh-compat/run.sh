@@ -25,7 +25,7 @@ mkdir "$TEST_HOME/.ssh"
 ln -s "$RESOURCES/terminfo" "$TEST_HOME/terminfo"
 ssh-keygen -q -t ed25519 -N '' -f "$TEST_HOME/test user's key"
 cp "$RESOURCES/gastty-ssh" "$TEST_HOME/"
-swiftc ../../Sources/TerminalApp/SSHModels/{DropPaths,PortForward,SFTPUpload,SSHService}.swift ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift \
+swiftc -strict-concurrency=complete ../../Sources/TerminalApp/SSHModels/{DropPaths,PortForward,SFTPUpload,SSHService}.swift ../../Sources/TerminalApp/SavedConnections/SavedConnection.swift \
     ../../Sources/TerminalApp/Persistence/PrivateStorage.swift \
     ../../Sources/TerminalApp/SecurityKeys/{SSHKey,KeyInstaller,KeyCommandRunner}.swift main.swift -o "$TEST_HOME/saved"
 # Isolate the user's SSH config and log setup attempts separately from logins.
@@ -76,7 +76,7 @@ chmod +x "$TEST_HOME/jump-ssh"
 for policy in no accept-new yes; do
     expected=ask
     if [[ $policy == yes ]]; then expected=yes; fi
-    forwarded=$(POLICY="$policy" GASTTY_PROMPT_PORT=fixture GASTTY_PROMPT_KEY=fixture SSH_ASKPASS=/usr/bin/false \
+    forwarded=$(POLICY="$policy" GASTTY_PROMPT_PORT=fixture SSH_ASKPASS=/usr/bin/false \
         /bin/bash "$RESOURCES/gastty-ssh" jump "$TEST_HOME/jump-ssh" -W '[target]:22' -- tester@gate)
     [[ $forwarded == "-o StrictHostKeyChecking=$expected -W [target]:22 -- tester@gate" ]]
 done
@@ -299,7 +299,7 @@ native_login() {
         ssh-keygen -lf - | awk '{print $2}' > "$TEST_HOME/expected-fingerprint"
     : > "$TEST_HOME/prompts"
     : > "$TEST_HOME/completions"
-    GASTTY_PROMPT_PORT=fixture GASTTY_PROMPT_KEY=fixture SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$TEST_HOME/askpass" \
+    GASTTY_PROMPT_PORT=fixture SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$TEST_HOME/askpass" \
         login "$1" provider "$2" "$3"
 }
 native_login password xterm-ghostty 1
@@ -336,5 +336,5 @@ for entry in "$cache"/*; do
     [[ -f $entry && $(stat -f '%Lp' "$entry") == 600 ]]
     grep -Eq '^xterm-(ghostty|256color) [0-9]+$' "$entry"
 done
-[[ -z $(find "$cache" -name '.entry.*' -print -quit) ]]
+[[ -z $(find "$cache" -name '.entry-*' -print -quit) ]]
 echo "PASS private SSH cache and temporary file cleanup"

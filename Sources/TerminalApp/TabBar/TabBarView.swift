@@ -387,7 +387,7 @@ final class TabBarView: NSView {
         items[session.id]?.refreshSubtitle()
     }
 
-    private final class DragSession {
+    @MainActor private final class DragSession {
         let item: TabItemView
         let source: Int
         var target: Int
@@ -485,7 +485,7 @@ final class TabBarView: NSView {
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
             drag.item.animator().frame = target
         }, completionHandler: { [weak self] in
-            DispatchQueue.main.async { self?.finishDrag(drag) }
+            DispatchQueue.main.async { [weak self] in self?.finishDrag(drag) }
         })
     }
 

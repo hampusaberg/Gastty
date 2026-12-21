@@ -23,6 +23,8 @@ Gastty checks menu availability again after restoring pane focus. **Change Theme
 
 With Gastty running, press **Control + backtick** from any app. On a US keyboard, backtick is the key left of **1**. On many European ISO keyboards, including Swedish, use **Control + <** with the key next to left Shift. **Settings → Keyboard → Quick Terminal** shows the symbol for your current layout. The shortcut stays on the same physical key when you switch layouts.
 
+When you switch input sources, Gastty checks the global shortcut against menu commands, including fixed shortcuts such as ⌘Q. If the keys collide, Gastty suspends the global shortcut and names the conflicting command in **Settings → Keyboard → Quick Terminal**. Switch back to restore the shortcut or record a different one.
+
 You can also choose **View → Toggle Quick Terminal**. The panel opens under the pointer’s display menu bar, joins Spaces and supports tabs, splits, Find and the command palette. It follows the [tab layout](LAYOUT.md) preference, temporarily using compact top tabs when less than 280 points remain above the resize grip.
 
 Quick Terminal uses AppKit’s nonactivating panel style for the initial slide. It positions the panel on the current Space and focuses the terminal before activating Gastty. This order helps keep regular windows in place. macOS may still switch Spaces when activating Gastty over a full-screen app.

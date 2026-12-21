@@ -1,6 +1,6 @@
 import AppKit
 
-struct ShortcutModifiers: OptionSet, Codable, Hashable {
+struct ShortcutModifiers: OptionSet, Codable, Hashable, Sendable {
     let rawValue: Int
 
     static let command = ShortcutModifiers(rawValue: 1 << 0)
@@ -13,8 +13,8 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable {
     init(eventFlags: NSEvent.ModifierFlags) {
         var s = ShortcutModifiers()
         if eventFlags.contains(.command) { s.insert(.command) }
-        if eventFlags.contains(.shift)   { s.insert(.shift) }
-        if eventFlags.contains(.option)  { s.insert(.option) }
+        if eventFlags.contains(.shift) { s.insert(.shift) }
+        if eventFlags.contains(.option) { s.insert(.option) }
         if eventFlags.contains(.control) { s.insert(.control) }
         self = s
     }
@@ -22,8 +22,8 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable {
     var eventFlags: NSEvent.ModifierFlags {
         var f: NSEvent.ModifierFlags = []
         if contains(.command) { f.insert(.command) }
-        if contains(.shift)   { f.insert(.shift) }
-        if contains(.option)  { f.insert(.option) }
+        if contains(.shift) { f.insert(.shift) }
+        if contains(.option) { f.insert(.option) }
         if contains(.control) { f.insert(.control) }
         return f
     }
@@ -31,28 +31,95 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable {
     var displayString: String {
         var s = ""
         if contains(.control) { s += "⌃" }
-        if contains(.option)  { s += "⌥" }
-        if contains(.shift)   { s += "⇧" }
+        if contains(.option) { s += "⌥" }
+        if contains(.shift) { s += "⇧" }
         if contains(.command) { s += "⌘" }
         return s
     }
 }
 
-struct ShortcutBinding: Codable, Hashable {
+struct ShortcutBinding: Codable, Hashable, Sendable {
     var key: String
     var mods: ShortcutModifiers
     var keyCode: UInt16?
 
     static let unbound = ShortcutBinding(key: "", mods: [])
 
-    static func key(for event: NSEvent) -> String? {
-        if event.modifierFlags.contains(.shift), event.characters(byApplyingModifiers: []) == "," { return "," }
+    @MainActor static func key(for event: NSEvent, preserveComma: Bool = true) -> String? {
+        let needsLayout = !event.modifierFlags.isDisjoint(with: [.command, .shift])
+        return key(for: event, preserveComma: preserveComma, in: needsLayout ? .current : nil)
+    }
+
+    static func key(for event: NSEvent, preserveComma: Bool = true, in layout: ShortcutLayout?) -> String? {
+        let flags = event.modifierFlags
+        let code = event.keyCode
+        let command = flags.contains(.command)
+        if command, let digit = layout?.commandDigit(for: code) { return digit }
+        let commandKey = command ? layout?.symbol(for: code, command: true) : nil
+        if flags.contains(.shift), let base = command ? commandKey : layout?.symbol(for: code), isPrintableSymbol(base) {
+            guard !preserveComma || base != "," else { return base }
+            return layout?.shiftedSymbol(for: base, keyCode: code, command: command) ?? event.charactersIgnoringModifiers ?? base
+        }
+        if let text = commandKey,
+           text.first?.isLetter == true || (!flags.contains(.shift) && isPrintableSymbol(text)) {
+            return text.lowercased()
+        }
         return event.charactersIgnoringModifiers?.lowercased()
+    }
+
+    private static func isPrintableSymbol(_ key: String) -> Bool {
+        guard key.count == 1, let character = key.first else { return false }
+        return character.isPunctuation || character.isSymbol || character.isASCIIDigit
+    }
+
+    private var needsShiftTranslation: Bool {
+        mods.contains(.shift) && (keyCode != nil || Self.isPrintableSymbol(key))
+    }
+
+    private func shiftedKey(from base: String, in layout: ShortcutLayout?) -> String? {
+        guard needsShiftTranslation else { return nil }
+        return layout?.shiftedSymbol(for: base, keyCode: keyCode, command: mods.contains(.command))
+    }
+
+    @MainActor func apply(to item: NSMenuItem) {
+        apply(to: item, in: keyCode != nil || needsShiftTranslation ? .current : nil)
+    }
+
+    @MainActor func apply(to item: NSMenuItem, in layout: ShortcutLayout?) {
+        let binding = commandDigitBinding(in: layout) ?? (keyCode == nil ? menuEquivalent : self)
+        let equivalent = binding.keyCode == nil ? binding.shiftedKey(from: binding.key, in: layout) ?? binding.key
+            : binding.resolvedKey(in: layout, command: mods.contains(.command))
+        item.keyEquivalent = binding.mods.contains(.shift) ? equivalent.uppercased() : equivalent
+        item.keyEquivalentModifierMask = binding.mods.eventFlags
+        if equivalent != key { item.allowsAutomaticKeyEquivalentLocalization = false }
+    }
+
+    private func commandDigitBinding(in layout: ShortcutLayout?) -> ShortcutBinding? {
+        guard mods.contains(.command), let keyCode, let digit = layout?.commandDigit(for: keyCode) else { return nil }
+        return ShortcutBinding(key: digit, mods: mods.subtracting(.shift))
+    }
+
+    func conflictKey(in layout: ShortcutLayout?) -> ShortcutBinding {
+        if let digit = commandDigitBinding(in: layout) { return digit }
+        let base = resolvedKey(in: layout, command: mods.contains(.command))
+        let symbol = shiftedKey(from: base, in: layout) ?? base
+        var flags = mods
+        if symbol != base, Self.isPrintableSymbol(symbol) { flags.remove(.shift) }
+        return ShortcutBinding(key: symbol.lowercased(), mods: flags)
+    }
+
+    func menuConflictKey(in layout: ShortcutLayout?) -> ShortcutBinding {
+        (keyCode == nil ? menuEquivalent : self).conflictKey(in: layout)
     }
 
     var isBound: Bool { !key.isEmpty }
 
-    private static let keyLabels: [NSEvent.SpecialKey: String] = [
+    var menuEquivalent: ShortcutBinding {
+        guard mods.contains(.shift), key != ",", Self.isPrintableSymbol(key) else { return self }
+        return ShortcutBinding(key: key, mods: mods.subtracting(.shift))
+    }
+
+    @MainActor private static let keyLabels: [NSEvent.SpecialKey: String] = [
         .carriageReturn: "↩", .enter: "⌤", .tab: "⇥", .backTab: "⇤", .backspace: "⌫", .delete: "⌫",
         .upArrow: "↑", .downArrow: "↓", .leftArrow: "←", .rightArrow: "→",
         .insert: "Insert", .deleteForward: "⌦", .home: "↖", .begin: "Begin", .end: "↘", .pageUp: "⇞", .pageDown: "⇟",
@@ -63,25 +130,22 @@ struct ShortcutBinding: Codable, Hashable {
         .select: "Select", .execute: "Execute", .undo: "Undo", .redo: "Redo", .find: "Find", .help: "Help", .modeSwitch: "Mode Switch",
     ]
 
-    func resolvedKey(in layout: ShortcutLayout?) -> String {
-        keyCode.flatMap { layout?.symbol(for: $0) } ?? key
+    func resolvedKey(in layout: ShortcutLayout?, command: Bool = false) -> String {
+        keyCode.flatMap { layout?.symbol(for: $0, command: command) } ?? key
     }
 
     func matches(_ other: ShortcutBinding) -> Bool {
         self == other || keyCode != nil && keyCode == other.keyCode && mods == other.mods
+            || keyCode == nil && other.keyCode == nil && menuEquivalent == other.menuEquivalent
     }
 
-    var currentKey: String {
-        keyCode == nil ? key : resolvedKey(in: .current)
-    }
-
-    var displayString: String {
+    @MainActor var displayString: String {
         displayString(in: keyCode == nil ? nil : .current)
     }
 
-    func displayString(in layout: ShortcutLayout?) -> String {
+    @MainActor func displayString(in layout: ShortcutLayout?) -> String {
         guard isBound else { return "—" }
-        let key = resolvedKey(in: layout)
+        let key = resolvedKey(in: layout, command: mods.contains(.command))
         if key == " " { return mods.displayString + "Space" }
         guard key.unicodeScalars.count == 1, let scalar = key.unicodeScalars.first else {
             return mods.displayString + key.uppercased()
@@ -95,6 +159,25 @@ struct ShortcutBinding: Codable, Hashable {
     }
 }
 
+final class ShortcutMainMenu: NSMenu {
+    var shortcutLayout: ShortcutLayout?
+
+    func fallbackDigit(for event: NSEvent) -> String? {
+        guard event.type == .keyDown, event.modifierFlags.contains(.command), !event.modifierFlags.contains(.shift),
+              let digit = shortcutLayout?.commandDigit(for: event.keyCode), digit != event.charactersIgnoringModifiers else { return nil }
+        return digit
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        guard let digit = fallbackDigit(for: event),
+              let equivalent = NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+                  timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil, characters: digit,
+                  charactersIgnoringModifiers: digit, isARepeat: event.isARepeat, keyCode: event.keyCode) else { return false }
+        return super.performKeyEquivalent(with: equivalent)
+    }
+}
+
 struct ShortcutEntry: Identifiable {
     let id: String
     let menuTitle: String
@@ -104,7 +187,7 @@ struct ShortcutEntry: Identifiable {
 }
 
 final class ShortcutRegistry {
-    static let shared = ShortcutRegistry()
+    @MainActor static let shared = ShortcutRegistry()
 
     static let changedNotification = Notification.Name("ShortcutRegistry.changed")
 
@@ -129,13 +212,13 @@ final class ShortcutRegistry {
               default: .init(key: ",", mods: [.command, .shift]), category: "Gastty"),
         .init(id: "secureKeyboard", menuTitle: "Secure Keyboard Entry", default: .unbound, category: "Gastty"),
         .init(id: "readOnly", menuTitle: "Read-Only Pane", default: .unbound, category: "View", usesResponderChain: true),
-        .init(id: "newWindow",        menuTitle: "New Window",
+        .init(id: "newWindow", menuTitle: "New Window",
               default: .init(key: "n", mods: [.command]),
               category: "Tabs & Windows"),
-        .init(id: "newTab",           menuTitle: "New Tab",
+        .init(id: "newTab", menuTitle: "New Tab",
               default: .init(key: "t", mods: [.command]),
               category: "Tabs & Windows"),
-        .init(id: "closeActive",      menuTitle: "Close",
+        .init(id: "closeActive", menuTitle: "Close",
               default: .init(key: "w", mods: [.command]),
               category: "Tabs & Windows"),
 
@@ -145,23 +228,23 @@ final class ShortcutRegistry {
               default: .init(key: "s", mods: [.command, .shift]), category: "Connections", usesResponderChain: true),
         .init(id: "broadcast", menuTitle: "Broadcast Input to Tab",
               default: .init(key: "b", mods: [.command, .shift]), category: "Tabs & Windows", usesResponderChain: true),
-        .init(id: "quickConnect",     menuTitle: "Quick Connect…",
+        .init(id: "quickConnect", menuTitle: "Quick Connect…",
               default: .init(key: "k", mods: [.command]),
               category: "Connections"),
-        .init(id: "toggleSidebar",    menuTitle: "Toggle Connections Sidebar",
+        .init(id: "toggleSidebar", menuTitle: "Toggle Connections Sidebar",
               default: .init(key: "s", mods: [.command]),
               category: "Connections"),
-        .init(id: "openConnections",  menuTitle: "Connections…",
+        .init(id: "openConnections", menuTitle: "Connections…",
               default: .unbound,
               category: "Connections"),
 
-        .init(id: "zoomIn",           menuTitle: "Zoom In",
+        .init(id: "zoomIn", menuTitle: "Zoom In",
               default: .init(key: "+", mods: [.command]),
               category: "View", usesResponderChain: true),
-        .init(id: "zoomOut",          menuTitle: "Zoom Out",
+        .init(id: "zoomOut", menuTitle: "Zoom Out",
               default: .init(key: "-", mods: [.command]),
               category: "View", usesResponderChain: true),
-        .init(id: "zoomReset",        menuTitle: "Actual Size",
+        .init(id: "zoomReset", menuTitle: "Actual Size",
               default: .init(key: "0", mods: [.command]),
               category: "View", usesResponderChain: true),
         .init(id: "toggleSplitZoom", menuTitle: "Zoom Focused Pane",
@@ -174,7 +257,7 @@ final class ShortcutRegistry {
               default: .init(key: "\u{f701}", mods: [.command]), category: "View", usesResponderChain: true),
         .init(id: "selectCommandOutput", menuTitle: "Select Command Output…",
               default: .unbound, category: "View", usesResponderChain: true),
-        .init(id: "resetTerminal",    menuTitle: "Reset Terminal",
+        .init(id: "resetTerminal", menuTitle: "Reset Terminal",
               default: .unbound,
               category: "View"),
     ]
@@ -200,13 +283,48 @@ final class ShortcutRegistry {
         return entry(for: id)?.default ?? .unbound
     }
 
-    func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout? = .current) -> ShortcutEntry? {
+    @MainActor func conflict(for candidate: ShortcutBinding, excluding id: String) -> ShortcutEntry? {
+        conflict(for: candidate, excluding: id, in: .current)
+    }
+
+    func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout?) -> ShortcutEntry? {
         guard candidate.isBound else { return nil }
-        let key = candidate.resolvedKey(in: layout).lowercased()
+        let key = candidate.menuConflictKey(in: layout)
         return entries.first {
             let other = binding(for: $0.id)
-            return $0.id != id && other.mods == candidate.mods && other.resolvedKey(in: layout).lowercased() == key
+            return $0.id != id && other.isBound && other.menuConflictKey(in: layout) == key
         }
+    }
+
+    @MainActor func addZoomInAlternate(for item: NSMenuItem) {
+        let alternate = ShortcutBinding(key: "=", mods: .command)
+        guard !isOverridden("zoomIn"), item.keyEquivalent == "+", item.keyEquivalentModifierMask == .command,
+              conflict(for: alternate, excluding: "zoomIn") == nil, let menu = item.menu else { return }
+        let alias = menu.addItem(withTitle: item.title, action: item.action, keyEquivalent: alternate.key)
+        alias.identifier = NSUserInterfaceItemIdentifier("zoomInAlternate")
+        alias.target = item.target
+        alias.keyEquivalentModifierMask = alternate.mods.eventFlags
+        alias.isHidden = true
+        alias.allowsKeyEquivalentWhenHidden = true
+    }
+
+    @MainActor func conflictTitle(for candidate: ShortcutBinding, excluding id: String, menu: NSMenu?) -> String? {
+        conflictTitle(for: candidate, excluding: id, menu: menu, in: .current)
+    }
+
+    @MainActor func conflictTitle(for candidate: ShortcutBinding, excluding id: String,
+                                  menu: NSMenu?, in layout: ShortcutLayout?) -> String? {
+        guard candidate.isBound else { return nil }
+        if let entry = conflict(for: candidate, excluding: id, in: layout) { return entry.menuTitle }
+        let key = candidate.menuConflictKey(in: layout)
+        for root in menu?.items ?? [] {
+            for item in root.submenu?.items ?? [] where !item.keyEquivalent.isEmpty {
+                if let id = item.identifier?.rawValue, id == "zoomInAlternate" || entry(for: id) != nil { continue }
+                let fixed = ShortcutBinding(key: item.keyEquivalent, mods: ShortcutModifiers(eventFlags: item.keyEquivalentModifierMask))
+                if fixed.menuConflictKey(in: layout) == key { return item.title }
+            }
+        }
+        return nil
     }
 
     func isOverridden(_ id: String) -> Bool {

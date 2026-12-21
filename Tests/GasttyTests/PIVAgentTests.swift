@@ -185,7 +185,7 @@ extension PIVAgentTests {
          "-o", "ForwardAgent=no", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"]
     }
 
-    private func checkConfig(_ args: [String], _ agent: PIVAgent, _ config: URL) async throws {
+    @MainActor private func checkConfig(_ args: [String], _ agent: PIVAgent, _ config: URL) async throws {
         let options = ["-G", "-F", config.path] + args
         let result = try await KeyCommandRunner().run("/usr/bin/ssh", options)
         XCTAssertEqual(result.status, 0, result.error)
@@ -197,7 +197,7 @@ extension PIVAgentTests {
         XCTAssertFalse(result.output.contains("unexpected"))
     }
 
-    func testDirectJumpUploadAndInstallArguments() async throws {
+    @MainActor func testDirectJumpUploadAndInstallArguments() async throws {
         let directory = try scratch()
         let config = directory.appendingPathComponent("config")
         try """
@@ -466,7 +466,7 @@ extension PIVAgentTests {
         KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9a-fixture.pub"), key: agent.key)
     }
 
-    func testFallbackArgumentsPerHopAndPromptAccounts() throws {
+    @MainActor func testFallbackArgumentsPerHopAndPromptAccounts() throws {
         let identity = loginIdentity
         let credential = SavedCredential(name: "", user: "alex", identityFile: "/keys/credential")
         let hostOptions = ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3", "-p", "2200"]
@@ -505,7 +505,7 @@ extension PIVAgentTests {
         }
     }
 
-    func testFallbackCommandRunsSSHAfterNotice() async throws {
+    @MainActor func testFallbackCommandRunsSSHAfterNotice() async throws {
         let launcher = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Resources/gastty-ssh").path
         let directory = try scratch()
@@ -532,7 +532,7 @@ extension PIVAgentTests {
         XCTAssertEqual(YubiKeyPresence.check(vendor: 0xfffe), .absent)
     }
 
-    func testLocalLoginLineDoesNotHideKeyFailure() throws {
+    @MainActor func testLocalLoginLineDoesNotHideKeyFailure() throws {
         let key = loginIdentity
         let host = SavedConnection(name: "", host: "dest.invalid", user: "alex", securityKeyID: key.id)
         let login = try SSHLogin(host, jump: nil, credential: nil, identities: [key]) { .unknown }
@@ -554,7 +554,7 @@ extension PIVAgentTests {
         }
     }
 
-    func testOnlyUnsharedKeyLoginsRequestPrivateSetupConnection() throws {
+    @MainActor func testOnlyUnsharedKeyLoginsRequestPrivateSetupConnection() throws {
         var identity = loginIdentity
         var host = SavedConnection(name: "", host: "dest.invalid", user: "alex", identityFile: "/keys/ControlPath=none",
                                    securityKeyID: identity.id)
@@ -572,7 +572,7 @@ extension PIVAgentTests {
         XCTAssertFalse(KeyInstaller.endedAfterLogin("See Last login: on our portal\nPermission denied (publickey)."))
     }
 
-    func testIndependentOptOutAndOneTimeOverride() throws {
+    @MainActor func testIndependentOptOutAndOneTimeOverride() throws {
         let identity = loginIdentity
         let keepalive = ["-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=3"]
         for destinationOptOut in [true, false] {
@@ -596,7 +596,7 @@ extension PIVAgentTests {
         }
     }
 
-    func testFallbackThenReconnectAndOptOutForBothProviders() throws {
+    @MainActor func testFallbackThenReconnectAndOptOutForBothProviders() throws {
         for name in ["PIV-9a-test.pub", "YKCS11-9c-test.pub"] {
             var identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent(name), key: agent.key)
             var host = SavedConnection(name: "", host: "dest.invalid", user: "alex", identityFile: "/keys/normal", securityKeyID: identity.id)
@@ -630,7 +630,7 @@ extension PIVAgentTests {
         }
     }
 
-    func testAuthenticationFailureButtonAndJumpOnly() throws {
+    @MainActor func testAuthenticationFailureButtonAndJumpOnly() throws {
         let key = loginIdentity
         let hop = SavedConnection(name: "", host: "gate.invalid", user: "sam", securityKeyID: key.id)
         let host = SavedConnection(name: "", host: "dest.invalid", user: "alex", jumphostConnectionID: hop.id)
@@ -682,7 +682,7 @@ extension PIVAgentTests {
         XCTAssertEqual(calls, 2)
     }
 
-    func testFIDOHandleDoesNotAssumeYubicoHardware() throws {
+    @MainActor func testFIDOHandleDoesNotAssumeYubicoHardware() throws {
         let type = "sk-ssh-ed25519@openssh.com"
         let blob = SSHWire.field(Data(type.utf8)) + Data(repeating: 1, count: 36)
         let key = try XCTUnwrap(SSHPublicKey(type + " " + blob.base64EncodedString()))

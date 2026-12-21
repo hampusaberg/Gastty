@@ -201,7 +201,7 @@ struct SecurityKeysView: View {
     }
 
     private var providerPicker: some View {
-        Picker("SSH provider", selection: Binding(get: { model.sshProvider }, set: model.selectProvider)) {
+        Picker("SSH provider", selection: Binding(get: { model.sshProvider }, set: { model.selectProvider($0) })) {
             Text(PIVProvider.apple.rawValue).tag(PIVProvider.apple)
             if model.hasYubico { Text(PIVProvider.yubico.rawValue).tag(PIVProvider.yubico) }
         }

@@ -21,6 +21,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private let back = NSButton(title: "Back", target: nil, action: nil)
     private let next = NSButton(title: "Continue", target: nil, action: nil)
     private let skip = NSButton(title: "Skip", target: nil, action: nil)
+    private weak var updateButton: NSButton?
     private var illustrations: [TourIllustration] = []
     private weak var densityControl: NSSegmentedControl?
     private weak var rowDescription: NSTextField?
@@ -128,6 +129,27 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         for illustration in illustrations {
             if animate { illustration.play() } else { illustration.stop() }
         }
+    }
+
+    func offerUpdate(to version: String, target: AnyObject, action: Selector) {
+        guard let content = window?.contentView, !flow.finished else { return }
+        let title = "Update to \(version)…"
+        if let updateButton {
+            updateButton.title = title
+            updateButton.target = target
+            updateButton.action = action
+            return
+        }
+        let button = NSButton(title: title, target: target, action: action)
+        button.bezelStyle = .inline
+        button.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(button)
+        updateButton = button
+        NSLayoutConstraint.activate([
+            button.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            button.centerYAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+        ])
+        window?.recalculateKeyViewLoop()
     }
 
     private func layoutChrome() {

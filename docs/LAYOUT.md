@@ -35,6 +35,40 @@ An inline rename commits when you switch layouts or collapse the sidebar. Press 
 
 The terminal has no header in normal use. A narrow strip appears for zoom, a read-only or disconnected selected pane, or broadcast input in the active tab. Select a disconnected split to see the exit code when available, **Reconnect** (⌘R) and **Close**. The transcript remains available for selection and copying. Broadcast has one **Stop Broadcasting** button above the terminal. The red border still identifies every receiving pane and the progress bar sits inside it. See [SSH panes](SSH.md).
 
+## Your data
+
+Gastty keeps your workspace list in `workspaces.json`, with layouts and connection folders under `workspaces/<ID>/`. The top-level `connections.json` holds saved hosts and forwards. Gastty keeps a rolling `.bak` of the previous workspace list, connection files, snippets and credential metadata. Passwords stay in Keychain. New JSON files use mode 0600. A symlink stays in place when Gastty replaces its target, and the replacement retains the target’s permissions. Reading a malformed file leaves its permissions alone.
+
+Only `settings.json` requires an existing symlink target because its absence normally starts first-run setup. A broken settings link skips setup and protects the missing preferences. Other data files support links to an as-yet uncreated file, including shared connection files. Gastty can create the target on save when its parent directory exists. A cloud placeholder still blocks writes.
+
+### Running two copies
+
+Gastty coordinates saves through a lock in the data directory. When another copy saves compatible data, Gastty reads the latest settings and snippets before edits and merges changes to connection records and workspaces by ID. If both copies change the same record or layout, the last save can win. Gastty backs up a changed file before replacing it. An older build or another editor may ignore the lock. Quit other copies before restoring files.
+
+If another copy deletes the workspace you have open, Gastty keeps it in the list and shows a notice when it detects the deletion. Your windows, shells, SSH sessions and tunnels stay open. Editing a connection folder or adding a connection to the workspace saves its current folders and connection list, even before the next layout save. The next layout save recreates `state.json`. Gastty can only restore data it still has in memory.
+
+If another copy deletes a workspace you don’t have open, you can still edit a connection that belonged to it. When you change its workspace assignments, Gastty skips the deleted workspace and saves the other changes without a Data Recovery warning.
+
+If both copies delete the same workspace, it stays deleted. If you try to switch to a workspace that another copy deleted, Gastty explains what happened and leaves you in your current workspace.
+
+When a folder merge leaves an item without a parent, Gastty moves it to the top level. It also breaks folder cycles so every branch stays reachable.
+
+Credential edits wait for other copies to finish any Keychain prompt. If another copy added or removed the credential first, the list refreshes when Gastty reports the conflict. If an operation and its rollback both fail, the error describes both failures. Check for an orphaned password or metadata that no longer matches Keychain before trying again.
+
+### When a file needs attention
+
+**Gastty Data Recovery** shows the affected path when a file is damaged, unreadable, newer than this release or cannot be saved. If settings cannot be loaded safely, Gastty opens terminals and skips first-run setup. Appearance edits can still affect the current session. Protected JSON stays untouched, and Gastty refuses edits to protected credentials before changing Keychain. After a write error, check available space and permissions and retry the edit. Pending connection saves retry on later edits and at quit. Changes may be lost when you quit.
+
+Where possible, Gastty preserves the affected bytes in a timestamped `.corrupt` or `.bak` copy. These copies can contain the same damage as the original. Gastty reuses a matching copy. Adding a new version triggers cleanup when there are more than five copies or an archive already exists. Background cleanup leaves the five most recently encountered distinct versions beside the file when available and packs up to 20 older versions into a binary `.recovery.plist` of at most 8 MiB per file. It discards the oldest entries first. A damaged archive moves to `.recovery.plist.corrupt` before cleanup starts a fresh archive. Only the latest damaged archive is kept.
+
+To extract a version, list the keys with `plutil -p settings.json.recovery.plist`. Each key starts with a rank (`00-` is newest) followed by the SHA-256 digest. Older archives have only digests and no recorded time order. Use the complete key in place of `KEY` in `plutil -extract KEY raw -o - settings.json.recovery.plist | base64 -D > recovered.json`. Choose an unused output name.
+
+Choose **Reveal in Finder** on the right or press Return with the panel active. Choose **Dismiss** on the left or press Escape to close the panel. Keep copies of the original and its backups, save your work and quit Gastty before making repairs. Download an evicted cloud file, fix permissions, update Gastty or restore a known-good copy under the original filename. Reopen Gastty and check the affected settings, workspace or connections.
+
+### Workspace recovery
+
+A missing workspace list with existing workspace folders opens temporary workspaces. Gastty tries the rolling backup and recovers additional folders by ID, excluding pending deletions. Gastty records imports and removals in the index before changing directories. If removal fails, the workspace stays out of the list and cleanup resumes on the next launch. An already removed folder counts as a successful deletion.
+
 ## Onboarding integration
 
 Use `AppSettings.tabLayout` (`LayoutPreference.top` or `.sidebar`) and `AppSettings.sidebarRowDensity` (`SidebarRowDensity.rich` or `.minimal`). Older files and unknown values fall back independently to top and rich. Preview on the main actor using the existing window controller.

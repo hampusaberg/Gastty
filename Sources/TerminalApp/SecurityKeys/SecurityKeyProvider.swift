@@ -113,7 +113,7 @@ struct KeyInput {
     let management: String
 }
 
-protocol SecurityKeyProvider {
+protocol SecurityKeyProvider: Sendable {
     func listDevices() async throws -> [KeyDevice]
     func perform(_ action: DeviceAction, on device: KeyDevice, input: KeyInput, touch: PIVTouchPrompt?) async throws -> [Resident]
 }
@@ -286,7 +286,7 @@ extension CTAP2.Session: FIDOCommands {
     func setCode(_ pin: String) async throws { try await setPin(pin) }
     func changeCode(_ old: String, _ new: String) async throws { try await changePin(from: old, to: new) }
     func erase() async throws { try await reset().value }
-    func credentials(_ pin: String) async throws -> DiscoverableCredentials {
+    nonisolated func credentials(_ pin: String) async throws -> DiscoverableCredentials {
         let token = try await getPinUVToken(using: .pin(pin), permissions: .credentialManagement)
         return try await credentialManagement(token: token)
     }

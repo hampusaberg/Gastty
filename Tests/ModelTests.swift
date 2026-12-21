@@ -182,7 +182,7 @@ extension ModelTests {
 }
 
 extension ModelTests {
-    func testConnectionFieldsUseEffectiveCredentialAndPreserveQuotedPaths() {
+    @MainActor func testConnectionFieldsUseEffectiveCredentialAndPreserveQuotedPaths() {
         var connection = SavedConnection(name: "Display only", host: "2001:db8::1", user: "alex")
         let credential = SavedCredential(name: "Dev", user: "sam", identityFile: "/tmp/Sam's key")
         XCTAssertNil(connection.launchIssue(with: credential))
@@ -291,7 +291,7 @@ extension ModelTests {
         }
     }
 
-    func testLegacyJumpFieldsDoNotEnableProxyJump() throws {
+    @MainActor func testLegacyJumpFieldsDoNotEnableProxyJump() throws {
         let json = """
         {"id":"\(UUID())","name":"Dev","host":"dev","user":"alex","port":22,"jumpHost":"","jumpUser":"","jumpPort":0}
         """
@@ -304,7 +304,7 @@ extension ModelTests {
         }
     }
 
-    func testLaunchValidatesLiveJumpInsteadOfSnapshot() throws {
+    @MainActor func testLaunchValidatesLiveJumpInsteadOfSnapshot() throws {
         var gate = SavedConnection(name: "", host: "gateway", user: "sam", port: 2222)
         var connection = SavedConnection(name: "", host: "dev", user: "alex", jumpHost: "-stale", jumpUser: "j")
         connection.jumphostConnectionID = gate.id
@@ -320,7 +320,7 @@ extension ModelTests {
         XCTAssertNotNil(connection.launchIssue(with: nil) { _ in gate })
     }
 
-    func testProxyJumpAuthorities() {
+    @MainActor func testProxyJumpAuthorities() {
         var connection = SavedConnection(name: "", host: "dev", user: "alex", jumpHost: "one:22,two,sam@[::1]:2222", jumpUser: "j")
         XCTAssertNil(connection.launchIssue(with: nil))
         XCTAssertTrue(connection.sshCommand.contains("'-J' 'j@one:22,two,sam@[::1]:2222'"))

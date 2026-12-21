@@ -73,11 +73,14 @@ enum PrivateStorage {
         let temp = ".gastty." + UUID().uuidString
         let fd = openat(parent, temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw lastError() }
-        defer { unlinkat(parent, temp, 0) }
+        var renamed = false
+        defer { if !renamed { unlinkat(parent, temp, 0) } }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try handle.write(contentsOf: data)
+        try synchronize(fd)
         try handle.close()
         guard renameat(parent, temp, parent, name) == 0 else { throw lastError() }
+        renamed = true
     }
 
     private static func lastError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -98,24 +101,87 @@ enum PrivateStorage {
                 return
             }
         }
-        try write(data, to: url)
+        try write(data, to: url, durable: false)
     }
 
-    static func write(_ data: Data, to url: URL) throws {
+    private static func synchronize(_ fd: Int32) throws {
+        if fcntl(fd, F_FULLFSYNC) == -1, fsync(fd) != 0 { throw lastError() }
+    }
+
+    private static func copyPermissions(from url: URL, to fd: Int32) throws {
+        let source = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard source >= 0 else { throw lastError() }
+        defer { close(source) }
+        var info = stat()
+        guard fstat(source, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
+        _ = fcopyfile(source, fd, nil, copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR))
+        guard fchmod(fd, info.st_mode & 0o777) == 0 else { throw lastError() }
+    }
+
+    typealias ExclusiveRename = (String, String) -> Int32
+
+    static func write(_ data: Data, to url: URL, ifAbsent: Bool = false, durable: Bool = true,
+                      preservingPermissions: Bool = false,
+                      exclusiveRename: ExclusiveRename = { renamex_np($0, $1, UInt32(RENAME_EXCL)) }) throws {
         let directory = url.deletingLastPathComponent()
         let template = directory.appendingPathComponent(".gastty.XXXXXX").path
         var path = Array(template.utf8CString)
-        var fd = mkstemp(&path)
+        var fd = mkostemp(&path, O_CLOEXEC)
         if fd < 0, errno == ENOENT, support.withLock({ $0 == directory }) {
             prepare(directory)
             path = Array(template.utf8CString)
-            fd = mkstemp(&path)
+            fd = mkostemp(&path, O_CLOEXEC)
         }
         guard fd >= 0 else { throw lastError() }
-        defer { unlink(path) }
+        var renamed = false
+        defer { if !renamed { unlink(path) } }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try handle.write(contentsOf: data)
+        if preservingPermissions { try copyPermissions(from: url, to: fd) }
+        if durable { try synchronize(fd) }
         try handle.close()
-        guard rename(path, url.path) == 0 else { throw lastError() }
+        if ifAbsent {
+            if exclusiveRename(String(cString: path), url.path) == 0 {
+                renamed = true
+            } else {
+                guard errno == ENOTSUP || errno == EOPNOTSUPP else { throw lastError() }
+                guard link(path, url.path) == 0 else { throw lastError() }
+                renamed = unlink(path) == 0
+            }
+        } else {
+            guard rename(path, url.path) == 0 else { throw lastError() }
+            renamed = true
+        }
+        guard durable else { return }
+        let parent = open(directory.path, O_RDONLY | O_CLOEXEC | O_DIRECTORY)
+        if parent >= 0 {
+            fsync(parent)
+            close(parent)
+        }
+    }
+
+    static func cleanStaleTemps(in directory: URL, now: Date = Date()) {
+        func ownedDirectory(_ url: URL) -> Bool {
+            var info = stat()
+            return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == geteuid()
+        }
+        func clean(_ folder: URL) {
+            guard ownedDirectory(folder), let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+            for name in names where name.hasPrefix(".gastty.") && name.utf8.count == 14 {
+                guard name.suffix(6).allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { continue }
+                let path = folder.appendingPathComponent(name).path
+                var info = stat()
+                guard lstat(path, &info) == 0, info.st_uid == geteuid(), info.st_mode & S_IFMT == S_IFREG,
+                      now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > 300 else { continue }
+                unlink(path)
+            }
+        }
+        guard ownedDirectory(directory) else { return }
+        clean(directory)
+        let parent = directory.appendingPathComponent("workspaces", isDirectory: true)
+        guard ownedDirectory(parent), let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path) else { return }
+        for name in names where UUID(uuidString: name) != nil {
+            clean(parent.appendingPathComponent(name, isDirectory: true))
+        }
     }
 }

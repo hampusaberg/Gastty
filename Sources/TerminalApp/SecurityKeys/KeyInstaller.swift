@@ -24,9 +24,13 @@ struct InstallTarget {
     var route: [String] = []
     var jump: String?
 
-    init(user: String, host: String, port: Int, bootstrapFile: String? = nil, jump: String? = nil) throws {
-        let host = host.hasPrefix("[") && host.hasSuffix("]") && host.contains(":")
+    static func unbracketedHost(_ host: String) -> String {
+        host.hasPrefix("[") && host.hasSuffix("]") && host.contains(":")
             ? String(host.dropFirst().dropLast()) : host
+    }
+
+    init(user: String, host: String, port: Int, bootstrapFile: String? = nil, jump: String? = nil) throws {
+        let host = Self.unbracketedHost(host)
         guard Self.valid(user, pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"),
               Self.valid(host, pattern: "^[a-zA-Z0-9_:][a-zA-Z0-9_.:-]*$"), (1...65535).contains(port),
               jump.map({ Self.valid($0, pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_@.:\\[\\]\\-]*$") }) ?? true

@@ -66,23 +66,37 @@ struct Snippet: Codable, Equatable, Identifiable {
 }
 
 struct SnippetStore {
-    let url: URL
+    @MainActor static let shared = PrivateStorage.supportDirectory().map { SnippetStore(url: $0.appendingPathComponent("snippets.json")) }
+
+    private let file: JSONFile
+    var url: URL { file.url }
+
+    init(url: URL) {
+        file = JSONFile(url, keepBackup: true)
+    }
 
     func load() throws -> [Snippet] {
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        let snippets = try JSONDecoder().decode([Snippet].self, from: PrivateStorage.read(url))
-        guard Set(snippets.map(\.id)).count == snippets.count else { throw KeyFailure("Duplicate snippet IDs.") }
-        for item in snippets { try item.validate() }
-        return snippets
+        try file.read { data in
+            let snippets = try JSONDecoder().decode([Snippet].self, from: data)
+            guard Set(snippets.map(\.id)).count == snippets.count else { throw KeyFailure("Duplicate snippet IDs.") }
+            for item in snippets { try item.validate() }
+            return snippets
+        } ?? []
     }
 
     func update(_ id: UUID, with replacement: Snippet?) throws {
-        var items = try load()
-        items.removeAll { $0.id == id }
-        if let replacement {
-            try replacement.validate()
-            items.append(replacement)
+        try replacement?.validate()
+        do {
+            try StorageLock.withLock(in: url.deletingLastPathComponent()) {
+                var items = try load()
+                items.removeAll { $0.id == id }
+                if let replacement { items.append(replacement) }
+                try file.save(items)
+            }
+        } catch let issue as StorageIssue {
+            throw issue
+        } catch {
+            throw StorageIssue.report(url, .write)
         }
-        try PrivateStorage.write(JSONEncoder().encode(items), to: url)
     }
 }

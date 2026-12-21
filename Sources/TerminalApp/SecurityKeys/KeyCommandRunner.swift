@@ -1,13 +1,13 @@
 import Foundation
 
-struct KeyToolResult {
+struct KeyToolResult: Sendable {
     let status: Int32
     let output: String
     let error: String
 }
 
-struct KeyCommandRunner {
-    var onErrorLines: (@MainActor (String) -> Void)?
+struct KeyCommandRunner: Sendable {
+    var onErrorLines: (@MainActor @Sendable (String) -> Void)?
 
     func run(_ executable: String, _ args: [String], input: String = "", timeout: TimeInterval = 10,
              environment: [String: String] = [:], onStart: (@Sendable (Int32) -> Void)? = nil) async throws -> KeyToolResult {
@@ -61,7 +61,7 @@ struct KeyCommandRunner {
             let previous = error.count
             let outDone = try drain(stdout, &output), errDone = try drain(stderr, &error)
             if let onErrorLines, let end = error[previous...].lastIndex(of: 10) {
-                await onErrorLines(String(decoding: error[lineStart...end], as: UTF8.self))
+                await onErrorLines(decode(error[lineStart...end]))
                 lineStart = end + 1
             }
             if outDone && errDone {
@@ -83,8 +83,8 @@ struct KeyCommandRunner {
         }
     }
 
-    private func decode(_ data: Data) -> String {
-        String(decoding: data, as: UTF8.self)
+    private func decode(_ bytes: Data) -> String {
+        String(decoding: bytes, as: UTF8.self)
     }
 
     private func spawn(_ executable: String, _ args: [String], environment: [String: String], handles: [FileHandle]) throws -> pid_t {

@@ -124,7 +124,7 @@ extension KeyDevice {
         let bytes = Array(text.utf8)
         guard bytes.count == count * 2, bytes.allSatisfy({ $0.isASCIIHex }) else { return nil }
         return Data(stride(from: 0, to: bytes.count, by: 2).compactMap {
-            UInt8(String(decoding: bytes[$0...$0+1], as: UTF8.self), radix: 16)
+            String(bytes: bytes[$0...$0+1], encoding: .utf8).flatMap { UInt8($0, radix: 16) }
         })
     }
 

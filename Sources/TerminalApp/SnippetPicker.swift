@@ -7,8 +7,7 @@ extension SurfaceHostView {
     }
 
     func showSnippetPicker(selected: UUID?) {
-        guard acceptsInput, !requestsSecureInput, let window, let directory = PrivateStorage.supportDirectory() else { return }
-        let store = SnippetStore(url: directory.appendingPathComponent("snippets.json"))
+        guard acceptsInput, !requestsSecureInput, let window, let store = SnippetStore.shared else { return }
         SnippetPicker(host: self, store: store).present(in: window, selected: selected)
     }
 
@@ -93,7 +92,11 @@ private final class SnippetPicker: NSObject, NSTextFieldDelegate {
         send.action = #selector(useItem)
         alert.addButton(withTitle: "Cancel")
         do { try reload(selected: selected) } catch {
-            NSAlert(error: error).beginSheetModal(for: window)
+            if let issue = error as? StorageIssue {
+                RecoveryNotice.shared.show(issue, reopen: true)
+            } else {
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
             return
         }
         alert.beginSheetModal(for: window) { [self, weak window] _ in

@@ -2,18 +2,18 @@ import AppKit
 import Foundation
 
 final class SettingsStore {
-    static let shared = SettingsStore()
+    @MainActor static let shared = SettingsStore(directory: PrivateStorage.supportDirectory())
 
     static let quickTerminalChanged = Notification.Name("SettingsStore.quickTerminalChanged")
     static let layoutOnlyKey = "layoutOnly"
     static let changedNotification = Notification.Name("TerminalSettingsDidChange")
 
-    private let persistent: Bool
+    private let file: JSONFile?
+    private var persistent: Bool { file?.isReadOnly == false }
 
     private(set) var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
-            if persistent { save() }
             var previous = oldValue
             previous.quickTerminalWidth = settings.quickTerminalWidth
             previous.quickTerminalHeight = settings.quickTerminalHeight
@@ -25,31 +25,59 @@ final class SettingsStore {
             previous.tabLayout = settings.tabLayout
             previous.sidebarRowDensity = settings.sidebarRowDensity
             let layoutOnly = previous == settings
-            if persistent && !layoutOnly { writeRuntimeConf() }
+            if !layoutOnly { writeRuntimeConf() }
             NotificationCenter.default.post(name: Self.changedNotification, object: self, userInfo: [Self.layoutOnlyKey: layoutOnly])
         }
     }
 
     init(inMemory settings: AppSettings) {
-        persistent = false
+        file = nil
         self.settings = settings
     }
 
-    private init() {
-        persistent = true
-        if let url = Self.settingsURL(),
-           let data = try? PrivateStorage.read(url),
-           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
-            self.settings = decoded
-        } else {
-            self.settings = AppSettings()
+    private struct Document: Decodable {
+        let settings: AppSettings
+        let recovered: Bool
+
+        init(from decoder: Decoder) throws {
+            var invalid = false
+            settings = try AppSettings(from: decoder) { invalid = true }
+            recovered = invalid
         }
-        writeRuntimeConf()
+    }
+
+    init(directory: URL?) {
+        file = directory.map { JSONFile($0.appendingPathComponent("settings.json"), requireLinkTarget: true) }
+        let document = try? file?.read(Document.self)
+        settings = document?.settings ?? AppSettings()
+        if document?.recovered == true { file?.preserveMalformedFields() }
+        if persistent { writeRuntimeConf() }
+    }
+
+    func shouldOnboard(hadStorageIssue: Bool = false) -> Bool {
+        persistent && !hadStorageIssue && !settings.hasCompletedOnboarding
     }
 
     func update(_ mutate: (inout AppSettings) -> Void) {
         var copy = settings
-        mutate(&copy)
+        guard let file, persistent else {
+            mutate(&copy)
+            settings = copy
+            return
+        }
+        do {
+            try StorageLock.withLock(in: file.url.deletingLastPathComponent()) {
+                if let document = try? file.changedValue(Document.self, valid: { !$0.recovered }) {
+                    copy = document.settings
+                }
+                let previous = copy
+                mutate(&copy)
+                if previous != copy && !file.isReadOnly { _ = try? file.save(copy) }
+            }
+        } catch {
+            StorageIssue.report(file.url, .write)
+            mutate(&copy)
+        }
         settings = copy
     }
 
@@ -57,30 +85,22 @@ final class SettingsStore {
         runtimeConfURL()?.path
     }
 
-    private func save() {
-        if let url = Self.settingsURL() {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            if let data = try? encoder.encode(settings) {
-                try? PrivateStorage.write(data, to: url)
+    private func writeRuntimeConf() {
+        guard let directory = file?.url.deletingLastPathComponent() else { return }
+        func write(_ text: String, to name: String) {
+            let url = directory.appendingPathComponent(name)
+            do {
+                try PrivateStorage.writeIfChanged(Data(text.utf8), to: url)
+            } catch {
+                StorageIssue.report(url, .write)
             }
         }
-    }
-
-    private func writeRuntimeConf() {
-        if let url = Self.themeURL() {
-            try? PrivateStorage.writeIfChanged(Data(settings.renderTheme().utf8), to: url)
-        }
-        guard let url = Self.runtimeConfURL() else { return }
-        try? PrivateStorage.writeIfChanged(Data(settings.renderConfigFile().utf8), to: url)
+        write(settings.renderTheme(), to: "theme.conf")
+        write(settings.renderConfigFile(), to: "runtime.conf")
     }
 
     static func themeURL() -> URL? {
         PrivateStorage.supportDirectory()?.appendingPathComponent("theme.conf")
-    }
-
-    private static func settingsURL() -> URL? {
-        PrivateStorage.supportDirectory()?.appendingPathComponent("settings.json")
     }
 
     private static func runtimeConfURL() -> URL? {

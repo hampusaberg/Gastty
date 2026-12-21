@@ -24,6 +24,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     private var railCollapsed = false
     private var lastLayout: TerminalLayout?
     private(set) var isSidebarVisible = false
+    private var needsDisplaySync = false
     private var installedSurfaces: Set<SurfaceHostView> = []
     private var initialPresentationFallback: DispatchWorkItem?
     private var activeSurfaceConstraints: [NSLayoutConstraint] = []
@@ -646,7 +647,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func windowDidChangeScreen(_ notification: Notification) {
         grips.forEach { window?.invalidateCursorRects(for: $0) }
-        installedSurfaces.forEach { $0.syncDisplay() }
+        syncDisplayWhenVisible()
+    }
+
+    func syncDisplayWhenVisible() {
+        needsDisplaySync = window?.occlusionState.contains(.visible) != true
+        if !needsDisplaySync { installedSurfaces.forEach { $0.syncDisplay() } }
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -678,7 +684,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
 
     func stopSSHServices() {
         for session in tabBar.sessions {
-            session.rootNode.allLeaves().forEach { $0.upload?.stop(immediately: true) }
+            for host in session.rootNode.allLeaves() {
+                host.prompts?.close()
+                host.upload?.stop(immediately: true)
+            }
         }
     }
 
@@ -704,6 +713,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, TabB
     func syncSurfacePresentation() {
         syncBlur()
         resumeLayout()
+        if needsDisplaySync { syncDisplayWhenVisible() }
         if let fallback = initialPresentationFallback {
             fallback.cancel()
             initialPresentationFallback = nil

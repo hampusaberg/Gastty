@@ -3,7 +3,7 @@ import GhosttyKit
 import SwiftUI
 
 extension SSHLogin {
-    init(_ connection: SavedConnection, withoutYubiKey: Bool = false) throws {
+    @MainActor init(_ connection: SavedConnection, withoutYubiKey: Bool = false) throws {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         let jump = connection.jumphostConnectionID.flatMap { ConnectionStore.shared.connection(id: $0) }
         try self.init(connection, jump: jump, credential: credential, identities: KeyIdentity.load(),
@@ -197,7 +197,7 @@ final class SSHExitStatus {
     private let file: FileHandle
 
     init() throws {
-        var name = Array(FileManager.default.temporaryDirectory.appendingPathComponent("gastty.XXXXXX").path.utf8CString)
+        var name = Array(FileManager.default.temporaryDirectory.appendingPathComponent("gastty-status-\(getpid()).XXXXXX").path.utf8CString)
         let fd = mkstemp(&name)
         guard fd >= 0 else { throw KeyFailure("Could not prepare the SSH session.") }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)

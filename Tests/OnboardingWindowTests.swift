@@ -16,6 +16,28 @@ final class OnboardingWindowTests: XCTestCase {
         root.layoutSubtreeIfNeeded()
     }
 
+    func testUpdateOfferLeavesTourNavigationAlone() throws {
+        _ = NSApplication.shared
+        let flow = OnboardingFlow(store: SettingsStore(inMemory: AppSettings()), registry: ShortcutRegistry(overrides: [:]),
+                                  dark: false) { _, _ in }
+        let tour = OnboardingWindowController(flow: flow) {}
+        let root = try XCTUnwrap(tour.window?.contentView)
+        try advance(root)
+        tour.offerUpdate(to: "1.2", target: self, action: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(flow.step, .layout)
+        let button = try XCTUnwrap(views(NSButton.self, in: root).first { $0.title == "Update to 1.2…" })
+        tour.offerUpdate(to: "1.2", target: self, action: #selector(NSResponder.cancelOperation(_:)))
+        tour.offerUpdate(to: "1.2.1", target: tour, action: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(views(NSButton.self, in: root).filter { $0.title.hasPrefix("Update to ") }, [button])
+        XCTAssertEqual(button.title, "Update to 1.2.1…")
+        XCTAssertTrue(button.target === tour)
+        try advance(root)
+        XCTAssertEqual(flow.step, .appearance)
+        flow.navigate(.skip)
+        tour.offerUpdate(to: "1.3", target: self, action: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertFalse(views(NSButton.self, in: root).contains { $0.title == "Update to 1.3…" })
+    }
+
     func testSwitchingDensityKeepsIllustrationsAndControlsInPlace() throws {
         _ = NSApplication.shared
         var settings = AppSettings()

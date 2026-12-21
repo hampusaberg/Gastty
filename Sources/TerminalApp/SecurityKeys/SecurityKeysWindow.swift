@@ -344,7 +344,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
 
     func installBatch(_ servers: [InstallTarget], primary: KeyIdentity, updates: [Int: ConnectionKeyUpdate],
                       store: ConnectionStore = .shared, library: @escaping () -> [KeyIdentity] = { KeyIdentity.load() },
-                      verify: @escaping (InstallTarget, (String) -> Void) async throws -> Void) {
+                      verify: @escaping @MainActor (InstallTarget, (String) -> Void) async throws -> Void) {
         let start = results.count
         let labels = servers.map { $0.name.isEmpty ? $0.label : $0.name + " (" + $0.label + ")" }
         results += labels.map { $0 + " — Waiting" }
@@ -419,7 +419,7 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
                                             accounts: verifying ? [:] : server.accounts,
                                             attempts: attempts, jumpAttempts: jumpAttempts,
                                             hopCount: server.hopCount, targetProcess: process,
-                                            timeoutInterval: KeyInstaller.sshTimeout, window: window) else {
+                                            timeoutInterval: KeyInstaller.sshTimeout, window: window, destinationHost: server.host) else {
             throw KeyFailure("Native prompts unavailable. Use a terminal tab for this account.")
         }
         promptSession = session
@@ -462,8 +462,9 @@ final class SecurityKeysWindow: NSWindowController, NSWindowDelegate {
 }
 
 extension InstallTarget {
+    @MainActor
     init(connection: SavedConnection, jump: SavedConnection?, identities: [KeyIdentity],
-         account: (UUID) -> String? = CredentialStore.passwordAccount,
+         account: @MainActor (UUID) -> String? = CredentialStore.passwordAccount,
          ssh: (KeyIdentity) -> String? = { $0.ssh }) throws {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         try self.init(user: credential?.user ?? connection.user, host: connection.host, port: connection.port,
@@ -505,7 +506,7 @@ extension KeyIdentity {
     }
 }
 
-struct ConnectionKeyUpdate {
+@MainActor struct ConnectionKeyUpdate {
     let connection: SavedConnection
     private let jump: SavedConnection?
     private let credential: SavedCredential?

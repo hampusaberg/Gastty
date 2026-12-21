@@ -23,7 +23,7 @@ final class QuickTerminalPanel: NSPanel {
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    deinit {
+    isolated deinit {
         for (center, observer) in focusObservers { center.removeObserver(observer) }
         NotificationCenter.default.removeObserver(self)
     }
@@ -78,9 +78,11 @@ final class QuickTerminalPanel: NSPanel {
     private func observeFocusHandoff(_ token: Int) {
         func observe(_ name: Notification.Name, in center: NotificationCenter = .default) {
             let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let window = note.object as? NSWindow
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                 MainActor.assumeIsolated {
                     guard let self, self.visibility.shouldFocus(after: token) else { return }
-                    self.focusChanged(note)
+                    self.focusChanged(name, window: window, app: app)
                 }
             }
             focusObservers.append((center, observer))
@@ -98,10 +100,10 @@ final class QuickTerminalPanel: NSPanel {
         focusObservers.removeAll()
     }
 
-    private func focusChanged(_ note: Notification) {
-        switch note.name {
+    private func focusChanged(_ name: Notification.Name, window: NSWindow?, app: NSRunningApplication?) {
+        switch name {
         case NSWorkspace.didActivateApplicationNotification:
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            guard let app else { return }
             if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
                 visibility.appActivated()
             } else {
@@ -112,7 +114,7 @@ final class QuickTerminalPanel: NSPanel {
         case NSApplication.didResignActiveNotification:
             if visibility.shouldCancelOnResignActive { cancelFocus() }
         case NSWindow.didBecomeKeyNotification:
-            if let window = note.object as? NSWindow, window !== self { cancelFocus() }
+            if let window, window !== self { cancelFocus() }
         default:
             break
         }
@@ -188,7 +190,7 @@ final class QuickTerminalPanel: NSPanel {
             if !NSApp.isActive { orderFrontRegardless() }
             makeKeyAndOrderFront(nil)
         }
-        let end: () -> Void = { [weak self] in
+        let end: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self else { return }
             if showing {
                 DispatchQueue.main.async { [weak self] in self?.finishReveal(token) }
@@ -212,7 +214,7 @@ final class QuickTerminalPanel: NSPanel {
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().setFrame(target, display: true)
             animator().alphaValue = showing ? 1 : 0
-        } completionHandler: { end() }
+        } completionHandler: { MainActor.assumeIsolated { end() } }
     }
 
     override func resignKey() {

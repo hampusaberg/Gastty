@@ -57,7 +57,7 @@ final class UploadIndicator: NSObject {
     private var connected = false
     private var overwrite: (alert: NSAlert, reply: OverwriteReply)?
 
-    private final class OverwriteReply {
+    private final class OverwriteReply: @unchecked Sendable {
         private let ready = DispatchSemaphore(value: 0)
         private var decision: SFTPUpload.OverwriteDecision?
 
@@ -86,6 +86,7 @@ final class UploadIndicator: NSObject {
         let transfer = SFTPUpload(transport: transport, environment: prompts.environment, launcher: helper)
         self.transfer = transfer
         super.init()
+        prompts.processID = { [weak transfer] in transfer?.processID ?? 0 }
         do { try transfer.start() } catch { prompts.close(); throw error }
         let spinner = NSProgressIndicator()
         spinner.style = .spinning
