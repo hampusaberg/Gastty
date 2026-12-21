@@ -15,6 +15,111 @@ final class ShortcutRegistryTests: XCTestCase {
         dispatched = sender.title
     }
 
+    @MainActor private func event(_ code: UInt16, _ mods: ShortcutModifiers, in layout: ShortcutLayout) throws -> NSEvent {
+        let shifted = mods.contains(.shift)
+        let ignoring = try XCTUnwrap(layout.symbol(for: code, shift: shifted))
+        let chars = try XCTUnwrap(layout.symbol(for: code, command: mods.contains(.command), shift: shifted))
+        return try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods.eventFlags, timestamp: 0,
+            windowNumber: 0, context: nil, characters: chars, charactersIgnoringModifiers: ignoring, isARepeat: false, keyCode: code))
+    }
+
+    @MainActor func testRecordedSymbolsAndMenuLookupAcrossLayouts() throws {
+        let registry = ShortcutRegistry(overrides: [:])
+        let shifted: ShortcutModifiers = [.shift, .command]
+        for id in ["US", "Swedish", "Swedish-Pro", "German", "French", "DVORAK-QWERTYCMD", "Russian"] {
+            let source = try layout(id, type: 41)
+            let menu = NSMenu()
+            let submenu = NSMenu()
+            menu.addItem(withTitle: "Commands", action: nil, keyEquivalent: "").submenu = submenu
+            for name in ["zoomIn", "zoomOut", "zoomReset", "reloadConfig", "equalizeSplits", "settings", "commandPalette"] {
+                let item = submenu.addItem(withTitle: name, action: #selector(matched(_:)), keyEquivalent: "")
+                registry.binding(for: name).apply(to: item, in: source)
+                if name == "zoomIn" { registry.addZoomInAlternate(for: item) }
+            }
+            let shortcuts = TerminalMenuShortcuts(menu: menu)
+            func check(_ code: UInt16, _ mods: ShortcutModifiers, _ key: String, _ title: String?, menuKey: String? = nil) throws {
+                let event = try event(code, mods, in: source)
+                let recorded = try XCTUnwrap(ShortcutBinding.key(for: event, in: source))
+                let lookup = try XCTUnwrap(ShortcutBinding.key(for: event, preserveComma: false, in: source))
+                let label = "\(id) \(mods.displayString) key code \(code)"
+                XCTAssertEqual(recorded, key, label)
+                XCTAssertEqual(lookup, menuKey ?? key, label)
+                XCTAssertEqual(shortcuts.item(key: lookup, mods: mods)?.title, title, label)
+                let binding = ShortcutBinding(key: recorded, mods: mods)
+                let expectedConflict = key == "=" && !mods.contains(.control) ? nil : title
+                XCTAssertEqual(registry.conflict(for: binding, excluding: "newTab", in: source)?.id, expectedConflict, label)
+                if key == "+" { XCTAssertTrue(binding.matches(registry.binding(for: "zoomIn")), label) }
+            }
+            let comma: UInt16 = id == "French" ? 46 : 43
+            try check(35, shifted, "p", "commandPalette")
+            try check(comma, [.command, .option], ",", nil)
+            try check(comma, .command, ",", "settings")
+            switch id {
+            case "Swedish", "Swedish-Pro", "German":
+                try check(comma, shifted, ",", "reloadConfig", menuKey: ";")
+                try check(id == "German" ? 30 : 27, .command, "+", "zoomIn")
+                try check(29, shifted, "=", "zoomIn")
+                try check(29, [.shift, .control, .command], "=", "equalizeSplits")
+                try check(44, shifted, "_", nil)
+                try check(47, shifted, ":", nil)
+                try check(26, shifted, "/", nil)
+                if id != "German" { try check(27, shifted, "?", nil) }
+            case "French":
+                try check(comma, shifted, ",", "reloadConfig", menuKey: "?")
+                try check(44, .command, "=", "zoomIn")
+                try check(44, shifted, "+", "zoomIn")
+                try check(44, [.command, .control], "=", "equalizeSplits")
+                try check(24, shifted, "_", nil)
+                try check(43, shifted, ".", nil)
+                try check(47, shifted, "/", nil)
+            default:
+                try check(comma, shifted, ",", "reloadConfig", menuKey: "<")
+                try check(24, .command, "=", "zoomIn")
+                try check(24, shifted, "+", "zoomIn")
+                try check(24, [.command, .control], "=", "equalizeSplits")
+                try check(27, shifted, "_", nil)
+                try check(47, shifted, ">", nil)
+                try check(44, shifted, "?", nil)
+            }
+        }
+    }
+
+    @MainActor func testFrenchNumberRowMatchesDigitShortcutsWithAndWithoutShift() throws {
+        let french = try layout("French", type: 41)
+        let us = try layout("US", type: 40)
+        let registry = ShortcutRegistry(overrides: [:])
+        let menu = NSMenu()
+        let submenu = NSMenu()
+        menu.addItem(withTitle: "Window", action: nil, keyEquivalent: "").submenu = submenu
+        for digit in 0...9 {
+            let title = digit == 0 ? "Actual Size" : digit == 9 ? "Show Last Tab" : "Show Tab \(digit)"
+            let item = submenu.addItem(withTitle: title, action: #selector(matched(_:)), keyEquivalent: String(digit))
+            item.target = self
+        }
+        let shortcuts = TerminalMenuShortcuts(menu: menu)
+        let codes: [UInt16] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
+        for (number, code) in codes.enumerated() {
+            let digit = String(number)
+            let item = submenu.items[number]
+            for mods: ShortcutModifiers in [.command, [.command, .shift]] {
+                let event = try event(code, mods, in: french)
+                let recorded = try XCTUnwrap(ShortcutBinding.key(for: event, in: french))
+                let lookup = try XCTUnwrap(ShortcutBinding.key(for: event, preserveComma: false, in: french))
+                let binding = ShortcutBinding(key: recorded, mods: mods)
+                XCTAssertEqual(recorded, digit)
+                XCTAssertEqual(binding.menuEquivalent, ShortcutBinding(key: digit, mods: .command))
+                XCTAssertEqual(binding.menuConflictKey(in: us), binding.menuEquivalent)
+                XCTAssertEqual(registry.conflictTitle(for: binding, excluding: "newTab", menu: menu, in: french), item.title)
+                XCTAssertTrue(shortcuts.item(key: lookup, mods: mods) === item)
+                let physical = ShortcutBinding(key: try XCTUnwrap(french.symbol(for: code)), mods: mods, keyCode: code)
+                XCTAssertEqual(physical.conflictKey(in: french), binding.menuEquivalent)
+                dispatched = nil
+                XCTAssertTrue(TerminalMenuShortcuts.performKeyEquivalent(with: event, menu: menu, in: french))
+                XCTAssertEqual(dispatched, item.title)
+            }
+        }
+    }
+
     @MainActor func testDefaultMenuDispatchOnTranslatedLayouts() throws {
         _ = NSApplication.shared
         let registry = ShortcutRegistry(overrides: [:])
@@ -141,7 +246,7 @@ final class ShortcutRegistryTests: XCTestCase {
         func recorded(_ flags: NSEvent.ModifierFlags, text: String) throws -> String? {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                 windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: base, isARepeat: false, keyCode: 43))
-            return ShortcutBinding.key(for: event)
+            return ShortcutBinding.key(for: event, in: source)
         }
         XCTAssertEqual(try recorded(.command, text: command), ",")
         XCTAssertEqual(try recorded([.command, .option], text: "≤"), command)
@@ -280,7 +385,7 @@ final class ShortcutRegistryTests: XCTestCase {
         let letter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .capsLock],
             timestamp: 0, windowNumber: 0, context: nil, characters: "A", charactersIgnoringModifiers: "A",
             isARepeat: false, keyCode: 0))
-        XCTAssertEqual(ShortcutBinding.key(for: letter), "a")
+        XCTAssertEqual(ShortcutBinding.key(for: letter, in: try self.layout("US", type: 40)), "a")
         XCTAssertEqual(ShortcutModifiers(eventFlags: letter.modifierFlags), .command)
     }
     func testRecordingShiftedPlusKeepsZoomInDefault() {

@@ -90,7 +90,7 @@ final class ShortcutConflictDetector {
         )
 
         guard let match = registry.entries.first(where: {
-            !$0.usesResponderChain && $0.id != "quickTerminal" && registry.binding(for: $0.id) == pressed
+            !$0.usesResponderChain && $0.id != "quickTerminal" && registry.binding(for: $0.id).matches(pressed)
         }), Self.canDispatch(match.id) else { return }
 
         let now = Date()

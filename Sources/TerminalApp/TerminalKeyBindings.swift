@@ -51,6 +51,17 @@ struct TerminalMenuShortcuts {
         }
     }
 
+    static func performKeyEquivalent(with event: NSEvent, menu: NSMenu?, in layout: @autoclosure () -> ShortcutLayout?) -> Bool {
+        guard let menu else { return false }
+        if menu.performKeyEquivalent(with: event) { return true }
+        guard ShortcutModifiers(eventFlags: event.modifierFlags) == .command,
+              let digit = layout()?.commandDigit(for: event.keyCode), digit != event.charactersIgnoringModifiers,
+              let equivalent = NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+                  timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil, characters: digit,
+                  charactersIgnoringModifiers: digit, isARepeat: event.isARepeat, keyCode: event.keyCode) else { return false }
+        return menu.performKeyEquivalent(with: equivalent)
+    }
+
     func item(key: String, mods: ShortcutModifiers) -> NSMenuItem? {
         let binding = ShortcutBinding(key: key, mods: mods)
         let match = shortcuts[binding] ?? (mods.contains(.shift) ? shortcuts[binding.menuEquivalent] : nil)

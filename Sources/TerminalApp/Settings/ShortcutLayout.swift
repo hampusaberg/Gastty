@@ -44,6 +44,14 @@ struct ShortcutLayout {
         self.keyboardType = keyboardType
     }
 
+    func commandDigit(for code: UInt16) -> String? {
+        guard (kVK_ANSI_1...kVK_ANSI_0).contains(Int(code)),
+              let shifted = symbol(for: code, shift: true), shifted.count == 1, shifted.first?.isNumber == true else {
+            return nil
+        }
+        return shifted
+    }
+
     func shiftedSymbol(for key: String, keyCode: UInt16?, command: Bool) -> String? {
         guard let code = keyCode ?? (UInt16(0)...50).first(where: { symbol(for: $0, command: command) == key }) else {
             return nil
@@ -60,13 +68,15 @@ struct ShortcutLayout {
         let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
         var state: UInt32 = 0
         var length = 0
-        var buffer = [UniChar](repeating: 0, count: 8)
         let modifiers = (command ? cmdKey : 0) | (shift ? shiftKey : 0)
-        let result = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDisplay), UInt32(modifiers >> 8), keyboardType,
-                                    UInt32(kUCKeyTranslateNoDeadKeysMask), &state, buffer.count, &length, &buffer)
-        guard result == noErr, length > 0 else { return nil }
-        let symbol = String(decoding: buffer.prefix(length), as: UTF16.self)
-        guard symbol.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-        return symbol
+        return withUnsafeTemporaryAllocation(of: UniChar.self, capacity: 8) { buffer in
+            guard let output = buffer.baseAddress else { return nil }
+            let result = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDisplay), UInt32(modifiers >> 8), keyboardType,
+                                        UInt32(kUCKeyTranslateNoDeadKeysMask), &state, buffer.count, &length, output)
+            guard result == noErr, length > 0 else { return nil }
+            let symbol = String(decoding: buffer.prefix(length), as: UTF16.self)
+            guard symbol.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            return symbol
+        }
     }
 }
