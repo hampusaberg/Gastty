@@ -137,7 +137,7 @@ Gastty stores `settings.json`, workspace data, connections and snippets in `~/Li
 
 ### Your data
 
-If Gastty can’t read or save a file, or the file needs a newer version, **Gastty Data Recovery** shows the affected path and any backup. Gastty opens terminals even when settings need repair. Changes to affected data may last only until you quit. Choose **Reveal in Finder** and follow the [recovery steps](docs/LAYOUT.md#your-data).
+If Gastty can’t read or save a file, or the file needs a newer version, **Gastty Data Recovery** shows the affected path and any backup. Gastty opens terminals even when settings need repair. Changes to affected data may last only until you quit. Choose **Reveal in Finder** and follow the [recovery steps](docs/LAYOUT.md#your-data). Gastty keeps five recent distinct recovery copies per file and a limited archive of older copies. Make a separate backup before attempting repairs.
 
 ## Build from source
 

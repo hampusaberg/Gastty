@@ -37,19 +37,27 @@ The terminal has no header in normal use. A narrow strip appears for zoom, a rea
 
 ## Your data
 
-Gastty keeps your workspace list in `workspaces.json`, with layouts and connection folders under `workspaces/<ID>/`. The top-level `connections.json` holds saved hosts and forwards. Gastty keeps a rolling `.bak` of the previous workspace list, connection files and credential metadata. Passwords stay in Keychain. New JSON files use mode 0600. A symlink stays in place when Gastty replaces its target, and the replacement retains the target’s permissions.
+Gastty keeps your workspace list in `workspaces.json`, with layouts and connection folders under `workspaces/<ID>/`. The top-level `connections.json` holds saved hosts and forwards. Gastty keeps a rolling `.bak` of the previous workspace list, connection files, snippets and credential metadata. Passwords stay in Keychain. New JSON files use mode 0600. A symlink stays in place when Gastty replaces its target, and the replacement retains the target’s permissions. Reading a malformed file leaves its permissions alone.
+
+Only `settings.json` requires an existing symlink target because its absence normally starts first-run setup. A broken settings link skips setup and protects the missing preferences. Other data files support links to an as-yet uncreated file, including shared connection files. Gastty can create the target on save when its parent directory exists. A cloud placeholder still blocks writes.
 
 ### Running two copies
 
 Gastty coordinates saves through a lock in the data directory. When another copy saves compatible data, Gastty reads the latest settings and snippets before edits and merges changes to connection records and workspaces by ID. If both copies change the same record or layout, the last save can win. Gastty backs up a changed file before replacing it. An older build or another editor may ignore the lock. Quit other copies before restoring files.
 
+If a workspace save finds that another copy deleted the active workspace, Gastty switches to a surviving workspace. Subsequent layouts and connection edits use that workspace. When a folder merge leaves an item without a parent, Gastty moves it to the top level. It also breaks folder cycles so every branch stays reachable.
+
+Credential edits wait for other copies to finish any Keychain prompt. If another copy added or removed the credential first, the list refreshes when Gastty reports the conflict. If an operation and its rollback both fail, the error describes both failures. Check for an orphaned password or metadata that no longer matches Keychain before trying again.
+
 ### When a file needs attention
 
 **Gastty Data Recovery** shows the affected path when a file is damaged, unreadable, newer than this release or cannot be saved. If settings cannot be loaded safely, Gastty opens terminals and skips first-run setup. Appearance edits can still affect the current session. Protected JSON stays untouched, and Gastty refuses edits to protected credentials before changing Keychain. After a write error, check available space and permissions and retry the edit. Pending connection saves retry on later edits and at quit. Changes may be lost when you quit.
 
-Where possible, Gastty preserves the affected bytes in a timestamped `.corrupt` or `.bak` copy. These copies can contain the same damage as the original. Repeated failures reuse identical content. Gastty keeps five recent distinct copies beside the file and packs older versions into a binary `.recovery.plist` keyed by SHA-256. To extract an archived version into a new file, list the keys with `plutil -p settings.json.recovery.plist` and use `plutil -extract HASH raw -o - settings.json.recovery.plist | base64 -D > recovered.json` with the chosen key and an unused output name.
+Where possible, Gastty preserves the affected bytes in a timestamped `.corrupt` or `.bak` copy. These copies can contain the same damage as the original. Gastty keeps the five most recently encountered distinct versions beside the file. Background cleanup packs up to 20 older versions into a binary `.recovery.plist` of at most 8 MiB per file. It discards the oldest entries first. A damaged archive moves to `.recovery.plist.corrupt` before cleanup starts a fresh archive. Only the latest damaged archive is kept.
 
-Choose **Reveal in Finder** or press Return with the panel active. Escape dismisses the panel. Keep copies of the original and its backups, save your work and quit Gastty before making repairs. Download an evicted cloud file, fix permissions, update Gastty or restore a known-good copy under the original filename. Reopen Gastty and check the affected settings, workspace or connections.
+To extract a version, list the keys with `plutil -p settings.json.recovery.plist`. Each key starts with a rank (`00-` is newest) followed by the SHA-256 digest. Older archives have only digests and no recorded time order. Use the complete key in place of `KEY` in `plutil -extract KEY raw -o - settings.json.recovery.plist | base64 -D > recovered.json`. Choose an unused output name.
+
+Choose **Reveal in Finder** on the right or press Return with the panel active. Choose **Dismiss** on the left or press Escape to close the panel. Keep copies of the original and its backups, save your work and quit Gastty before making repairs. Download an evicted cloud file, fix permissions, update Gastty or restore a known-good copy under the original filename. Reopen Gastty and check the affected settings, workspace or connections.
 
 ### Workspace recovery
 
