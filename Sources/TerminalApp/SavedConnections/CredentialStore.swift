@@ -9,6 +9,120 @@ struct SavedCredential: Identifiable, Codable, Hashable {
     var identityFile: String?
 }
 
+struct CredentialKeychain: Sendable {
+    private static let queue = DispatchQueue(label: "Gastty credential Keychain", qos: .utility)
+    typealias Item = [CFString: Any]
+    let copy: @Sendable (Item) -> (OSStatus, AnyObject?)
+    let update: @Sendable (Item, Item) -> OSStatus
+    let add: @Sendable (Item) -> OSStatus
+    let delete: @Sendable (Item) -> OSStatus
+
+    static let system = CredentialKeychain(copy: { query in
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return (status, result)
+    }, update: { SecItemUpdate($0 as CFDictionary, $1 as CFDictionary) },
+       add: { SecItemAdd($0 as CFDictionary, nil) },
+       delete: { SecItemDelete($0 as CFDictionary) })
+
+    struct Failure: LocalizedError {
+        let status: OSStatus
+
+        var errorDescription: String? {
+            let reason = SecCopyErrorMessageString(status, nil) as String? ?? "Error \(status)"
+            return "Keychain couldn’t complete the request. " + reason
+        }
+    }
+
+    private func perform<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            Self.queue.async {
+                continuation.resume(with: Result { try operation() })
+            }
+        }
+    }
+
+    func write(_ password: String, for id: UUID) async throws {
+        if password.isEmpty {
+            try await delete(for: id)
+        } else {
+            try await update(password, for: id, addIfMissing: true)
+        }
+    }
+
+    func add(_ password: String, for id: UUID) async throws {
+        try await withPassword(password, for: id) { [self] query, attributes in
+            add(query.merging(attributes) { _, value in value })
+        }
+    }
+
+    func update(_ password: String, for id: UUID, addIfMissing: Bool = false) async throws {
+        try await withPassword(password, for: id) { [self] query, attributes in
+            let status = update(query, attributes)
+            guard addIfMissing, status == errSecItemNotFound else { return status }
+            return add(query.merging(attributes) { _, value in value })
+        }
+    }
+
+    func delete(for id: UUID) async throws {
+        try await perform { [self] in
+            let status = delete(CredentialStore.passwordItem(id))
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
+        }
+    }
+
+    private func withPassword(_ password: String, for id: UUID,
+                              operation: @escaping @Sendable (Item, Item) -> OSStatus) async throws {
+        try await perform {
+            var attributes = CredentialStore.passwordAttributes(password)
+            defer {
+                if var data = attributes.removeValue(forKey: kSecValueData) as? Data { data.wipeSecret() }
+            }
+            let status = operation(CredentialStore.passwordItem(id), attributes)
+            guard status == errSecSuccess else { throw Failure(status: status) }
+        }
+    }
+
+    func passwordIDs() async throws -> Set<UUID> {
+        try await perform { [self] in
+            let (status, value) = copy(CredentialStore.presenceQuery())
+            if status == errSecItemNotFound { return [] }
+            guard status == errSecSuccess else { throw Failure(status: status) }
+            guard let rows = value as? [Item] else { throw Failure(status: errSecDecode) }
+            let prefix = "credential:"
+            return Set(rows.compactMap { row in
+                guard let account = row[kSecAttrAccount] as? String, account.hasPrefix(prefix) else { return nil }
+                return UUID(uuidString: String(account.dropFirst(prefix.count)))
+            })
+        }
+    }
+
+    func hasPassword(for id: UUID) async -> Bool {
+        (try? await perform { [self] in
+            copy(CredentialStore.presenceQuery(for: id)).0 == errSecSuccess
+        }) ?? false
+    }
+
+    func password(for id: UUID) async throws -> String {
+        try await perform { [self] in
+            var data = try passwordData(for: id)
+            defer { data.wipeSecret() }
+            guard let password = String(data: data, encoding: .utf8) else { throw Failure(status: errSecDecode) }
+            return password
+        }
+    }
+
+    private func passwordData(for id: UUID) throws -> Data {
+        var query = CredentialStore.passwordItem(id)
+        query[kSecReturnData] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        let (status, value) = copy(query)
+        guard status == errSecSuccess else { throw Failure(status: status) }
+        guard let data = value as? Data else { throw Failure(status: errSecDecode) }
+        return data
+    }
+}
+
 final class CredentialStore {
     static let shared = CredentialStore()
     static let changedNotification = Notification.Name("TerminalCredentialsDidChange")
@@ -18,27 +132,55 @@ final class CredentialStore {
     private static let keychainService =
         Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
 
-    private init() { load() }
+    let keychain: CredentialKeychain
+    private let directory: URL?
+    @MainActor private var saving = false
 
-    func add(_ credential: SavedCredential, password: String? = nil) {
-        if let password, !password.isEmpty { setPassword(password, for: credential.id) }
-        credentials.append(credential)
-        save()
-        notify()
+    private convenience init() {
+        self.init(keychain: .system, directory: PrivateStorage.supportDirectory())
     }
 
-    func update(_ credential: SavedCredential, password: String? = nil) {
-        guard let idx = credentials.firstIndex(where: { $0.id == credential.id }) else { return }
-        if let password { setPassword(password, for: credential.id) }
-        credentials[idx] = credential
-        save()
-        notify()
+    init(keychain: CredentialKeychain, directory: URL?) {
+        self.keychain = keychain
+        self.directory = directory
+        load()
     }
 
-    func remove(_ credential: SavedCredential) {
-        deletePassword(for: credential.id)
-        credentials.removeAll { $0.id == credential.id }
-        save()
+    @MainActor func add(_ credential: SavedCredential, password: String? = nil) async throws {
+        try await commit(credentials + [credential], id: credential.id, password: password == "" ? nil : password)
+    }
+
+    @MainActor func update(_ credential: SavedCredential, password: String? = nil) async throws {
+        guard let idx = credentials.firstIndex(where: { $0.id == credential.id }) else {
+            throw KeyFailure("This credential no longer exists.")
+        }
+        var updated = credentials
+        updated[idx] = credential
+        try await commit(updated, id: credential.id, password: password)
+    }
+
+    @MainActor func remove(_ credential: SavedCredential) async throws {
+        try await commit(credentials.filter { $0.id != credential.id }, id: credential.id, password: "")
+    }
+
+    @MainActor private func commit(_ updated: [SavedCredential], id: UUID, password: String?) async throws {
+        guard !saving else { throw KeyFailure("A credential is already being saved. Try again shortly.") }
+        guard let url = fileURL() else { throw KeyFailure("The credentials folder is unavailable.") }
+        saving = true
+        defer { saving = false }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(File(version: 1, credentials: updated))
+        if let password { try await keychain.write(password, for: id) }
+        do {
+            try PrivateStorage.write(data, to: url)
+        } catch {
+            if password != nil {
+                throw KeyFailure("Keychain was updated, but the credential file couldn’t be saved. " + error.localizedDescription)
+            }
+            throw error
+        }
+        credentials = updated
         notify()
     }
 
@@ -48,7 +190,7 @@ final class CredentialStore {
 
     private static func account(for id: UUID) -> String { "credential:\(id.uuidString)" }
 
-    private static func passwordItem(_ id: UUID) -> [CFString: Any] {
+    fileprivate static func passwordItem(_ id: UUID) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword,
          kSecAttrService: keychainService,
          kSecAttrAccount: account(for: id)]
@@ -59,41 +201,11 @@ final class CredentialStore {
          kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
     }
 
-    private func setPassword(_ password: String, for id: UUID) {
-        guard !password.isEmpty else { deletePassword(for: id); return }
-        let query = Self.passwordItem(id)
-        let attributes = Self.passwordAttributes(password)
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            let item = query.merging(attributes) { _, value in value }
-            SecItemAdd(item as CFDictionary, nil)
-        }
-    }
-
-    func password(for id: UUID) -> String? {
-        var query = Self.passwordItem(id)
-        query[kSecReturnData] = true
-        query[kSecMatchLimit] = kSecMatchLimitOne
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    static func presenceQuery(for id: UUID) -> [CFString: Any] {
-        var query = passwordItem(id)
-        query[kSecReturnAttributes] = true
-        query[kSecMatchLimit] = kSecMatchLimitOne
+    static func presenceQuery(for id: UUID? = nil) -> [CFString: Any] {
+        var query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: keychainService,
+                                      kSecReturnAttributes: true, kSecMatchLimit: id == nil ? kSecMatchLimitAll : kSecMatchLimitOne]
+        if let id { query[kSecAttrAccount] = account(for: id) }
         return query
-    }
-
-    func hasPassword(for id: UUID) -> Bool {
-        var attributes: AnyObject?
-        return SecItemCopyMatching(Self.presenceQuery(for: id) as CFDictionary, &attributes) == errSecSuccess
-    }
-
-    private func deletePassword(for id: UUID) {
-        SecItemDelete(Self.passwordItem(id) as CFDictionary)
     }
 
     private struct File: Codable {
@@ -102,7 +214,7 @@ final class CredentialStore {
     }
 
     private func fileURL() -> URL? {
-        PrivateStorage.supportDirectory()?.appendingPathComponent("credentials.json")
+        directory?.appendingPathComponent("credentials.json")
     }
 
     private func load() {
@@ -110,15 +222,6 @@ final class CredentialStore {
               let data = try? PrivateStorage.read(url),
               let file = try? JSONDecoder().decode(File.self, from: data) else { return }
         credentials = file.credentials
-    }
-
-    private func save() {
-        guard let url = fileURL() else { return }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(File(version: 1, credentials: credentials)) {
-            try? PrivateStorage.write(data, to: url)
-        }
     }
 
     private func notify() {
@@ -135,12 +238,11 @@ final class CredentialStore {
         let route = promptRoute(for: connection, jump: jump, account: account)
         guard !route.accounts.isEmpty else { return nil }
         return AskpassSession(target: connection.displayName, accounts: route.accounts, hopCount: route.hopCount,
-                              window: window, helper: helper)
+                              window: window, destinationHost: connection.host, helper: helper)
     }
 
     static func passwordAccount(_ id: UUID) -> String? {
-        guard let user = shared.credential(id: id)?.user, shared.hasPassword(for: id) else { return nil }
-        return user
+        shared.credential(id: id)?.user
     }
 
     static func promptRoute(for connection: SavedConnection, jump: SavedConnection?,

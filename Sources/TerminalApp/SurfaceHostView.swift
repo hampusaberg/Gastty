@@ -19,6 +19,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     func prepareForClose() {
         guard !closing else { return }
         closing = true
+        prompts?.close()
         stopSigning()
         outputPicker = nil
         progressBar?.stop()
@@ -84,7 +85,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     weak var session: Session?
 
     let initialCommand: String?
-    weak var prompts: AskpassSession?
+    let prompts: AskpassSession?
     let connectionID: UUID?
     let launch: SSHLaunch?
     weak var touchOverlay: NSView?
@@ -127,6 +128,10 @@ final class SurfaceHostView: NSView, SecureInputHost {
                                                             .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
                                        owner: self, userInfo: nil))
         registerForDraggedTypes([.fileURL])
+        prompts?.processID = { [weak self] in
+            guard let surface = self?.surface else { return 0 }
+            return pid_t(exactly: ghostty_surface_foreground_pid(surface)) ?? 0
+        }
         prompts?.touchPrompt = launch?.touch
         launch?.touch.onChange = { [weak self] in self?.showTouchPrompt($0) }
         if restoredID != nil { showDisconnected(status: nil) }

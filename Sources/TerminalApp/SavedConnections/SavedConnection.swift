@@ -80,10 +80,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
 
     func command(using launch: Transport, statusFile: String? = nil, notice: String? = nil,
                  launcher: String? = Self.launcher) throws -> String {
-        var parts = launch.options
-        if !launch.route.isEmpty { parts += ["-t"] + launch.route }
-        parts += try PortForward.arguments(forwards)
-        parts += ["--", launch.destination]
+        let parts = try launch.loginArguments(forwards: forwards)
         let privateLogin = launch.agents.isEmpty && forwards.isEmpty && launch.options.contains("ControlPath=none")
         return (privateLogin ? "env GASTTY_SSH_PRIVATE=1 " : "")
             + terminalCommand(binary: launch.binary, parts: parts, statusFile: statusFile, notice: notice, launcher: launcher)
@@ -95,6 +92,14 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         var route: [String]
         var destination: String
         var agents = [PIVAgent]()
+
+        func loginArguments(forwards: [PortForward], tunnel: Bool = false) throws -> [String] {
+            var arguments = (tunnel ? ["-N", "-T"] : []) + options
+            if !tunnel && !route.isEmpty { arguments.append("-t") }
+            arguments += route
+            arguments += try PortForward.arguments(forwards)
+            return arguments + ["--", destination]
+        }
 
         func forUpload() -> Transport {
             var copy = self
@@ -135,15 +140,14 @@ struct SavedConnection: Identifiable, Codable, Hashable {
     }
 
     private func terminalCommand(binary: String?, parts: [String], statusFile: String?, notice: String?, launcher: String?) -> String {
-        let arguments = parts.map(Self.shellQuote).joined(separator: " ")
         guard let helper = launcher else {
-            return "env TERM=xterm-256color \(Self.shellQuote(binary ?? "ssh")) \(arguments)"
+            return "env TERM=xterm-256color \(KeyTools.command([binary ?? "ssh"] + parts))"
         }
-        let supervisor = statusFile.map { "pane " + Self.shellQuote($0) + " " } ?? ""
+        let supervisor = statusFile.map { ["pane", $0] } ?? []
         let mode = (compatibility ?? .auto).rawValue
-        let message = notice.map { "GASTTY_SSH_NOTICE=" + Self.shellQuote($0) + " " } ?? ""
-        let override = message + (binary.map { "GASTTY_SSH_BIN=" + Self.shellQuote($0) + " " } ?? "")
-        return "env \(override)/bin/bash \(Self.shellQuote(helper)) \(supervisor)\(mode) \(arguments)"
+        let message = notice.map { "GASTTY_SSH_NOTICE=" + KeyTools.quote($0) + " " } ?? ""
+        let override = message + (binary.map { "GASTTY_SSH_BIN=" + KeyTools.quote($0) + " " } ?? "")
+        return "env \(override)/bin/bash " + KeyTools.command([helper] + supervisor + [mode] + parts)
     }
 
     func jumpArguments(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> [String] {
@@ -199,12 +203,8 @@ struct SavedConnection: Identifiable, Codable, Hashable {
             launch = ["/bin/bash", helper, "jump", ssh]
         }
         let prefix = KeyTools.command(launch + options).replacingOccurrences(of: "%", with: "%%")
-        let command = "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + Self.shellQuote("\(user)@\(target.host)")
+        let command = "ProxyCommand=" + prefix + " -W '[%h]:%p' -- " + KeyTools.quote("\(user)@\(target.host)")
         return JumpRoute(arguments: ["-o", command], label: spec, agent: agent, usesKey: effective.securityKeyID != nil)
-    }
-
-    private static func shellQuote(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     func sshCommand(with credential: SavedCredential?) -> String {
