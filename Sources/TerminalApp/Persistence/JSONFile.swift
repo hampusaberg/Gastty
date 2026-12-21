@@ -72,6 +72,7 @@ final class JSONFile {
     let url: URL
     private let directory: URL
     private let keepBackup: Bool
+    private let requireLinkTarget: Bool
     private let canSave: () throws -> Bool
     private var original: Data?
     private var version = 1
@@ -79,9 +80,11 @@ final class JSONFile {
     private(set) var issue: StorageIssue?
     var isReadOnly: Bool { issue != nil }
 
-    init(_ url: URL, keepBackup: Bool = false, directory: URL? = nil, canSave: @escaping () throws -> Bool = { true }) {
+    init(_ url: URL, keepBackup: Bool = false, directory: URL? = nil, requireLinkTarget: Bool = false,
+         canSave: @escaping () throws -> Bool = { true }) {
         self.url = url
         self.keepBackup = keepBackup
+        self.requireLinkTarget = requireLinkTarget
         self.directory = directory ?? url.deletingLastPathComponent()
         self.canSave = canSave
     }
@@ -149,6 +152,7 @@ final class JSONFile {
         var info = stat()
         if stat(url.path, &info) != 0 {
             guard errno == ENOENT else { throw CocoaError(.fileReadUnknown) }
+            if requireLinkTarget, lstat(url.path, &info) == 0 { throw CocoaError(.fileReadUnknown) }
             let target = try resolvedTarget()
             let placeholder = target.deletingLastPathComponent().appendingPathComponent("." + target.lastPathComponent + ".icloud")
             guard !FileManager.default.fileExists(atPath: placeholder.path) else { throw CocoaError(.fileReadUnknown) }

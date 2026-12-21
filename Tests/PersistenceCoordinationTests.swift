@@ -252,3 +252,33 @@ extension PersistenceSafetyTests {
         XCTAssertEqual(issues.map(\.reason), [.malformed])
     }
 }
+
+extension PersistenceSafetyTests {
+    func testBrokenSettingsLinkIsNotFirstLaunch() throws {
+        try fm.createSymbolicLink(atPath: settings.path, withDestinationPath: "offline.json")
+        let store = SettingsStore(directory: directory)
+        XCTAssertFalse(store.shouldOnboard())
+        store.update { $0.fontSize = 17 }
+        XCTAssertEqual(issues.map(\.reason), [.unreadable])
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: settings.path), "offline.json")
+        XCTAssertFalse(fm.fileExists(atPath: directory.appendingPathComponent("offline.json").path))
+    }
+
+    func testPreexistingCopiesAreCompactedEvenWhenOldestContentsRecur() throws {
+        let inputs = (0...6).map { Data("old-\($0)".utf8) }
+        for (index, bytes) in (inputs + [inputs[6]]).enumerated() {
+            let url = settings.appendingPathExtension("2026-01-01T00-00-00Z-\(UUID().uuidString).corrupt")
+            try bytes.write(to: url)
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(index))], ofItemAtPath: url.path)
+        }
+        try inputs[0].write(to: settings)
+        for _ in 0..<2 { _ = SettingsStore(directory: directory) }
+        let archive = settings.appendingPathExtension("recovery.plist")
+        XCTAssertEqual(issues.compactMap(\.backup), [archive, archive])
+        let old = try PropertyListDecoder().decode([String: Data].self, from: Data(contentsOf: archive))
+        XCTAssertEqual(Set(old.values), Set(inputs.prefix(2)))
+        let copies = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "corrupt" }
+        XCTAssertEqual(copies.count, 5)
+        XCTAssertEqual(try Set(copies.map { try Data(contentsOf: $0) }), Set(inputs.suffix(5)))
+    }
+}

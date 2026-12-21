@@ -47,7 +47,7 @@ final class SettingsStore {
     }
 
     init(directory: URL?) {
-        file = directory.map { JSONFile($0.appendingPathComponent("settings.json")) }
+        file = directory.map { JSONFile($0.appendingPathComponent("settings.json"), requireLinkTarget: true) }
         let document = try? file?.read(Document.self)
         settings = document?.settings ?? AppSettings()
         if document?.recovered == true { file?.preserveMalformedFields() }
