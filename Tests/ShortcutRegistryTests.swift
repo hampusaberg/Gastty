@@ -145,7 +145,8 @@ final class ShortcutRegistryTests: XCTestCase {
         let french = try layout("French", type: 41)
         let us = try layout("US", type: 40)
         let registry = ShortcutRegistry(overrides: [:])
-        let menu = NSMenu()
+        let menu = ShortcutMainMenu()
+        menu.shortcutLayout = french
         let submenu = NSMenu()
         menu.addItem(withTitle: "Window", action: nil, keyEquivalent: "").submenu = submenu
         for digit in 0...9 {
@@ -175,9 +176,34 @@ final class ShortcutRegistryTests: XCTestCase {
                 XCTAssertEqual(applied.keyEquivalent, digit)
                 XCTAssertEqual(applied.keyEquivalentModifierMask, .command)
                 dispatched = nil
-                XCTAssertTrue(TerminalMenuShortcuts.performKeyEquivalent(with: event, menu: menu, in: french))
+                XCTAssertTrue(menu.performKeyEquivalent(with: event))
                 XCTAssertEqual(dispatched, item.title)
             }
+        }
+    }
+
+    @MainActor func testMainMenuPrefersOriginalEquivalentBeforeFrenchDigitFallback() throws {
+        let french = try layout("French", type: 41)
+        let menu = ShortcutMainMenu()
+        menu.shortcutLayout = french
+        let digit = menu.addItem(withTitle: "Digit", action: #selector(matched(_:)), keyEquivalent: "1")
+        let symbol = menu.addItem(withTitle: "Symbol", action: #selector(matched(_:)), keyEquivalent: "&")
+        digit.target = self
+        symbol.target = self
+        let press = try event(18, .command, in: french)
+        XCTAssertEqual(menu.fallbackDigit(for: press), "1")
+        XCTAssertTrue(menu.performKeyEquivalent(with: press))
+        XCTAssertEqual(dispatched, "Symbol")
+        menu.removeItem(symbol)
+        for mods: ShortcutModifiers in [.command, [.command, .option], [.command, .control]] {
+            let press = try event(18, mods, in: french)
+            digit.keyEquivalentModifierMask = mods.eventFlags
+            dispatched = nil
+            XCTAssertTrue(menu.performKeyEquivalent(with: press))
+            XCTAssertEqual(dispatched, "Digit")
+        }
+        for mods: ShortcutModifiers in [.option, .control, [.command, .shift]] {
+            XCTAssertNil(try menu.fallbackDigit(for: event(18, mods, in: french)))
         }
     }
 

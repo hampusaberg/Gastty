@@ -77,7 +77,7 @@ extension SurfaceHostView {
         let slash = control && event.charactersIgnoringModifiers == "/"
         let route = keyBindings.route(binding: binding, menuItem: menuItem(for: event),
                                       controlEquivalent: slash || (control && event.charactersIgnoringModifiers == "\r")) {
-            TerminalMenuShortcuts.performKeyEquivalent(with: event, menu: NSApp.mainMenu, in: .current)
+            NSApp.mainMenu?.performKeyEquivalent(with: event) == true
         }
         switch route {
         case .handled:

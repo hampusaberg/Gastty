@@ -159,6 +159,25 @@ struct ShortcutBinding: Codable, Hashable {
     }
 }
 
+final class ShortcutMainMenu: NSMenu {
+    var shortcutLayout: ShortcutLayout?
+
+    func fallbackDigit(for event: NSEvent) -> String? {
+        guard event.type == .keyDown, event.modifierFlags.contains(.command), !event.modifierFlags.contains(.shift),
+              let digit = shortcutLayout?.commandDigit(for: event.keyCode), digit != event.charactersIgnoringModifiers else { return nil }
+        return digit
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        guard let digit = fallbackDigit(for: event),
+              let equivalent = NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+                  timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil, characters: digit,
+                  charactersIgnoringModifiers: digit, isARepeat: event.isARepeat, keyCode: event.keyCode) else { return false }
+        return super.performKeyEquivalent(with: equivalent)
+    }
+}
+
 struct ShortcutEntry: Identifiable {
     let id: String
     let menuTitle: String

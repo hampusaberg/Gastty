@@ -81,7 +81,8 @@ final class ShortcutConflictDetector {
             suppressedUntil = nil
         }
         guard event.modifierFlags.contains(.command), NSApp.isActive else { return }
-        guard let chars = ShortcutBinding.key(for: event), !chars.isEmpty else { return }
+        guard (NSApp.mainMenu as? ShortcutMainMenu)?.fallbackDigit(for: event) == nil,
+              let chars = ShortcutBinding.key(for: event), !chars.isEmpty else { return }
 
         let pressed = ShortcutBinding(
             key: chars,

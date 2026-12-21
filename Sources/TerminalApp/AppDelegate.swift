@@ -684,7 +684,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeMainMenu() -> NSMenu {
-        let main = NSMenu()
+        let main = ShortcutMainMenu()
+        main.shortcutLayout = .current
 
         let appItem = NSMenuItem(); main.addItem(appItem)
         let appMenu = NSMenu(); appItem.submenu = appMenu
