@@ -147,13 +147,7 @@ final class KeyboardShortcutsView: NSView {
     }
 
     private func canAssign(_ binding: ShortcutBinding, to id: String) -> Bool {
-        let conflict = registry.conflict(for: binding, excluding: id)?.menuTitle
-        let key = binding.currentKey.lowercased()
-        let fixed = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
-            $0.identifier == nil && binding.isBound && $0.keyEquivalent.lowercased() == key
-                && ShortcutModifiers(eventFlags: $0.keyEquivalentModifierMask) == binding.mods
-        }
-        guard let title = conflict ?? fixed?.title else { return true }
+        guard let title = registry.conflictTitle(for: binding, excluding: id, menu: NSApp.mainMenu) else { return true }
         registryChanged()
         let alert = NSAlert()
         alert.messageText = "\(binding.displayString) is already assigned to \(title)."

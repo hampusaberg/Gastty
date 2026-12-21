@@ -5,8 +5,101 @@ import XCTest
 final class ShortcutRegistryTests: XCTestCase {
     @MainActor private func layout(_ id: String, type: UInt32) throws -> ShortcutLayout {
         let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout." + id] as CFDictionary
-        let sources = TISCreateInputSourceList(filter, true).takeRetainedValue() as? [TISInputSource]
+        let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource]
         return try XCTUnwrap(sources?.first.flatMap { ShortcutLayout(source: $0, keyboardType: type) }, id)
+    }
+
+    private var dispatched: String?
+
+    @objc private func matched(_ sender: NSMenuItem) {
+        dispatched = sender.title
+    }
+
+    @MainActor func testDefaultMenuDispatchOnTranslatedLayouts() throws {
+        _ = NSApplication.shared
+        let registry = ShortcutRegistry(overrides: [:])
+        let commands = registry.entries.filter { $0.default.isBound && $0.default.keyCode == nil }
+        for id in ["US", "Swedish", "Swedish-Pro", "German", "French"] {
+            let layout = try layout(id, type: 41)
+            let menu = NSMenu()
+            for entry in commands {
+                let item = menu.addItem(withTitle: entry.id, action: #selector(matched(_:)), keyEquivalent: "")
+                entry.default.apply(to: item, in: layout)
+                item.target = self
+            }
+            for entry in commands {
+                let event = try translatedEvent(for: entry.default, in: layout)
+                dispatched = nil
+                XCTAssertTrue(menu.performKeyEquivalent(with: event), "\(id) \(entry.id)")
+                XCTAssertEqual(dispatched, entry.id, id)
+            }
+        }
+    }
+
+    @MainActor private func translatedEvent(for binding: ShortcutBinding, in layout: ShortcutLayout) throws -> NSEvent {
+        let special: [String: UInt16] = ["\r": 36, "\u{f70d}": 109, "\u{f700}": 126, "\u{f701}": 125]
+        var flags = binding.mods.eventFlags
+        let code: UInt16
+        if let key = special[binding.key] {
+            code = key
+            if key != 36 { flags.insert(.function) }
+        } else if let key = (UInt16(0)...50).first(where: { layout.symbol(for: $0) == binding.key }) {
+            code = key
+        } else {
+            code = try XCTUnwrap((UInt16(0)...50).first { layout.symbol(for: $0, shift: true) == binding.key }, binding.key)
+            flags.insert(.shift)
+        }
+        let shifted = flags.contains(.shift)
+        let ignoring = layout.symbol(for: code, shift: shifted) ?? binding.key
+        let chars = layout.symbol(for: code, command: flags.contains(.command), shift: shifted) ?? binding.key
+        return try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+            windowNumber: 0, context: nil, characters: chars, charactersIgnoringModifiers: ignoring, isARepeat: false, keyCode: code))
+    }
+
+    @MainActor func testShiftCommaDispatchesUsingCurrentLayoutTranslation() throws {
+        _ = NSApplication.shared
+        guard let layout = ShortcutLayout.current, let code = (UInt16(0)...50).first(where: { layout.symbol(for: $0) == "," }) else {
+            throw XCTSkip("Current input source has no unshifted comma.")
+        }
+        let key = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+        key.flags = [.maskCommand, .maskShift]
+        let event = try XCTUnwrap(NSEvent(cgEvent: key))
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "Reload", action: #selector(matched(_:)), keyEquivalent: "")
+        ShortcutRegistry(overrides: [:]).binding(for: "reloadConfig").apply(to: item, in: layout)
+        item.target = self
+        XCTAssertTrue(menu.performKeyEquivalent(with: event))
+        XCTAssertEqual(dispatched, "Reload")
+    }
+
+    @MainActor func testFixedMenuConflictAppearsAndClearsWithInputSource() throws {
+        let registry = ShortcutRegistry(overrides: [:])
+        let menu = NSMenu()
+        let root = NSMenuItem()
+        menu.addItem(root)
+        let app = NSMenu()
+        root.submenu = app
+        app.addItem(withTitle: "Quit Gastty", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let us = try layout("US", type: 40)
+        let dvorak = try layout("Dvorak", type: 40)
+        let key = try XCTUnwrap(dvorak.symbol(for: 12))
+        let binding = ShortcutBinding(key: key, mods: .command, keyCode: 12)
+        XCTAssertNil(registry.conflictTitle(for: binding, excluding: "quickTerminal", menu: menu, in: dvorak))
+        XCTAssertEqual(registry.conflictTitle(for: binding, excluding: "quickTerminal", menu: menu, in: us), "Quit Gastty")
+        XCTAssertNil(registry.conflictTitle(for: binding, excluding: "quickTerminal", menu: menu, in: dvorak))
+    }
+
+    @MainActor func testImplicitShiftConflictsWithPhysicalHotkey() throws {
+        let registry = ShortcutRegistry(overrides: [:])
+        let swedish = try layout("Swedish", type: 41)
+        let us = try layout("US", type: 40)
+        let plus = ShortcutBinding(key: "=", mods: [.command, .shift], keyCode: 24)
+        XCTAssertEqual(registry.conflict(for: plus, excluding: "quickTerminal", in: us)?.id, "zoomIn")
+        let equals = ShortcutBinding(key: "0", mods: [.control, .command, .shift], keyCode: 29)
+        XCTAssertEqual(registry.conflict(for: equals, excluding: "quickTerminal", in: swedish)?.id, "equalizeSplits")
+        XCTAssertNil(registry.conflict(for: equals, excluding: "quickTerminal", in: us))
+        let comma = ShortcutBinding(key: ",", mods: [.command, .shift], keyCode: 43)
+        XCTAssertEqual(registry.conflict(for: comma, excluding: "quickTerminal", in: swedish)?.id, "reloadConfig")
     }
 
     @MainActor func testPhysicalShortcutOnANSIAndISO() throws {

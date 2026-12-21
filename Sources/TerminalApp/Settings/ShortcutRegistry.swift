@@ -46,8 +46,47 @@ struct ShortcutBinding: Codable, Hashable {
     static let unbound = ShortcutBinding(key: "", mods: [])
 
     static func key(for event: NSEvent) -> String? {
-        if event.modifierFlags.contains(.shift), event.characters(byApplyingModifiers: []) == "," { return "," }
-        return event.charactersIgnoringModifiers?.lowercased()
+        let flags = event.modifierFlags
+        let chars = event.charactersIgnoringModifiers
+        if flags.contains(.shift), let base = event.characters(byApplyingModifiers: []),
+           isPrintableSymbol(base) {
+            return base
+        }
+        if flags.contains(.command), flags.isDisjoint(with: [.control, .option]),
+           let text = event.characters, text.first?.isLetter == true {
+            return text.lowercased()
+        }
+        return chars?.lowercased()
+    }
+
+    private static func isPrintableSymbol(_ key: String) -> Bool {
+        guard key.count == 1, let character = key.first else { return false }
+        return character.isPunctuation || character.isSymbol || character.isNumber
+    }
+
+    private func menuKey(in layout: @autoclosure () -> ShortcutLayout?) -> String {
+        if let keyCode {
+            return layout()?.symbol(for: keyCode, command: mods.contains(.command)) ?? key
+        }
+        guard mods.contains(.shift), Self.isPrintableSymbol(key) else { return key }
+        return layout()?.shiftedSymbol(for: key) ?? key
+    }
+
+    @MainActor func apply(to item: NSMenuItem, in layout: @autoclosure () -> ShortcutLayout? = .current) {
+        let equivalent = menuKey(in: layout())
+        item.keyEquivalent = mods.contains(.shift) ? equivalent.uppercased() : equivalent
+        item.keyEquivalentModifierMask = mods.eventFlags
+        if equivalent != key { item.allowsAutomaticKeyEquivalentLocalization = false }
+    }
+
+    func conflictKey(in layout: ShortcutLayout?) -> ShortcutBinding {
+        var symbol = menuKey(in: layout)
+        var flags = mods
+        if flags.contains(.shift) {
+            if let keyCode, let shifted = layout?.symbol(for: keyCode, shift: true) { symbol = shifted }
+            if Self.isPrintableSymbol(symbol) { flags.remove(.shift) }
+        }
+        return ShortcutBinding(key: symbol.lowercased(), mods: flags)
     }
 
     var isBound: Bool { !key.isEmpty }
@@ -69,10 +108,6 @@ struct ShortcutBinding: Codable, Hashable {
 
     func matches(_ other: ShortcutBinding) -> Bool {
         self == other || keyCode != nil && keyCode == other.keyCode && mods == other.mods
-    }
-
-    var currentKey: String {
-        keyCode == nil ? key : resolvedKey(in: .current)
     }
 
     var displayString: String {
@@ -202,11 +237,26 @@ final class ShortcutRegistry {
 
     func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout? = .current) -> ShortcutEntry? {
         guard candidate.isBound else { return nil }
-        let key = candidate.resolvedKey(in: layout).lowercased()
+        let key = candidate.conflictKey(in: layout)
         return entries.first {
             let other = binding(for: $0.id)
-            return $0.id != id && other.mods == candidate.mods && other.resolvedKey(in: layout).lowercased() == key
+            return $0.id != id && other.isBound && other.conflictKey(in: layout) == key
         }
+    }
+
+    @MainActor func conflictTitle(for candidate: ShortcutBinding, excluding id: String,
+                                  menu: NSMenu?, in layout: ShortcutLayout? = .current) -> String? {
+        guard candidate.isBound else { return nil }
+        if let entry = conflict(for: candidate, excluding: id, in: layout) { return entry.menuTitle }
+        let key = candidate.conflictKey(in: layout)
+        for root in menu?.items ?? [] {
+            for item in root.submenu?.items ?? [] where !item.keyEquivalent.isEmpty {
+                if let identifier = item.identifier, entry(for: identifier.rawValue) != nil { continue }
+                let fixed = ShortcutBinding(key: item.keyEquivalent, mods: ShortcutModifiers(eventFlags: item.keyEquivalentModifierMask))
+                if fixed.conflictKey(in: layout) == key { return item.title }
+            }
+        }
+        return nil
     }
 
     func isOverridden(_ id: String) -> Bool {

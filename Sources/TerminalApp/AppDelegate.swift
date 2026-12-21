@@ -1,5 +1,4 @@
 import AppKit
-import Carbon
 import GhosttyKit
 import Sparkle
 import UserNotifications
@@ -99,10 +98,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(keyboardLayoutChanged),
-            name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
-            suspensionBehavior: .deliverImmediately)
         QuickTerminalHotKey.shared.start { [weak self] in self?.toggleQuickTerminal(nil) }
         NotificationCenter.default.addObserver(self, selector: #selector(quickTerminalChanged),
                                                name: SettingsStore.quickTerminalChanged, object: nil)
@@ -260,13 +255,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         (quickTerminal?.window as? QuickTerminalPanel)?.toggle()
     }
 
-    @objc private func keyboardLayoutChanged() {
-        NotificationCenter.default.post(name: ShortcutRegistry.changedNotification, object: nil)
-    }
-
     @objc private func shortcutsDidChange(_ note: Notification) {
-        QuickTerminalHotKey.shared.refresh()
         NSApp.mainMenu = makeMainMenu()
+        QuickTerminalHotKey.shared.refresh()
         palette?.refreshShortcuts()
     }
 
@@ -281,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             quickTerminal?.syncDisplayWhenVisible()
             controllers.forEach { $0.syncDisplayWhenVisible() }
             NSApp.mainMenu = makeMainMenu()
+            QuickTerminalHotKey.shared.refresh()
             conflictDetector.restartBehaviouralMonitoring()
             conflictDetector.suppressBehaviouralDetection(for: 8)
         }
@@ -676,11 +668,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return menu.addItem(withTitle: id, action: action, keyEquivalent: "")
         }
         let binding = ShortcutRegistry.shared.binding(for: id)
-        let item = menu.addItem(withTitle: entry.menuTitle,
-                                action: action,
-                                keyEquivalent: binding.currentKey)
+        let item = menu.addItem(withTitle: entry.menuTitle, action: action, keyEquivalent: "")
         item.identifier = NSUserInterfaceItemIdentifier(id)
-        item.keyEquivalentModifierMask = binding.mods.eventFlags
+        binding.apply(to: item)
         item.target = entry.usesResponderChain ? nil : self
         return item
     }
