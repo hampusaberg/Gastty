@@ -113,9 +113,7 @@ enum PersistedOrientation: String, Codable {
 
 enum AppPersistence {
     static func load() -> PersistedAppState? {
-        guard let url = storeURL(),
-              let data = try? PrivateStorage.read(url) else { return nil }
-        return try? JSONDecoder().decode(PersistedAppState.self, from: data)
+        try? WorkspaceStore.shared.stateFile?.read(PersistedAppState.self)
     }
 
     static func saveOpenWindows(_ state: PersistedAppState, write: (PersistedAppState) -> Void = save) {
@@ -124,16 +122,6 @@ enum AppPersistence {
     }
 
     static func save(_ state: PersistedAppState) {
-        guard let url = storeURL() else { return }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(state) {
-            try? PrivateStorage.write(data, to: url)
-        }
-    }
-
-    private static func storeURL() -> URL? {
-        WorkspaceStore.activeWorkspaceDirectory()?
-            .appendingPathComponent("state.json")
+        _ = try? WorkspaceStore.shared.stateFile?.save(state)
     }
 }

@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 struct ConnectionOutline {
     enum Row {
@@ -23,7 +22,9 @@ struct ConnectionOutline {
 
 final class ConnectionStore {
     static let shared = ConnectionStore()
-    static var onSharedSaveFailure: ((String, URL?) -> Void)?
+    static var sharedSaveFailure: ((String, URL?) -> Void)? {
+        didSet { if isSharedLoaded { shared.onSaveFailure = sharedSaveFailure } }
+    }
     private(set) static var isSharedLoaded = false
 
     static let changedNotification = Notification.Name("TerminalConnectionsDidChange")
@@ -204,7 +205,7 @@ final class ConnectionStore {
         refs.removeAll { $0.connectionID == connection.id }
         refsByWorkspace[activeID] = refs
 
-        let deleteRecord = workspaces(for: connection.id).isEmpty
+        let deleteRecord = workspaces(for: connection.id).isEmpty && !workspaceFiles.values.contains(where: \.isReadOnly)
         if deleteRecord {
             allConnections.removeAll { $0.id == connection.id }
         }
@@ -329,12 +330,12 @@ final class ConnectionStore {
 
     private let directory: URL?
     private let activeWorkspaceID: () -> UUID
-    private var protectedFiles: Set<URL> = []
+    private var globalFile: JSONFile?
+    private var workspaceFiles: [UUID: JSONFile] = [:]
 
     private var pendingWorkspaces: Set<UUID> = []
     private enum GlobalSave { case migration, edit }
     private var pendingGlobalSave: GlobalSave?
-    private var backups: [URL: URL] = [:]
     private var currentFailure: (path: String, backup: URL?)?
 
     var onSaveFailure: ((String, URL?) -> Void)? {
@@ -357,8 +358,8 @@ final class ConnectionStore {
 
     private convenience init() {
         let store = WorkspaceStore.shared
-        self.init(directory: PrivateStorage.supportDirectory(), workspaceIDs: store.workspaces.map(\.id),
-                  onSaveFailure: Self.onSharedSaveFailure) { store.activeID }
+        self.init(directory: store.directory, workspaceIDs: store.workspaces.map(\.id),
+                  onSaveFailure: Self.sharedSaveFailure) { store.activeID }
         Self.isSharedLoaded = true
         NotificationCenter.default.addObserver(
             self,
@@ -389,6 +390,7 @@ final class ConnectionStore {
         }
         for wsID in refsByWorkspace.keys where !known.contains(wsID) {
             pendingWorkspaces.remove(wsID)
+            workspaceFiles[wsID] = nil
             refsByWorkspace[wsID] = nil
             foldersByWorkspace[wsID] = nil
         }
@@ -396,59 +398,29 @@ final class ConnectionStore {
         notify()
     }
 
-    private func read(_ url: URL) -> Data? {
-        do {
-            return try PrivateStorage.read(url)
-        } catch CocoaError.fileReadNoSuchFile {
-            return nil
-        } catch {
-            protectedFiles.insert(url)
-            return nil
-        }
-    }
-
     private func loadAll(_ workspaceIDs: [UUID]) {
-        guard let global = globalURL() else { return }
-        let decoder = JSONDecoder()
-        if let data = read(global) {
-            if let file = try? decoder.decode(GlobalConnectionsFile.self, from: data), file.version == 1 {
-                allConnections = file.connections
-            } else {
-                protectedFiles.insert(global)
-            }
-        }
-
+        guard let directory else { return }
+        let global = JSONFile(directory.appendingPathComponent("connections.json"), keepBackup: true)
+        globalFile = global
+        allConnections = (try? global.read(decode: GlobalConnectionsFile.decode))?.connections ?? []
         var known = Set(allConnections.map(\.id))
+        workspaceFiles = WorkspaceStore.workspaceFiles("connections.json", ids: workspaceIDs, directory: directory, keepBackup: true)
         for id in workspaceIDs {
             foldersByWorkspace[id] = []
             refsByWorkspace[id] = []
-            guard let url = workspaceURL(id), let data = read(url) else { continue }
-            if let file = try? decoder.decode(WorkspaceConnectionsFileV3.self, from: data), file.version == 3 {
-                foldersByWorkspace[id] = file.folders
-                refsByWorkspace[id] = file.refs
-                continue
+            guard let file = workspaceFiles[id],
+                  let loaded = try? file.read(version: 3, decode: WorkspaceConnections.decode) else { continue }
+            let workspace: WorkspaceConnectionsFile
+            switch loaded {
+            case .current(let current):
+                workspace = current
+            case .legacy(let legacy):
+                workspace = legacy.workspace
+                allConnections.append(contentsOf: legacy.records.filter { known.insert($0.id).inserted })
+                pendingWorkspaces.insert(id)
             }
-            let records: [SavedConnection]
-            if let file = try? decoder.decode(WorkspaceConnectionsFileV2.self, from: data), file.version == 2 {
-                foldersByWorkspace[id] = file.folders
-                records = file.connections
-            } else if let array = try? decoder.decode([SavedConnection].self, from: data) {
-                records = array
-            } else {
-                protectedFiles.insert(url)
-                continue
-            }
-
-            var refs: [WorkspaceConnectionRef] = []
-            for var record in records {
-                refs.append(WorkspaceConnectionRef(connectionID: record.id, folderID: record.folderID))
-                record.folderID = nil
-                if known.insert(record.id).inserted {
-                    allConnections.append(record)
-                }
-            }
-            refsByWorkspace[id] = refs
-            pendingWorkspaces.insert(id)
+            foldersByWorkspace[id] = workspace.folders
+            refsByWorkspace[id] = workspace.refs
         }
 
         if !pendingWorkspaces.isEmpty {
@@ -474,125 +446,76 @@ final class ConnectionStore {
         clearFailureIfRecovered()
     }
 
+    func prepareToRemoveWorkspace(_ id: UUID) -> Bool {
+        flushPending()
+        return !pendingWorkspaces.contains(id) && workspaceFiles[id]?.isReadOnly != true
+    }
+
     private func clearFailureIfRecovered() {
         guard pendingGlobalSave == nil, pendingWorkspaces.isEmpty else { return }
         currentFailure = nil
-        backups.removeAll()
     }
 
     private func saveGlobal(_ reason: GlobalSave) -> Bool {
-        guard let url = globalURL() else { return deferSave(nil, "No Application Support directory") }
+        guard let globalFile else { return deferSave(nil, "No Application Support directory") }
         var records = allConnections
-        if reason == .migration, protectedFiles.contains(url) {
+        if reason == .migration, globalFile.isReadOnly, globalFile.issue?.reason != .newer {
             do {
-                let data = try Data(contentsOf: url)
-                let file = try JSONDecoder().decode(GlobalConnectionsFile.self, from: data)
-                guard file.version == 1 else { return deferSave(url, "Unsupported global file version") }
-                let known = Set(file.connections.map(\.id))
-                records = file.connections + records.filter { !known.contains($0.id) }
-            } catch CocoaError.fileReadNoSuchFile {
+                if let file = try globalFile.retryRead(decode: GlobalConnectionsFile.decode) {
+                    let known = Set(file.connections.map(\.id))
+                    records = file.connections + records.filter { !known.contains($0.id) }
+                }
             } catch {
-                return deferSave(url, error.localizedDescription)
+                return deferSave(globalFile.url, error.localizedDescription)
             }
         }
-        let payload = GlobalConnectionsFile(version: 1, connections: records)
-        guard write(payload, to: url) else { return false }
-        allConnections = records
+        let payload = GlobalConnectionsFile(connections: records)
+        let saved = write(payload, to: globalFile) { previous, current in
+            let old = try previous.map(GlobalConnectionsFile.decode)?.connections ?? []
+            let disk = try GlobalConnectionsFile.decode(current)
+            return GlobalConnectionsFile(connections: records.merging(disk.connections, since: old, by: \.id))
+        }
+        guard let saved else { return false }
+        allConnections = saved.connections
         return true
     }
 
     private func saveWorkspace(_ id: UUID) -> Bool {
-        guard let url = workspaceURL(id) else { return deferSave(nil, "No Application Support directory") }
-        let payload = WorkspaceConnectionsFileV3(
-            version: 3,
-            folders: foldersByWorkspace[id] ?? [],
-            refs: refsByWorkspace[id] ?? []
-        )
-        return write(payload, to: url)
+        guard let file = workspaceFile(id) else { return deferSave(nil, "No Application Support directory") }
+        let payload = WorkspaceConnectionsFile(folders: foldersByWorkspace[id] ?? [], refs: refsByWorkspace[id] ?? [])
+        let saved = write(payload, to: file) { previous, current in
+            let old = try previous.map(WorkspaceConnections.decode)?.layout
+            let disk = try WorkspaceConnections.decode(current).layout
+            var merged = WorkspaceConnectionsFile(
+                folders: payload.folders.merging(disk.folders, since: old?.folders ?? [], by: \.id),
+                refs: payload.refs.merging(disk.refs, since: old?.refs ?? [], by: \.connectionID))
+            merged.normalizeFolders()
+            return merged
+        }
+        guard let saved else { return false }
+        foldersByWorkspace[id] = saved.folders
+        refsByWorkspace[id] = saved.refs
+        return true
     }
 
     private func notify() {
         NotificationCenter.default.post(name: Self.changedNotification, object: self)
     }
 
-    private struct GlobalConnectionsFile: Codable {
-        var version: Int
-        var connections: [SavedConnection]
+    private func workspaceFile(_ id: UUID) -> JSONFile? {
+        if let file = workspaceFiles[id] { return file }
+        guard let directory else { return nil }
+        let file = WorkspaceStore.workspaceFiles("connections.json", ids: [id], directory: directory, keepBackup: true)[id]
+        workspaceFiles[id] = file
+        return file
     }
 
-    private struct WorkspaceConnectionsFileV3: Codable {
-        var version: Int
-        var folders: [ConnectionFolder]
-        var refs: [WorkspaceConnectionRef]
-    }
-
-    private struct WorkspaceConnectionsFileV2: Codable {
-        var version: Int
-        var folders: [ConnectionFolder]
-        var connections: [SavedConnection]
-    }
-
-    private func globalURL() -> URL? {
-        directory?.appendingPathComponent("connections.json")
-    }
-
-    private func workspaceURL(_ id: UUID) -> URL? {
-        guard let base = directory else { return nil }
-        let dir = PrivateStorage.workspace(id, under: base)
-        return dir.appendingPathComponent("connections.json")
-    }
-
-    private func writeTarget(_ url: URL) throws -> (url: URL, exists: Bool) {
-        let fm = FileManager.default
-        var target = url.resolvingSymlinksInPath()
-        for _ in 0...MAXSYMLINKS {
-            let attributes: [FileAttributeKey: Any]
-            do {
-                attributes = try fm.attributesOfItem(atPath: target.path)
-            } catch CocoaError.fileReadNoSuchFile {
-                return (target, false)
-            }
-            switch attributes[.type] as? FileAttributeType {
-            case .typeRegular:
-                return (target, true)
-            case .typeSymbolicLink:
-                let path = try fm.destinationOfSymbolicLink(atPath: target.path)
-                let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
-                target = URL(fileURLWithPath: path, relativeTo: parent).absoluteURL
-            default:
-                throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "Not a regular file at \(target.path)"])
-            }
-        }
-        throw POSIXError(.ELOOP)
-    }
-
-    private func backupIfNeeded(_ target: URL) throws -> URL {
-        let fm = FileManager.default
-        if let backup = backups[target], fm.contentsEqual(atPath: target.path, andPath: backup.path) {
-            return backup
-        }
-        let copy = target.appendingPathExtension("backup-\(UUID().uuidString)")
-        try PrivateStorage.write(Data(contentsOf: target), to: copy)
-        backups[target] = copy
-        os_log("Backed up connections to %{public}@", type: .default, copy.path)
-        return copy
-    }
-
-    private func write<T: Encodable>(_ value: T, to url: URL) -> Bool {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        var backup: URL?
+    private func write<T: Codable>(_ value: T, to file: JSONFile, merge: @escaping (Data?, Data) throws -> T) -> T? {
         do {
-            let data = try encoder.encode(value)
-            let target = try writeTarget(url)
-            if protectedFiles.contains(url), target.exists {
-                backup = try backupIfNeeded(target.url)
-            }
-            try PrivateStorage.write(data, to: target.url)
-            protectedFiles.remove(url)
-            return true
+            return try file.save(value, merge: merge)
         } catch {
-            return deferSave(url, error.localizedDescription, backup: backup)
+            _ = deferSave(file.url, error.localizedDescription, backup: file.issue?.backup)
+            return nil
         }
     }
 

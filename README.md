@@ -144,6 +144,10 @@ A theme in your Ghostty config overrides the theme picker. Gastty applies its fo
 
 Gastty stores `settings.json`, workspace data, connections and snippets in `~/Library/Application Support/com.hampusaberg.Gastty/`. It generates `theme.conf` and `runtime.conf` there from Settings. Saved passwords live in macOS Keychain. Snippets are plain text, so keep secrets out of them.
 
+### Your data
+
+If Gastty can’t read or save a file, or the file needs a newer version, **Gastty Data Recovery** shows the affected path and any backup. Gastty opens terminals even when settings need repair. Changes to affected data may last only until you quit. Choose **Reveal in Finder** and follow the [recovery steps](docs/LAYOUT.md#your-data). Gastty keeps five recent distinct recovery copies per file and a limited archive of older copies. Make a separate backup before attempting repairs.
+
 ## Build from source
 
 On an Apple Silicon Mac, install Xcode with the Metal toolchain and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The installer below downloads and verifies Zig 0.17.0 in a private tool directory.

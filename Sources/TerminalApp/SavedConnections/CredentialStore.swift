@@ -133,7 +133,7 @@ final class CredentialStore {
         Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
 
     let keychain: CredentialKeychain
-    private let directory: URL?
+    private let file: JSONFile?
     @MainActor private var saving = false
 
     private convenience init() {
@@ -142,46 +142,98 @@ final class CredentialStore {
 
     init(keychain: CredentialKeychain, directory: URL?) {
         self.keychain = keychain
-        self.directory = directory
-        load()
+        file = directory.map { JSONFile($0.appendingPathComponent("credentials.json"), keepBackup: true) }
+        credentials = (try? file?.read(File.self))?.credentials ?? []
     }
 
     @MainActor func add(_ credential: SavedCredential, password: String? = nil) async throws {
-        try await commit(credentials + [credential], id: credential.id, password: password == "" ? nil : password)
+        try await commit(credential, operation: .add, password: password == "" ? nil : password)
     }
 
     @MainActor func update(_ credential: SavedCredential, password: String? = nil) async throws {
-        guard let idx = credentials.firstIndex(where: { $0.id == credential.id }) else {
-            throw KeyFailure("This credential no longer exists.")
-        }
-        var updated = credentials
-        updated[idx] = credential
-        try await commit(updated, id: credential.id, password: password)
+        try await commit(credential, operation: .update, password: password)
     }
 
     @MainActor func remove(_ credential: SavedCredential) async throws {
-        try await commit(credentials.filter { $0.id != credential.id }, id: credential.id, password: "")
+        try await commit(credential, operation: .remove, password: "")
     }
 
-    @MainActor private func commit(_ updated: [SavedCredential], id: UUID, password: String?) async throws {
+    private enum Operation { case add, update, remove }
+
+    @MainActor private func commit(_ credential: SavedCredential, operation: Operation, password: String?) async throws {
         guard !saving else { throw KeyFailure("A credential is already being saved. Try again shortly.") }
-        guard let url = fileURL() else { throw KeyFailure("The credentials folder is unavailable.") }
+        guard let file else { throw KeyFailure("The credentials folder is unavailable.") }
+        if let issue = file.issue {
+            throw KeyFailure("Credentials are read-only. " + issue.localizedDescription + " Check Gastty Data Recovery.")
+        }
         saving = true
         defer { saving = false }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(File(version: 1, credentials: updated))
-        if let password { try await keychain.write(password, for: id) }
-        do {
-            try PrivateStorage.write(data, to: url)
-        } catch {
-            if password != nil {
-                throw KeyFailure("Keychain was updated, but the credential file couldn’t be saved. " + error.localizedDescription)
-            }
-            throw error
-        }
-        credentials = updated
+        let current = File(credentials: credentials)
+        credentials = try await save(credential, operation: operation, password: password, file: file, current: current)
         notify()
+    }
+
+    @MainActor private func refresh(_ restored: [SavedCredential]) {
+        guard restored != credentials else { return }
+        credentials = restored
+        notify()
+    }
+
+    private func save(_ credential: SavedCredential, operation: Operation, password: String?,
+                      file: JSONFile, current: File) async throws -> [SavedCredential] {
+        do {
+            return try await StorageLock.withCredentialLock(in: file.url.deletingLastPathComponent()) {
+                let previous = try file.changedValue(File.self, missing: File(credentials: [])) ?? current
+                do {
+                    return try await self.persist(operation, credential: credential, password: password,
+                                                  replacing: previous, in: file)
+                } catch {
+                    do {
+                        let restored = try file.read(File.self)
+                        await self.refresh(restored?.credentials ?? [])
+                    } catch {
+                        NSLog("Couldn’t refresh credentials: %@", error.localizedDescription)
+                    }
+                    throw error
+                }
+            }
+        } catch is POSIXError {
+            throw StorageIssue.report(file.url, .write)
+        }
+    }
+
+    private func persist(_ operation: Operation, credential: SavedCredential, password: String?,
+                         replacing previous: File, in file: JSONFile) async throws -> [SavedCredential] {
+        let next = try previous.applying(operation, to: credential)
+        let id = credential.id
+        if operation == .add, let password {
+            try await keychain.add(password, for: id)
+            do {
+                try file.save(next)
+            } catch let original {
+                do {
+                    try await keychain.write("", for: id)
+                } catch {
+                    throw KeyFailure("\(original.localizedDescription) Password rollback failed. \(error.localizedDescription) "
+                                     + "An orphaned password may remain in Keychain.")
+                }
+                throw original
+            }
+        } else {
+            try file.save(next)
+            do {
+                if let password { try await keychain.write(password, for: id) }
+            } catch let original {
+                do {
+                    try file.save(previous)
+                } catch {
+                    throw KeyFailure("\(original.localizedDescription) Metadata rollback failed. \(error.localizedDescription) "
+                                     + "Credential metadata may no longer match Keychain.")
+                }
+                throw original
+            }
+        }
+        return next.credentials
     }
 
     func credential(id: UUID) -> SavedCredential? {
@@ -209,19 +261,33 @@ final class CredentialStore {
     }
 
     private struct File: Codable {
-        var version: Int
+        let version: Int
         var credentials: [SavedCredential]
-    }
 
-    private func fileURL() -> URL? {
-        directory?.appendingPathComponent("credentials.json")
-    }
+        init(credentials: [SavedCredential]) {
+            version = 1
+            self.credentials = credentials
+        }
 
-    private func load() {
-        guard let url = fileURL(),
-              let data = try? PrivateStorage.read(url),
-              let file = try? JSONDecoder().decode(File.self, from: data) else { return }
-        credentials = file.credentials
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            version = try fields.decode(Int.self, forKey: .version)
+            guard version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+            credentials = try fields.decode([SavedCredential].self, forKey: .credentials)
+        }
+
+        func applying(_ operation: Operation, to credential: SavedCredential) throws -> File {
+            var next = self
+            let index = credentials.firstIndex { $0.id == credential.id }
+            if operation == .add {
+                guard index == nil else { throw KeyFailure("This credential already exists.") }
+                next.credentials.append(credential)
+            } else {
+                guard let index else { throw KeyFailure("This credential no longer exists.") }
+                if operation == .remove { next.credentials.remove(at: index) } else { next.credentials[index] = credential }
+            }
+            return next
+        }
     }
 
     private func notify() {

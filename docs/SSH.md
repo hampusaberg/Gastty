@@ -111,7 +111,7 @@ Open **Edit → Snippets** (⇧⌘S) at a shell prompt. Choose **New Snippet**, 
 
 Use `{{folder}}` as an unquoted, whole argument, for example `ls {{folder}}`. **Fill In** asks for the value, quotes it for a POSIX shell and shows the resulting command for review. Review the current prompt and command before sending. Gastty cannot identify the foreground program inside a terminal.
 
-Never put secrets in snippets. They are stored as plain text in `snippets.json` in the application's Application Support directory, shared across workspaces. The directory uses mode 0700 and the file uses mode 0600. Changes use a private atomic replacement.
+Never put secrets in snippets. They are stored as plain text in `snippets.json` in the application's Application Support directory, shared across workspaces. The directory uses mode 0700 and the file uses mode 0600. Changes use a private atomic replacement. If two copies edit the same snippet, the last save wins and the previous version remains in `snippets.json.bak` until the next change.
 
 ## Broadcast
 

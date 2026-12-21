@@ -53,6 +53,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SSHTemporaryFiles.cleanStale()
         }
         NSApp.setActivationPolicy(.regular)
+        var hadStorageIssue = false
+        let present: (StorageIssue) -> Void = { issue in
+            DispatchQueue.main.async { RecoveryNotice.shared.show(issue) }
+        }
+        StorageIssue.present = { issue in
+            hadStorageIssue = true
+            present(issue)
+        }
+        ConnectionStore.sharedSaveFailure = { path, backup in
+            let issue = StorageIssue(url: URL(fileURLWithPath: path), reason: .write, backup: backup)
+            DispatchQueue.main.async { RecoveryNotice.shared.show(issue, reopen: true) }
+        }
         NSApp.mainMenu = makeMainMenu()
         _ = SettingsStore.shared
         syncAppFocus()
@@ -65,7 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         _ = WorkspaceStore.shared
-        ConnectionStore.onSharedSaveFailure = Self.showSaveFailure
+        StorageIssue.present = present
+        if let directory = PrivateStorage.supportDirectory() {
+            DispatchQueue.global(qos: .utility).async { PrivateStorage.cleanStaleTemps(in: directory) }
+        }
 
         NotificationCenter.default.addObserver(
             self,
@@ -80,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        if !SettingsStore.shared.settings.hasCompletedOnboarding {
+        if SettingsStore.shared.shouldOnboard(hadStorageIssue: hadStorageIssue) {
             showOnboarding { [weak self] in self?.openInitialWindows() }
             #if !DEBUG
             checkForTourUpdate()
@@ -178,20 +193,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         DispatchQueue.main.async { [weak self] in self?.startUpdater() }
-    }
-
-    private nonisolated static func showSaveFailure(path: String, backup: URL?) {
-        DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Gastty couldn’t write your saved connection changes."
-            alert.informativeText = "File: \(TerminalContent.pastePreview(path, limit: .max))"
-            if let backup { alert.informativeText += "\nBackup: \(TerminalContent.pastePreview(backup.path, limit: .max))" }
-            alert.informativeText += "\n\nGastty will retry on the next edit and when you quit. "
-                + "If saving still fails, you’ll lose unsaved changes when you quit."
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
-        }
     }
 
     private var pendingSwitchFrames: [NSRect] = []
