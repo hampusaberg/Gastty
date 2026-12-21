@@ -39,6 +39,22 @@ final class CredentialStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
     }
 
+    func testHelperRejectsUnrelatedCancelledAndMultilineReplies() async throws {
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let helper = products.appendingPathComponent("Gastty.app/Contents/MacOS/GasttyAskpass").path
+        let listener = try AskpassListener(helper: helper) { request in
+            AskpassMessage(id: request.text == "unrelated" ? UUID() : request.id,
+                           text: request.text == "multiline" ? "first\nsecond" : "fixture", hint: "",
+                           cancelled: request.text == "cancelled")
+        }
+        defer { listener.stop() }
+        for prompt in ["unrelated", "cancelled", "multiline"] {
+            let result = try await KeyCommandRunner().run(helper, [prompt], environment: ["GASTTY_PROMPT_PORT": listener.path])
+            XCTAssertNotEqual(result.status, 0)
+            XCTAssertTrue(result.output.isEmpty)
+        }
+    }
+
     func testSavedPasswordOncePerProcessForProbeAndLogin() {
         let target = UUID(), jump = UUID()
         var passwords = SavedPasswordSubmissions(accounts: ["me@host": target, "sam@gate": jump])
@@ -143,6 +159,11 @@ extension CredentialStoreTests {
         let success = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
         XCTAssertEqual(success.status, 0)
         XCTAssertEqual(success.output, "\n")
+        session.processID = { Int32.max }
+        let unrelated = try await KeyCommandRunner().run(helper, ["fixture notification"], environment: env)
+        XCTAssertNotEqual(unrelated.status, 0)
+        XCTAssertTrue(unrelated.output.isEmpty)
+        session.processID = nil
         let wrongPeer = try AskpassListener(helper: "/usr/bin/true") { _ in
             XCTFail("Unrecognized executable")
             return nil
