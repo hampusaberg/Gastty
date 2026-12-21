@@ -101,15 +101,23 @@ final class CredentialStore {
         var credentials: [SavedCredential]
     }
 
-    private func fileURL() -> URL? {
-        PrivateStorage.supportDirectory()?.appendingPathComponent("credentials.json")
+    private var file: JSONFile?
+
+    init(directory: URL) { load(directory: directory) }
+
+    private func load(directory: URL? = PrivateStorage.supportDirectory()) {
+        file = directory.map { JSONFile($0.appendingPathComponent("credentials.json")) }
+        credentials = (try? file?.read(File.self))?.credentials ?? []
     }
 
-    private func load() {
-        guard let url = fileURL(),
-              let data = try? PrivateStorage.read(url),
-              let file = try? JSONDecoder().decode(File.self, from: data) else { return }
-        credentials = file.credentials
+    private func fileURL() -> URL? {
+        guard let file, !file.isReadOnly else { return nil }
+        do {
+            _ = try file.read(File.self)
+            return file.url
+        } catch {
+            return nil
+        }
     }
 
     private func save() {

@@ -2,13 +2,14 @@ import AppKit
 import Foundation
 
 final class SettingsStore {
-    static let shared = SettingsStore()
+    static let shared = SettingsStore(directory: PrivateStorage.supportDirectory())
 
     static let quickTerminalChanged = Notification.Name("SettingsStore.quickTerminalChanged")
     static let layoutOnlyKey = "layoutOnly"
     static let changedNotification = Notification.Name("TerminalSettingsDidChange")
 
-    private let persistent: Bool
+    private let file: JSONFile?
+    private var persistent: Bool { file?.isReadOnly == false }
 
     private(set) var settings: AppSettings {
         didSet {
@@ -31,20 +32,27 @@ final class SettingsStore {
     }
 
     init(inMemory settings: AppSettings) {
-        persistent = false
+        file = nil
         self.settings = settings
     }
 
-    private init() {
-        persistent = true
-        if let url = Self.settingsURL(),
-           let data = try? PrivateStorage.read(url),
-           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
-            self.settings = decoded
-        } else {
-            self.settings = AppSettings()
+    private struct Document: Decodable {
+        let settings: AppSettings
+        let recovered: Bool
+
+        init(from decoder: Decoder) throws {
+            var invalid = false
+            settings = try AppSettings(from: decoder) { invalid = true }
+            recovered = invalid
         }
-        writeRuntimeConf()
+    }
+
+    init(directory: URL?) {
+        file = directory.map { JSONFile($0.appendingPathComponent("settings.json")) }
+        let document = try? file?.read(Document.self)
+        settings = document?.settings ?? AppSettings()
+        if document?.recovered == true { file?.preserveMalformedFields() }
+        if persistent { writeRuntimeConf() }
     }
 
     func update(_ mutate: (inout AppSettings) -> Void) {
@@ -58,29 +66,17 @@ final class SettingsStore {
     }
 
     private func save() {
-        if let url = Self.settingsURL() {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            if let data = try? encoder.encode(settings) {
-                try? PrivateStorage.write(data, to: url)
-            }
-        }
+        try? file?.save(settings)
     }
 
     private func writeRuntimeConf() {
-        if let url = Self.themeURL() {
-            try? PrivateStorage.writeIfChanged(Data(settings.renderTheme().utf8), to: url)
-        }
-        guard let url = Self.runtimeConfURL() else { return }
-        try? PrivateStorage.writeIfChanged(Data(settings.renderConfigFile().utf8), to: url)
+        guard let directory = file?.url.deletingLastPathComponent() else { return }
+        try? PrivateStorage.writeIfChanged(Data(settings.renderTheme().utf8), to: directory.appendingPathComponent("theme.conf"))
+        try? PrivateStorage.writeIfChanged(Data(settings.renderConfigFile().utf8), to: directory.appendingPathComponent("runtime.conf"))
     }
 
     static func themeURL() -> URL? {
         PrivateStorage.supportDirectory()?.appendingPathComponent("theme.conf")
-    }
-
-    private static func settingsURL() -> URL? {
-        PrivateStorage.supportDirectory()?.appendingPathComponent("settings.json")
     }
 
     private static func runtimeConfURL() -> URL? {

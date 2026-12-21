@@ -52,8 +52,7 @@ enum PaletteSources {
     }
 
     private static func snippets(for host: SurfaceHostView) -> [PaletteItem] {
-        guard host.acceptsInput, !host.requestsSecureInput, let directory = PrivateStorage.supportDirectory() else { return [] }
-        let store = SnippetStore(url: directory.appendingPathComponent("snippets.json"))
+        guard host.acceptsInput, !host.requestsSecureInput, let store = SnippetStore.shared else { return [] }
         guard let snippets = try? store.load() else { return [] }
         return snippets.filter { $0.available(for: host.connectionID) }.map { snippet in
             let review = snippet.run || snippet.placeholder != nil
