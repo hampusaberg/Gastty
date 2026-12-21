@@ -85,12 +85,18 @@ struct SnippetStore {
     }
 
     func update(_ id: UUID, with replacement: Snippet?) throws {
-        var items = try load()
-        items.removeAll { $0.id == id }
-        if let replacement {
-            try replacement.validate()
-            items.append(replacement)
+        try replacement?.validate()
+        do {
+            try StorageLock.withLock(in: url.deletingLastPathComponent()) {
+                var items = try load()
+                items.removeAll { $0.id == id }
+                if let replacement { items.append(replacement) }
+                try file.save(items)
+            }
+        } catch let issue as StorageIssue {
+            throw issue
+        } catch {
+            throw StorageIssue.report(url, .write)
         }
-        try file.save(items)
     }
 }

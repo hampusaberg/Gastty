@@ -47,10 +47,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        DispatchQueue.global(qos: .utility).async { PIVListener.cleanStale() }
+        DispatchQueue.global(qos: .utility).async {
+            PIVListener.cleanStale()
+            if let directory = PrivateStorage.supportDirectory() { PrivateStorage.cleanStaleTemps(in: directory) }
+        }
         NSApp.setActivationPolicy(.regular)
-        StorageIssue.present = { issue in
+        var hadStorageIssue = false
+        let present: (StorageIssue) -> Void = { issue in
             DispatchQueue.main.async { RecoveryNotice.shared.show(issue) }
+        }
+        StorageIssue.present = { issue in
+            hadStorageIssue = true
+            present(issue)
+        }
+        ConnectionStore.sharedSaveFailure = { path, backup in
+            let issue = StorageIssue(url: URL(fileURLWithPath: path), reason: .write, backup: backup)
+            DispatchQueue.main.async { RecoveryNotice.shared.show(issue, reopen: true) }
         }
         NSApp.mainMenu = makeMainMenu()
         _ = SettingsStore.shared
@@ -64,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         _ = WorkspaceStore.shared
+        StorageIssue.present = present
 
         NotificationCenter.default.addObserver(
             self,
@@ -78,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        if !SettingsStore.shared.settings.hasCompletedOnboarding {
+        if SettingsStore.shared.shouldOnboard(hadStorageIssue: hadStorageIssue) {
             checkForUpdateThenOnboard()
         } else {
             openInitialWindows()

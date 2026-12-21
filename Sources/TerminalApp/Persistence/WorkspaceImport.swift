@@ -4,7 +4,7 @@ enum WorkspaceImport: String, Codable {
     case connections, state
 
     private func source(in directory: URL) -> JSONFile {
-        JSONFile(directory.appendingPathComponent(rawValue + ".json"), keepBackup: true, followLinks: true)
+        JSONFile(directory.appendingPathComponent(rawValue + ".json"), keepBackup: true)
     }
 
     static func detect(in directory: URL) throws -> [Self] {
@@ -36,18 +36,20 @@ enum WorkspaceImport: String, Codable {
         case .connections:
             let (file, legacy) = try legacyFile(in: directory)
             if let legacy {
-                try JSONFile(target).save(legacy.workspace)
+                try JSONFile(target, directory: directory).save(legacy.workspace)
                 try file.save(GlobalConnectionsFile(connections: legacy.records))
             } else {
-                guard try file.read(decode: GlobalConnectionsFile.decode) != nil,
-                      try JSONFile(target).read(version: 3, decode: WorkspaceConnections.decode) != nil else {
+                guard try file.read(decode: GlobalConnectionsFile.decode) != nil else {
+                    throw StorageIssue.report(file.url, .unreadable)
+                }
+                guard try JSONFile(target, directory: directory).read(version: 3, decode: WorkspaceConnections.decode) != nil else {
                     throw StorageIssue.report(target, .unreadable)
                 }
             }
         case .state:
             let file = source(in: directory)
             guard let state = try file.read(PersistedAppState.self) else { throw StorageIssue.report(file.url, .unreadable) }
-            try JSONFile(target).save(state)
+            try JSONFile(target, directory: directory).save(state)
         }
     }
 }

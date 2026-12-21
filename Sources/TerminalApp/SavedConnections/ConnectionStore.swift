@@ -22,6 +22,9 @@ struct ConnectionOutline {
 
 final class ConnectionStore {
     static let shared = ConnectionStore()
+    static var sharedSaveFailure: ((String, URL?) -> Void)? {
+        didSet { if isSharedLoaded { shared.onSaveFailure = sharedSaveFailure } }
+    }
     private(set) static var isSharedLoaded = false
 
     static let changedNotification = Notification.Name("TerminalConnectionsDidChange")
@@ -355,7 +358,8 @@ final class ConnectionStore {
 
     private convenience init() {
         let store = WorkspaceStore.shared
-        self.init(directory: store.directory, workspaceIDs: store.workspaces.map(\.id)) { store.activeID }
+        self.init(directory: store.directory, workspaceIDs: store.workspaces.map(\.id),
+                  onSaveFailure: Self.sharedSaveFailure) { store.activeID }
         Self.isSharedLoaded = true
         NotificationCenter.default.addObserver(
             self,
@@ -396,7 +400,7 @@ final class ConnectionStore {
 
     private func loadAll(_ workspaceIDs: [UUID]) {
         guard let directory else { return }
-        let global = JSONFile(directory.appendingPathComponent("connections.json"), keepBackup: true, followLinks: true)
+        let global = JSONFile(directory.appendingPathComponent("connections.json"), keepBackup: true)
         globalFile = global
         allConnections = (try? global.read(decode: GlobalConnectionsFile.decode))?.connections ?? []
         var known = Set(allConnections.map(\.id))
@@ -464,15 +468,30 @@ final class ConnectionStore {
                 return deferSave(globalFile.url, error.localizedDescription)
             }
         }
-        guard write(GlobalConnectionsFile(connections: records), to: globalFile) else { return false }
-        allConnections = records
+        let payload = GlobalConnectionsFile(connections: records)
+        let saved = write(payload, to: globalFile) { previous, current in
+            let old = try previous.map(GlobalConnectionsFile.decode)?.connections ?? []
+            let disk = try GlobalConnectionsFile.decode(current)
+            return GlobalConnectionsFile(connections: records.merging(disk.connections, since: old, by: \.id))
+        }
+        guard let saved else { return false }
+        allConnections = saved.connections
         return true
     }
 
     private func saveWorkspace(_ id: UUID) -> Bool {
         guard let file = workspaceFile(id) else { return deferSave(nil, "No Application Support directory") }
         let payload = WorkspaceConnectionsFile(folders: foldersByWorkspace[id] ?? [], refs: refsByWorkspace[id] ?? [])
-        return write(payload, to: file)
+        let saved = write(payload, to: file) { previous, current in
+            let old = try previous.map(WorkspaceConnections.decode)?.layout
+            let disk = try WorkspaceConnections.decode(current).layout
+            return WorkspaceConnectionsFile(folders: payload.folders.merging(disk.folders, since: old?.folders ?? [], by: \.id),
+                                            refs: payload.refs.merging(disk.refs, since: old?.refs ?? [], by: \.connectionID))
+        }
+        guard let saved else { return false }
+        foldersByWorkspace[id] = saved.folders
+        refsByWorkspace[id] = saved.refs
+        return true
     }
 
     private func notify() {
@@ -482,18 +501,17 @@ final class ConnectionStore {
     private func workspaceFile(_ id: UUID) -> JSONFile? {
         if let file = workspaceFiles[id] { return file }
         guard let directory else { return nil }
-        let url = PrivateStorage.workspace(id, under: directory).appendingPathComponent("connections.json")
-        let file = JSONFile(url, keepBackup: true, followLinks: true)
+        let file = WorkspaceStore.workspaceFile("connections.json", id: id, directory: directory, keepBackup: true)
         workspaceFiles[id] = file
         return file
     }
 
-    private func write<T: Encodable>(_ value: T, to file: JSONFile) -> Bool {
+    private func write<T: Encodable>(_ value: T, to file: JSONFile, merge: @escaping (Data?, Data) throws -> T) -> T? {
         do {
-            try file.save(value)
-            return true
+            return try file.save(value, merge: merge)
         } catch {
-            return deferSave(file.url, error.localizedDescription, backup: file.issue?.backup)
+            _ = deferSave(file.url, error.localizedDescription, backup: file.issue?.backup)
+            return nil
         }
     }
 

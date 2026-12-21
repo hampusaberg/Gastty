@@ -54,6 +54,13 @@ enum WorkspaceConnections {
     case current(WorkspaceConnectionsFile)
     case legacy(LegacyConnections)
 
+    var layout: WorkspaceConnectionsFile {
+        switch self {
+        case .current(let file): return file
+        case .legacy(let legacy): return legacy.workspace
+        }
+    }
+
     static func decode(_ data: Data) throws -> Self {
         let decoder = JSONDecoder()
         if let file = try? decoder.decode(WorkspaceConnectionsFile.self, from: data), file.version == 3 {

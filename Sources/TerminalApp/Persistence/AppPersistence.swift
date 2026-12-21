@@ -122,6 +122,6 @@ enum AppPersistence {
     }
 
     static func save(_ state: PersistedAppState) {
-        try? WorkspaceStore.shared.stateFile?.save(state)
+        _ = try? WorkspaceStore.shared.stateFile?.save(state)
     }
 }

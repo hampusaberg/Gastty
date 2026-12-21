@@ -38,7 +38,7 @@ final class PersistenceSafetyTests: XCTestCase {
         XCTAssertTrue(issues.isEmpty)
     }
 
-    func testMalformedAndFutureSettingsNeverWriteDefaultsOrGeneratedFiles() throws {
+    func testMalformedAndFutureSettingsApplySessionChangesWithoutReplacingJSON() throws {
         let inputs: [(Data, StorageIssue.Reason)] = [
             (Data(), .malformed), (Data([0xff, 0x00, 0x88]), .malformed), (Data(#"{"theme":"D"#.utf8), .malformed),
             (Data(#"{"version":42,"theme":"Future"}"#.utf8), .newer),
@@ -56,7 +56,9 @@ final class PersistenceSafetyTests: XCTestCase {
             XCTAssertEqual(copy.pathExtension, reason == .newer ? "bak" : "corrupt")
             XCTAssertEqual(try Data(contentsOf: copy), data)
             XCTAssertEqual(try Data(contentsOf: settings), data)
-            XCTAssertFalse(fm.fileExists(atPath: directory.appendingPathComponent("theme.conf").path))
+            let runtime = directory.appendingPathComponent("runtime.conf")
+            XCTAssertEqual(try Data(contentsOf: runtime), Data(store.settings.renderConfigFile().utf8))
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("theme.conf")), Data("theme = New\n".utf8))
         }
     }
 

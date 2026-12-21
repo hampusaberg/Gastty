@@ -14,7 +14,6 @@ final class SettingsStore {
     private(set) var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
-            if persistent { save() }
             var previous = oldValue
             previous.quickTerminalWidth = settings.quickTerminalWidth
             previous.quickTerminalHeight = settings.quickTerminalHeight
@@ -26,7 +25,7 @@ final class SettingsStore {
             previous.tabLayout = settings.tabLayout
             previous.sidebarRowDensity = settings.sidebarRowDensity
             let layoutOnly = previous == settings
-            if persistent && !layoutOnly { writeRuntimeConf() }
+            if !layoutOnly { writeRuntimeConf() }
             NotificationCenter.default.post(name: Self.changedNotification, object: self, userInfo: [Self.layoutOnlyKey: layoutOnly])
         }
     }
@@ -55,18 +54,40 @@ final class SettingsStore {
         if persistent { writeRuntimeConf() }
     }
 
+    func shouldOnboard(hadStorageIssue: Bool = false) -> Bool {
+        persistent && !hadStorageIssue && !settings.hasCompletedOnboarding
+    }
+
     func update(_ mutate: (inout AppSettings) -> Void) {
         var copy = settings
-        mutate(&copy)
+        guard let file, persistent else {
+            mutate(&copy)
+            settings = copy
+            return
+        }
+        do {
+            try StorageLock.withLock(in: file.url.deletingLastPathComponent()) {
+                if let data = try? file.changedData(), let document = try? JSONDecoder().decode(Document.self, from: data) {
+                    if document.recovered {
+                        _ = try? file.read(Document.self)
+                        file.preserveMalformedFields()
+                    } else {
+                        copy = document.settings
+                    }
+                }
+                let previous = copy
+                mutate(&copy)
+                if previous != copy && !file.isReadOnly { _ = try? file.save(copy) }
+            }
+        } catch {
+            StorageIssue.report(file.url, .write)
+            mutate(&copy)
+        }
         settings = copy
     }
 
     static func runtimeConfPath() -> String? {
         runtimeConfURL()?.path
-    }
-
-    private func save() {
-        try? file?.save(settings)
     }
 
     private func writeRuntimeConf() {

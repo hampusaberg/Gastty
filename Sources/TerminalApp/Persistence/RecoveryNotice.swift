@@ -14,9 +14,12 @@ final class RecoveryNotice: NSObject {
         panel.title = "Gastty Data Recovery"
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
         panel.contentMinSize = NSSize(width: 350, height: 200)
         let reveal = NSButton(title: "Reveal in Finder", target: self, action: #selector(revealFiles))
         let dismiss = NSButton(title: "Dismiss", target: panel, action: #selector(NSWindow.performClose(_:)))
+        reveal.keyEquivalent = "\r"
+        dismiss.keyEquivalent = "\u{1b}"
         let buttons = NSStackView(views: [reveal, dismiss])
         let content = NSStackView(views: [scroll, buttons])
         content.orientation = .vertical
@@ -37,9 +40,14 @@ final class RecoveryNotice: NSObject {
         panel.center()
     }
 
-    func show(_ issue: StorageIssue) {
-        guard !issues.contains(where: { $0.url == issue.url && $0.reason == issue.reason }) else { return }
-        issues.append(issue)
+    func show(_ issue: StorageIssue, reopen: Bool = false) {
+        if let index = issues.firstIndex(where: { $0.url == issue.url }) {
+            if reopen { panel.makeKeyAndOrderFront(nil) }
+            if issues[index].reason == issue.reason || issue.reason == .write { return }
+            issues[index] = issue
+        } else {
+            issues.append(issue)
+        }
         let descriptions = issues.map { item in
             var lines = [item.localizedDescription, TerminalContent.pastePreview(item.url.path, limit: .max)]
             if let backup = item.backup {
@@ -52,12 +60,13 @@ final class RecoveryNotice: NSObject {
         let message = "Changes to affected data may be lost when you quit. "
             + "Restore files, fix permissions or update Gastty before reopening."
         (scroll.documentView as? NSTextView)?.string = ([message] + descriptions).joined(separator: "\n\n")
-        panel.orderFront(nil)
+        if reopen { panel.makeKeyAndOrderFront(nil) } else { panel.orderFront(nil) }
     }
 
     @objc private func revealFiles() {
         NSWorkspace.shared.activateFileViewerSelecting(issues.map {
-            $0.backup ?? ($0.reason == .missingIndex ? $0.url.deletingLastPathComponent() : $0.url)
+            let target = $0.backup ?? $0.url
+            return FileManager.default.fileExists(atPath: target.path) ? target : target.deletingLastPathComponent()
         })
     }
 }

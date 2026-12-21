@@ -92,7 +92,11 @@ private final class SnippetPicker: NSObject, NSTextFieldDelegate {
         send.action = #selector(useItem)
         alert.addButton(withTitle: "Cancel")
         do { try reload(selected: selected) } catch {
-            if !(error is StorageIssue) { NSAlert(error: error).beginSheetModal(for: window) }
+            if let issue = error as? StorageIssue {
+                RecoveryNotice.shared.show(issue, reopen: true)
+            } else {
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
             return
         }
         alert.beginSheetModal(for: window) { [self, weak window] _ in
