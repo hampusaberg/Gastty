@@ -95,3 +95,98 @@ extension PersistenceSafetyTests {
         XCTAssertEqual(issues.map(\.reason), [.changed])
     }
 }
+
+extension PersistenceSafetyTests {
+    @MainActor func testFailedPasswordRollbackReportsBothErrorsAndOrphanRisk() async throws {
+        let mock = CredentialKeychain(copy: rejectingKeychain.copy, update: rejectingKeychain.update,
+                                      add: { _ in errSecSuccess }, delete: { _ in errSecAuthFailed })
+        let store = CredentialStore(keychain: mock, directory: directory)
+        let first = SavedCredential(name: "Existing", user: "alex")
+        try await store.add(first)
+        try fm.createDirectory(at: directory.appendingPathComponent("credentials.json.bak"), withIntermediateDirectories: false)
+        do {
+            try await store.add(SavedCredential(name: "New", user: "sam"), password: "fixture")
+            XCTFail("Expected rollback failure")
+        } catch let failure as KeyFailure {
+            XCTAssertTrue(failure.message.contains(try XCTUnwrap(issues.first).localizedDescription))
+            XCTAssertTrue(failure.message.contains(CredentialKeychain.Failure(status: errSecAuthFailed).localizedDescription))
+            XCTAssertTrue(failure.message.contains("orphaned password"))
+        }
+        XCTAssertEqual(store.credentials, [first])
+    }
+
+    @MainActor func testFailedMetadataRollbackReportsBothErrorsAndRefreshesRows() async throws {
+        let backup = directory.appendingPathComponent("credentials.json.bak")
+        let mock = CredentialKeychain(copy: rejectingKeychain.copy, update: rejectingKeychain.update,
+                                      add: rejectingKeychain.add, delete: { _ in
+            do {
+                try FileManager.default.removeItem(at: backup)
+                try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false)
+            } catch {
+                XCTFail(error.localizedDescription)
+            }
+            return errSecUserCanceled
+        })
+        let store = CredentialStore(keychain: mock, directory: directory)
+        let item = SavedCredential(name: "Existing", user: "alex")
+        try await store.add(item)
+        do {
+            try await store.remove(item)
+            XCTFail("Expected rollback failure")
+        } catch let failure as KeyFailure {
+            XCTAssertTrue(failure.message.contains(CredentialKeychain.Failure(status: errSecUserCanceled).localizedDescription))
+            XCTAssertTrue(failure.message.contains(try XCTUnwrap(issues.first).localizedDescription))
+            XCTAssertTrue(failure.message.contains("metadata may no longer match"))
+        }
+        XCTAssertEqual(store.credentials, [])
+    }
+
+    @MainActor func testConflictingCredentialOperationsRefreshStaleRows() async throws {
+        let mock = CredentialKeychain(copy: rejectingKeychain.copy, update: rejectingKeychain.update,
+                                      add: rejectingKeychain.add, delete: { _ in errSecItemNotFound })
+        let first = CredentialStore(keychain: mock, directory: directory)
+        let stale = CredentialStore(keychain: rejectingKeychain, directory: directory)
+        let item = SavedCredential(name: "Existing", user: "alex")
+        try await first.add(item)
+        do {
+            try await stale.add(item)
+            XCTFail("Expected duplicate")
+        } catch let failure as KeyFailure {
+            XCTAssertTrue(failure.message.contains("already exists"))
+        }
+        XCTAssertEqual(stale.credentials, [item])
+        try await first.remove(item)
+        do {
+            try await stale.update(item, password: "fixture")
+            XCTFail("Expected deletion")
+        } catch let failure as KeyFailure {
+            XCTAssertTrue(failure.message.contains("no longer exists"))
+        }
+        XCTAssertTrue(stale.credentials.isEmpty)
+    }
+
+    func testCredentialVersionZeroIsProtected() throws {
+        let url = directory.appendingPathComponent("credentials.json")
+        let bytes = Data(#"{"version":0,"credentials":[]}"#.utf8)
+        try bytes.write(to: url)
+        _ = CredentialStore(keychain: rejectingKeychain, directory: directory)
+        XCTAssertEqual(issues.map(\.reason), [.malformed])
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+    }
+
+    func testCredentialLockReleasesWhileAnotherWriterWaits() async throws {
+        let first = expectation(description: "First writer acquired lock")
+        let holder = Task {
+            try await StorageLock.withCredentialLock(in: directory) {
+                first.fulfill()
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+        await fulfillment(of: [first], timeout: 2)
+        let second = expectation(description: "Second writer acquired lock")
+        let waiter = Task { try await StorageLock.withCredentialLock(in: directory) { second.fulfill() } }
+        await fulfillment(of: [second], timeout: 2)
+        try await holder.value
+        try await waiter.value
+    }
+}

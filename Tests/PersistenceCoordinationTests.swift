@@ -282,3 +282,32 @@ extension PersistenceSafetyTests {
         XCTAssertEqual(try Set(copies.map { try Data(contentsOf: $0) }), Set(inputs.suffix(5)))
     }
 }
+
+extension PersistenceSafetyTests {
+    func testStorageLockIsReentrantThroughSymlink() throws {
+        let alias = directory.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: directory)
+        let finished = expectation(description: "Nested lock completed")
+        DispatchQueue.global().async {
+            do {
+                try StorageLock.withLock(in: self.directory) {
+                    try StorageLock.withLock(in: alias) { finished.fulfill() }
+                }
+            } catch {
+                XCTFail(error.localizedDescription)
+            }
+        }
+        wait(for: [finished], timeout: 2)
+    }
+
+    func testSettingsSaveRecreatesMissingDirectoryAndSkipsUnchangedWrites() throws {
+        let store = SettingsStore(directory: directory)
+        try fm.removeItem(at: directory)
+        store.update { $0.fontSize = 21 }
+        let inode = try XCTUnwrap(fm.attributesOfItem(atPath: settings.path)[.systemFileNumber] as? UInt64)
+        store.update { $0.fontSize = 21 }
+        XCTAssertEqual(try fm.attributesOfItem(atPath: settings.path)[.systemFileNumber] as? UInt64, inode)
+        XCTAssertEqual(try fm.attributesOfItem(atPath: directory.path)[.posixPermissions] as? Int, 0o700)
+        XCTAssertEqual(SettingsStore(directory: directory).settings.fontSize, 21)
+    }
+}

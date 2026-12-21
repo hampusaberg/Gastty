@@ -123,58 +123,78 @@ final class CredentialStore {
         }
         saving = true
         defer { saving = false }
-        let current = File(version: 1, credentials: credentials)
-        do {
-            credentials = try await save(credential, operation: operation, password: password, file: file, current: current)
-            notify()
-        } catch let failure as CredentialKeychain.Failure {
-            if let restored = try? file.read(File.self), restored.credentials != credentials {
-                credentials = restored.credentials
-                notify()
-            }
-            throw failure
-        }
+        let current = File(credentials: credentials)
+        credentials = try await save(credential, operation: operation, password: password, file: file, current: current)
+        notify()
+    }
+
+    @MainActor private func refresh(_ restored: [SavedCredential]) {
+        guard restored != credentials else { return }
+        credentials = restored
+        notify()
     }
 
     private func save(_ credential: SavedCredential, operation: Operation, password: String?,
                       file: JSONFile, current: File) async throws -> [SavedCredential] {
         do {
-            return try await StorageLock.withCredentialLock(in: file.url.deletingLastPathComponent()) { [keychain] in
-                let previous = try file.changedValue(File.self) ?? current
-                let id = credential.id
-                var next = previous
-                let index = previous.credentials.firstIndex { $0.id == id }
-                if operation == .add {
-                    guard index == nil else { throw KeyFailure("This credential already exists.") }
-                    next.credentials.append(credential)
-                } else {
-                    guard let index else { throw KeyFailure("This credential no longer exists.") }
-                    if operation == .remove { next.credentials.remove(at: index) } else { next.credentials[index] = credential }
-                }
-                if operation == .add, let password {
-                    let item = Self.passwordItem(id).merging(Self.passwordAttributes(password)) { _, value in value }
-                    let status = keychain.add(item)
-                    guard status == errSecSuccess else { throw CredentialKeychain.Failure(status: status) }
+            return try await StorageLock.withCredentialLock(in: file.url.deletingLastPathComponent()) {
+                let previous = try file.changedValue(File.self, missing: File(credentials: [])) ?? current
+                do {
+                    return try await self.persist(operation, credential: credential, password: password,
+                                                  replacing: previous, in: file)
+                } catch {
                     do {
-                        try file.save(next)
+                        let restored = try file.read(File.self)
+                        await self.refresh(restored?.credentials ?? [])
                     } catch {
-                        try await keychain.write("", for: id)
-                        throw error
+                        NSLog("Couldn’t refresh credentials: %@", error.localizedDescription)
                     }
-                } else {
-                    try file.save(next)
-                    do {
-                        if let password { try await keychain.write(password, for: id) }
-                    } catch {
-                        try file.save(previous)
-                        throw error
-                    }
+                    throw error
                 }
-                return next.credentials
             }
         } catch is POSIXError {
             throw StorageIssue.report(file.url, .write)
         }
+    }
+
+    private func addPassword(_ password: String, for id: UUID) async throws {
+        let item = Self.passwordItem(id).merging(Self.passwordAttributes(password)) { _, value in value }
+        let status = keychain.add(item)
+        guard status == errSecSuccess else { throw CredentialKeychain.Failure(status: status) }
+    }
+
+    private func persist(_ operation: Operation, credential: SavedCredential, password: String?,
+                         replacing previous: File, in file: JSONFile) async throws -> [SavedCredential] {
+        let next = try previous.applying(operation, to: credential)
+        let id = credential.id
+        if operation == .add, let password {
+            try await addPassword(password, for: id)
+            do {
+                try file.save(next)
+            } catch let original {
+                do {
+                    try await keychain.write("", for: id)
+                } catch {
+                    throw KeyFailure("\(original.localizedDescription) Password rollback failed. \(error.localizedDescription) "
+                                     + "An orphaned password may remain in Keychain.")
+                }
+                throw original
+            }
+        } else {
+            try file.save(next)
+            do {
+                if let password { try await keychain.write(password, for: id) }
+            } catch let original {
+                do {
+                    try file.save(previous)
+                } catch {
+                    throw KeyFailure("\(original.localizedDescription) Metadata rollback failed. \(error.localizedDescription) "
+                                     + "Credential metadata may no longer match Keychain.")
+                }
+                throw original
+            }
+        }
+        return next.credentials
     }
 
     func credential(id: UUID) -> SavedCredential? {
@@ -217,8 +237,33 @@ final class CredentialStore {
     }
 
     private struct File: Codable {
-        var version: Int
+        let version: Int
         var credentials: [SavedCredential]
+
+        init(credentials: [SavedCredential]) {
+            version = 1
+            self.credentials = credentials
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            version = try fields.decode(Int.self, forKey: .version)
+            guard version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+            credentials = try fields.decode([SavedCredential].self, forKey: .credentials)
+        }
+
+        func applying(_ operation: Operation, to credential: SavedCredential) throws -> File {
+            var next = self
+            let index = credentials.firstIndex { $0.id == credential.id }
+            if operation == .add {
+                guard index == nil else { throw KeyFailure("This credential already exists.") }
+                next.credentials.append(credential)
+            } else {
+                guard let index else { throw KeyFailure("This credential no longer exists.") }
+                if operation == .remove { next.credentials.remove(at: index) } else { next.credentials[index] = credential }
+            }
+            return next
+        }
     }
 
     private func notify() {

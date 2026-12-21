@@ -128,9 +128,10 @@ final class JSONFile {
         return try read(version: version, decode: decode)
     }
 
-    func changedValue<T: Decodable>(_ type: T.Type, valid: (T) -> Bool = { _ in true }) throws -> T? {
+    func changedValue<T: Decodable>(_ type: T.Type, missing: T? = nil, valid: (T) -> Bool = { _ in true }) throws -> T? {
         if let issue { throw issue }
-        guard let bytes = try readBytes(), bytes != original else { return nil }
+        guard let bytes = try readBytes() else { return missing }
+        guard bytes != original else { return nil }
         do {
             let value = try Versioned<T>.decode(bytes, version: version)
             guard valid(value) else { throw CocoaError(.fileReadCorruptFile) }
