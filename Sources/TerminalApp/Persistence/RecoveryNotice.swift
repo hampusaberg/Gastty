@@ -41,14 +41,16 @@ final class RecoveryNotice: NSObject {
     }
 
     func show(_ issue: StorageIssue, reopen: Bool = false) {
-        if let index = issues.firstIndex(where: { $0.url == issue.url }) {
-            if reopen { panel.makeKeyAndOrderFront(nil) }
+        let workspaceNotice = issue.isWorkspaceNotice
+        if let index = issues.firstIndex(where: { $0.url == issue.url && $0.isWorkspaceNotice == workspaceNotice }) {
+            if reopen { panel.makeKeyAndOrderFront(nil) } else if workspaceNotice { panel.orderFront(nil) }
             if issues[index].reason == issue.reason || issue.reason == .write { return }
             issues[index] = issue
         } else {
             issues.append(issue)
         }
         let descriptions = issues.map { item in
+            if item.isWorkspaceNotice { return item.localizedDescription }
             var lines = [item.localizedDescription, TerminalContent.pastePreview(item.url.path, limit: .max)]
             if let backup = item.backup {
                 lines.append("Backup at " + TerminalContent.pastePreview(backup.path, limit: .max))
@@ -59,7 +61,8 @@ final class RecoveryNotice: NSObject {
         }
         let message = "Changes to affected data may be lost when you quit. "
             + "Restore files, fix permissions or update Gastty before reopening."
-        (scroll.documentView as? NSTextView)?.string = ([message] + descriptions).joined(separator: "\n\n")
+        let sections = issues.allSatisfy(\.isWorkspaceNotice) ? descriptions : [message] + descriptions
+        (scroll.documentView as? NSTextView)?.string = sections.joined(separator: "\n\n")
         if reopen { panel.makeKeyAndOrderFront(nil) } else { panel.orderFront(nil) }
     }
 
@@ -69,4 +72,8 @@ final class RecoveryNotice: NSObject {
             return FileManager.default.fileExists(atPath: target.path) ? target : target.deletingLastPathComponent()
         })
     }
+}
+
+private extension StorageIssue {
+    var isWorkspaceNotice: Bool { reason == .keptWorkspace || reason == .missingWorkspace }
 }

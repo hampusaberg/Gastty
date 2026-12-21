@@ -30,12 +30,19 @@ final class WorkspaceStore {
     var stateFile: JSONFile? {
         guard let directory else { return nil }
         if let file = states[activeID] { return file }
-        let file = Self.workspaceFiles("state.json", ids: [activeID], directory: directory)[activeID]
+        let files = Self.workspaceFiles("state.json", ids: [activeID], directory: directory) { [weak self] id in
+            guard let self, self.activeID == id else { return false }
+            try self.commit()
+            self.didChange()
+            return true
+        }
+        let file = files[activeID]
         states[activeID] = file
         return file
     }
 
-    static func workspaceFiles(_ name: String, ids: [UUID], directory: URL, keepBackup: Bool = false) -> [UUID: JSONFile] {
+    static func workspaceFiles(_ name: String, ids: [UUID], directory: URL, keepBackup: Bool = false,
+                               restore: ((UUID) throws -> Bool)? = nil) -> [UUID: JSONFile] {
         let indexURL = directory.appendingPathComponent("workspaces.json")
         func workspaceIDs() throws -> Set<UUID>? {
             try JSONFile(indexURL).read(decode: PersistedRoot.decode).map { Set($0.workspaces.map(\.id)) }
@@ -44,10 +51,17 @@ final class WorkspaceStore {
             return try StorageLock.withLock(in: directory) {
                 let known = try workspaceIDs()
                 var files: [UUID: JSONFile] = [:]
-                for id in ids where known?.contains(id) ?? (name == "connections.json") {
-                    let url = PrivateStorage.workspace(id, under: directory).appendingPathComponent(name)
+                func available(_ id: UUID, in known: Set<UUID>?) throws -> Bool {
+                    guard let known else { return name == "connections.json" }
+                    return try known.contains(id) || restore?(id) == true
+                }
+                for id in ids where try available(id, in: known) {
+                    let folder = PrivateStorage.workspace(id, under: directory)
+                    let url = folder.appendingPathComponent(name)
                     files[id] = JSONFile(url, keepBackup: keepBackup, directory: directory) {
-                        try workspaceIDs()?.contains(id) ?? (name == "connections.json")
+                        guard try available(id, in: workspaceIDs()) else { return false }
+                        if !FileManager.default.fileExists(atPath: folder.path) { _ = PrivateStorage.workspace(id, under: directory) }
+                        return true
                     }
                 }
                 return files
@@ -134,7 +148,7 @@ final class WorkspaceStore {
                 return ws
             }
         }
-        NotificationCenter.default.post(name: Self.didChange, object: self)
+        didChange()
         return ws
     }
 
@@ -142,17 +156,21 @@ final class WorkspaceStore {
         guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return }
         workspaces[idx].name = name
         save()
-        NotificationCenter.default.post(name: Self.didChange, object: self)
+        didChange()
     }
 
     func setIcon(_ id: UUID, symbol: String) {
         guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return }
         workspaces[idx].iconSymbol = symbol
         save()
-        NotificationCenter.default.post(name: Self.didChange, object: self)
+        didChange()
     }
 
     func remove(_ id: UUID) {
+        if StorageLock.isHeld {
+            StorageLock.afterUnlock { self.remove(id) }
+            return
+        }
         guard workspaces.count > 1,
               let idx = workspaces.firstIndex(where: { $0.id == id }),
               idx != 0 else { return }
@@ -160,7 +178,7 @@ final class WorkspaceStore {
         if activeID == id, let first = workspaces.first {
             switchTo(first.id)
         }
-        guard let position = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        guard activeID != id, let position = workspaces.firstIndex(where: { $0.id == id }) else { return }
         let removed = workspaces.remove(at: position)
         if let directory {
             pendingDeletion.insert(id)
@@ -175,26 +193,36 @@ final class WorkspaceStore {
                 pendingDeletion.remove(id)
                 return
             }
-            states[id] = nil
         }
-        NotificationCenter.default.post(name: Self.didChange, object: self)
+        didChange()
     }
 
     func switchTo(_ id: UUID) {
+        if StorageLock.isHeld {
+            StorageLock.afterUnlock { self.switchTo(id) }
+            return
+        }
         guard id != activeID, workspaces.contains(where: { $0.id == id }) else { return }
-        if directory != nil, (try? commit(selecting: id)) != nil { return }
-        willSwitch(to: id)
+        if directory != nil {
+            do {
+                try commit(selecting: id)
+            } catch {
+                return
+            }
+            guard workspaces.contains(where: { $0.id == id }) else {
+                didChange()
+                if let index { StorageIssue.report(index.url, .missingWorkspace) }
+                return
+            }
+        }
+        NotificationCenter.default.post(name: Self.willSwitch, object: self, userInfo: ["from": activeID, "to": id])
         activeID = id
-        didSwitch()
-    }
-
-    private func willSwitch(to id: UUID) {
-        NotificationCenter.default.post(name: Self.willSwitch, object: self,
-                                        userInfo: ["from": activeID, "to": id])
-    }
-
-    private func didSwitch() {
+        didChange()
         NotificationCenter.default.post(name: Self.didSwitch, object: self, userInfo: ["to": activeID])
+    }
+
+    private func didChange() {
+        StorageLock.afterUnlock { NotificationCenter.default.post(name: Self.didChange, object: self) }
     }
 
     private struct PersistedRoot: Codable {
@@ -215,32 +243,34 @@ final class WorkspaceStore {
 
     private func commit(selecting id: UUID? = nil) throws {
         guard let index else { return }
-        let local = PersistedRoot(workspaces: workspaces, activeID: id ?? active.id,
+        let open = active
+        let local = PersistedRoot(workspaces: workspaces, activeID: id ?? open.id,
                                   pendingDeletion: pendingDeletion.isEmpty ? nil : pendingDeletion)
+        var keptOpen = false
         let result = try index.save(local) { previous, current in
             let disk = try PersistedRoot.decode(current)
-            guard let previous else { return disk }
-            let old = try PersistedRoot.decode(previous)
+            let old = try previous.map(PersistedRoot.decode)
             var merged = disk
-            merged.workspaces = local.workspaces.merging(disk.workspaces, since: old.workspaces, by: \.id)
-            let deleted = (disk.pendingDeletion ?? []).union((local.pendingDeletion ?? []).subtracting(old.pendingDeletion ?? []))
-            merged.pendingDeletion = deleted.isEmpty ? nil : deleted
-            if merged.workspaces.contains(where: { $0.id == local.activeID }) {
-                merged.activeID = local.activeID
-            } else if let first = merged.workspaces.first, !merged.workspaces.contains(where: { $0.id == disk.activeID }) {
-                merged.activeID = first.id
+            if let old {
+                merged.workspaces = local.workspaces.merging(disk.workspaces, since: old.workspaces, by: \.id)
+                if merged.workspaces.isEmpty { merged.workspaces = disk.workspaces }
             }
+            if !merged.workspaces.contains(where: { $0.id == open.id }) {
+                merged.workspaces.append(open)
+                keptOpen = true
+            }
+            let live = Set(merged.workspaces.map(\.id))
+            let added = (local.pendingDeletion ?? []).subtracting(old?.pendingDeletion ?? [])
+            let deleted = (disk.pendingDeletion ?? []).union(added).subtracting(live)
+            merged.pendingDeletion = deleted.isEmpty ? nil : deleted
+            merged.activeID = live.contains(local.activeID) ? local.activeID : open.id
             return merged
         }
-        let needsSwitch = activeID != result.activeID
-        if needsSwitch { willSwitch(to: result.activeID) }
         workspaces = result.workspaces
-        activeID = result.activeID
         pendingDeletion = result.pendingDeletion ?? []
-        if needsSwitch { didSwitch() }
-        if id != nil && workspaces != local.workspaces {
-            NotificationCenter.default.post(name: Self.didChange, object: self)
-        }
+        let live = Set(workspaces.map(\.id))
+        states = states.filter { live.contains($0.key) }
+        if keptOpen { StorageIssue.report(index.url, .keptWorkspace) }
     }
 
     private func save() {
@@ -264,6 +294,8 @@ final class WorkspaceStore {
             }
             pendingDeletion.remove(id)
         }
+        let before = workspaces
         save()
+        if workspaces != before { didChange() }
     }
 }

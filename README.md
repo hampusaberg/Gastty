@@ -38,6 +38,8 @@ Terminal panes and the Quick Terminal use [macOS text input](docs/APPEARANCE.md#
 
 Zoom In accepts **⌘+** and **⌘=** by default. Changing or clearing a menu shortcut frees the old combination for Ghostty bindings and terminal programs.
 
+If another copy of Gastty deletes your [open workspace](docs/LAYOUT.md#running-two-copies), Gastty keeps it and leaves your sessions running.
+
 ## Features
 
 ### Tabs, sidebars and workspaces

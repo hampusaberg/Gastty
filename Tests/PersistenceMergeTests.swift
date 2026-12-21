@@ -1,31 +1,137 @@
 import Foundation
 import XCTest
+import os
 
 extension PersistenceSafetyTests {
-    func testMergedActiveDeletionSwitchesObserversAndFutureSaves() throws {
+    private func notifications(from store: WorkspaceStore, during action: () throws -> Void) rethrows -> [Notification.Name] {
+        let events = OSAllocatedUnfairLock(initialState: [Notification.Name]())
+        let center = NotificationCenter.default
+        let observers = [WorkspaceStore.willSwitch, WorkspaceStore.didChange, WorkspaceStore.didSwitch].map { name in
+            center.addObserver(forName: name, object: nil, queue: nil) { note in
+                guard note.object as? WorkspaceStore === store else { return }
+                XCTAssertFalse(StorageLock.isHeld)
+                events.withLock { $0.append(name) }
+            }
+        }
+        defer { observers.forEach(center.removeObserver) }
+        try action()
+        return events.withLock { $0 }
+    }
+
+    func testMergedActiveDeletionKeepsOpenWorkspaceAndFutureSaves() throws {
         let local = WorkspaceStore(directory: directory)
         let survivor = local.activeID
-        let removed = local.add(name: "Other", iconSymbol: "star")
-        local.switchTo(removed.id)
-        let oldFile = try XCTUnwrap(local.stateFile)
+        let open = local.add(name: "Other", iconSymbol: "star")
+        local.switchTo(open.id)
+        let file = try XCTUnwrap(local.stateFile)
+        try file.save(PersistedAppState(windows: []))
         let remote = WorkspaceStore(directory: directory)
-        remote.remove(removed.id)
-        let will = expectation(forNotification: WorkspaceStore.willSwitch, object: nil) { note in
-            local.activeID == removed.id && note.userInfo?["to"] as? UUID == survivor
+        remote.remove(open.id)
+        XCTAssertFalse(fm.fileExists(atPath: file.url.path))
+        XCTAssertEqual(notifications(from: local) { local.rename(survivor, to: "Renamed") }, [WorkspaceStore.didChange])
+        XCTAssertEqual(local.active, open)
+        XCTAssertEqual(local.workspaces.map(\.id), [survivor, open.id])
+        try file.save(PersistedAppState(windows: []))
+        local.rename(survivor, to: "Again")
+        let restarted = WorkspaceStore(directory: directory)
+        XCTAssertEqual(restarted.active, open)
+        XCTAssertNotNil(try restarted.stateFile?.read(PersistedAppState.self))
+        XCTAssertEqual(issues.map(\.reason), [.keptWorkspace])
+        XCTAssertEqual(issues.first?.localizedDescription,
+                       "This workspace was deleted in another Gastty window. It was kept because it is open here.")
+    }
+
+    func testSwitchToDeletedTargetIgnoresRemoteSelectionAndPrunesState() throws {
+        let local = WorkspaceStore(directory: directory)
+        let original = local.activeID
+        let target = local.add(name: "Target", iconSymbol: "star")
+        let other = local.add(name: "Other", iconSymbol: "star")
+        local.switchTo(target.id)
+        weak var stale: JSONFile?
+        stale = local.stateFile
+        XCTAssertNotNil(stale)
+        local.switchTo(original)
+        let remote = WorkspaceStore(directory: directory)
+        remote.switchTo(other.id)
+        remote.remove(target.id)
+        XCTAssertEqual(notifications(from: local) { local.switchTo(target.id) }, [WorkspaceStore.didChange])
+        XCTAssertNil(stale)
+        XCTAssertEqual(local.activeID, original)
+        XCTAssertEqual(WorkspaceStore(directory: directory).activeID, original)
+        XCTAssertEqual(local.workspaces, remote.workspaces)
+        XCTAssertEqual(issues.map(\.reason), [.missingWorkspace])
+    }
+
+    func testSwitchPublishesMergedListBeforeDidSwitchAndRemovalUnlocksBeforePosting() throws {
+        let local = WorkspaceStore(directory: directory)
+        let item = local.add(name: "Target", iconSymbol: "star")
+        let remote = WorkspaceStore(directory: directory)
+        let extra = remote.add(name: "Extra", iconSymbol: "star")
+        let order = [WorkspaceStore.willSwitch, WorkspaceStore.didChange, WorkspaceStore.didSwitch]
+        XCTAssertEqual(notifications(from: local) { local.switchTo(item.id) }, order)
+        XCTAssertEqual(local.workspaces.last, extra)
+        remote.remove(item.id)
+        XCTAssertEqual(notifications(from: local) { local.remove(extra.id) }, [WorkspaceStore.didChange])
+        XCTAssertEqual(local.active, item)
+        XCTAssertEqual(issues.map(\.reason), [.keptWorkspace])
+        XCTAssertEqual(notifications(from: local) { local.remove(item.id) }, order + [WorkspaceStore.didChange])
+    }
+
+    func testEmptyMergeRetainsDiskWorkspacesAndCancelsDeletionOfLiveEntries() throws {
+        let local = WorkspaceStore(directory: directory)
+        let open = local.active
+        let only = local.add(name: "Disk", iconSymbol: "star")
+        let folder = PrivateStorage.workspace(only.id, under: directory)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: index)) as? [String: Any])
+        object["workspaces"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([only]))
+        object["activeID"] = only.id.uuidString
+        object["pendingDeletion"] = [open.id.uuidString]
+        try JSONSerialization.data(withJSONObject: object).write(to: index)
+        local.remove(only.id)
+        let restarted = WorkspaceStore(directory: directory)
+        XCTAssertEqual(restarted.workspaces, [only, open])
+        XCTAssertEqual(restarted.active, open)
+        XCTAssertTrue(fm.fileExists(atPath: folder.path))
+        XCTAssertFalse(try String(contentsOf: index, encoding: .utf8).contains("pendingDeletion"))
+        XCTAssertEqual(issues.map(\.reason), [.keptWorkspace])
+    }
+
+    func testActiveRemovalAndSwitchCallbacksRunOutsideNestedLocks() throws {
+        let local = WorkspaceStore(directory: directory) { _ in
+            XCTAssertFalse(StorageLock.isHeld)
+            return true
         }
-        let did = expectation(forNotification: WorkspaceStore.didSwitch, object: nil) { note in
-            local.activeID == survivor && note.userInfo?["to"] as? UUID == survivor
+        let first = local.activeID
+        let item = local.add(name: "Delete", iconSymbol: "star")
+        let events = try notifications(from: local) {
+            try StorageLock.withLock(in: directory) {
+                try StorageLock.withLock(in: directory) {
+                    local.switchTo(item.id)
+                    local.remove(item.id)
+                }
+                XCTAssertEqual(local.activeID, first)
+                XCTAssertEqual(local.workspaces.count, 2)
+            }
         }
-        local.rename(survivor, to: "Renamed")
-        wait(for: [will, did], timeout: 1, enforceOrder: true)
-        XCTAssertEqual(local.activeID, survivor)
-        XCTAssertEqual(local.workspaces.map(\.id), [survivor])
-        try XCTUnwrap(local.stateFile).save(PersistedAppState(windows: []))
-        XCTAssertFalse(fm.fileExists(atPath: oldFile.url.deletingLastPathComponent().path))
-        XCTAssertNotNil(try remote.stateFile?.read(PersistedAppState.self))
-        let connections = ConnectionStore(directory: directory, workspaceIDs: [survivor]) { local.activeID }
-        connections.add(record)
-        XCTAssertEqual(connections.workspaces(for: record.id), [survivor])
+        let order = [WorkspaceStore.willSwitch, WorkspaceStore.didChange, WorkspaceStore.didSwitch]
+        XCTAssertEqual(events, order + order + [WorkspaceStore.didChange])
+        XCTAssertEqual(local.activeID, first)
+        XCTAssertEqual(local.workspaces.count, 1)
+    }
+
+    func testNoticesAndChangesAreDeferredPastOutermostStorageLock() throws {
+        let local = WorkspaceStore(directory: directory)
+        let item = local.add(name: "Delete", iconSymbol: "star")
+        let events = try notifications(from: local) {
+            try StorageLock.withLock(in: directory) {
+                XCTAssertTrue(StorageLock.isHeld)
+                local.remove(item.id)
+                StorageIssue.report(index, .write)
+                XCTAssertTrue(issues.isEmpty)
+            }
+        }
+        XCTAssertEqual(events, [WorkspaceStore.didChange])
+        XCTAssertEqual(issues.map(\.reason), [.write])
     }
 
     func testConcurrentFolderDeletionKeepsNewChildrenVisible() {

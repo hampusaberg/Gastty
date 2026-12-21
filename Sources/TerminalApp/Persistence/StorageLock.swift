@@ -5,14 +5,36 @@ enum StorageLock {
     private static let acquisition = DispatchQueue(label: "Gastty.credentials.acquire")
     private static let release = DispatchQueue(label: "Gastty.credentials.release")
 
+    private static let contextKey = "Gastty.storageLocks"
+
+    private final class Context {
+        var held = Set<String>()
+        var callbacks: [() -> Void] = []
+    }
+
+    static var isHeld: Bool { Thread.current.threadDictionary[contextKey] != nil }
+
+    static func afterUnlock(_ action: @escaping () -> Void) {
+        guard let context = Thread.current.threadDictionary[contextKey] as? Context else { return action() }
+        context.callbacks.append(action)
+    }
+
     static func withLock<T>(in directory: URL, createDirectory: Bool = true, _ body: () throws -> T) throws -> T {
         let (fd, key) = try openLock(".gastty-lock", in: directory, createDirectory: createDirectory)
-        defer { close(fd) }
-        let held = Thread.current.threadDictionary
-        if held[key] != nil { return try body() }
+        let thread = Thread.current.threadDictionary
+        let context = thread[contextKey] as? Context ?? Context()
+        defer {
+            close(fd)
+            if context.held.isEmpty {
+                thread.removeObject(forKey: contextKey)
+                for callback in context.callbacks { callback() }
+            }
+        }
+        if context.held.contains(key) { return try body() }
         try acquire(fd)
-        held[key] = true
-        defer { held.removeObject(forKey: key) }
+        context.held.insert(key)
+        thread[contextKey] = context
+        defer { context.held.remove(key) }
         return try body()
     }
 

@@ -45,7 +45,9 @@ Only `settings.json` requires an existing symlink target because its absence nor
 
 Gastty coordinates saves through a lock in the data directory. When another copy saves compatible data, Gastty reads the latest settings and snippets before edits and merges changes to connection records and workspaces by ID. If both copies change the same record or layout, the last save can win. Gastty backs up a changed file before replacing it. An older build or another editor may ignore the lock. Quit other copies before restoring files.
 
-If a workspace save finds that another copy deleted the active workspace, Gastty switches to a surviving workspace. Subsequent layouts and connection edits use that workspace. When a folder merge leaves an item without a parent, Gastty moves it to the top level. It also breaks folder cycles so every branch stays reachable.
+If another copy deletes the workspace you have open, Gastty keeps it in the list and shows a notice when it detects the deletion. Your windows, shells, SSH sessions and tunnels stay open. The next layout save recreates `state.json`. This cannot recover files the other copy already removed. If you select a workspace that another copy deleted, Gastty explains what happened and leaves you in your current workspace.
+
+When a folder merge leaves an item without a parent, Gastty moves it to the top level. It also breaks folder cycles so every branch stays reachable.
 
 Credential edits wait for other copies to finish any Keychain prompt. If another copy added or removed the credential first, the list refreshes when Gastty reports the conflict. If an operation and its rollback both fail, the error describes both failures. Check for an orphaned password or metadata that no longer matches Keychain before trying again.
 

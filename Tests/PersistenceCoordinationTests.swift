@@ -102,7 +102,7 @@ extension PersistenceSafetyTests {
         XCTAssertTrue(issues.isEmpty)
     }
 
-    func testOtherInstanceCannotRecreateDeletedStateOrRestoreItsIndexEntry() throws {
+    func testStateSaveKeepsRemotelyDeletedActiveWorkspaceButStaleFileCannotReviveIt() throws {
         let left = WorkspaceStore(directory: directory)
         let item = left.add(name: "Remove", iconSymbol: "star")
         let right = WorkspaceStore(directory: directory)
@@ -111,10 +111,14 @@ extension PersistenceSafetyTests {
         try file.save(PersistedAppState(windows: []))
         left.remove(item.id)
         try file.save(PersistedAppState(windows: []))
+        XCTAssertTrue(fm.fileExists(atPath: file.url.path))
+        XCTAssertEqual(WorkspaceStore(directory: directory).active, item)
         right.switchTo(left.activeID)
+        WorkspaceStore(directory: directory).remove(item.id)
+        try file.save(PersistedAppState(windows: []))
         XCTAssertFalse(fm.fileExists(atPath: file.url.deletingLastPathComponent().path))
         XCTAssertEqual(WorkspaceStore(directory: directory).workspaces, left.workspaces)
-        XCTAssertTrue(issues.isEmpty)
+        XCTAssertEqual(issues.map(\.reason), [.keptWorkspace])
     }
 
     func testMissingIndexRecoversDirectoriesWithBrokenBackupAndSkipsPendingDeletion() throws {

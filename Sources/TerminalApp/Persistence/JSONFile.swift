@@ -3,7 +3,7 @@ import Foundation
 
 struct StorageIssue: LocalizedError {
     enum Reason: Equatable {
-        case unreadable, malformed, newer, changed, write, deletion, missingIndex
+        case unreadable, malformed, newer, changed, write, deletion, missingIndex, keptWorkspace, missingWorkspace
     }
 
     let url: URL
@@ -12,6 +12,8 @@ struct StorageIssue: LocalizedError {
 
     var errorDescription: String? {
         switch reason {
+        case .keptWorkspace: return "This workspace was deleted in another Gastty window. It was kept because it is open here."
+        case .missingWorkspace: return "That workspace was deleted in another Gastty window. Your current workspace is still open."
         case .unreadable: return "Gastty couldn’t read this file."
         case .malformed: return "This file is incomplete or damaged."
         case .newer: return "This file needs a newer version of Gastty."
@@ -27,7 +29,7 @@ struct StorageIssue: LocalizedError {
     @discardableResult
     static func report(_ url: URL, _ reason: Reason, backup: URL? = nil) -> StorageIssue {
         let issue = StorageIssue(url: url, reason: reason, backup: backup)
-        present?(issue)
+        StorageLock.afterUnlock { present?(issue) }
         return issue
     }
 }
