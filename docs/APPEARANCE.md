@@ -41,13 +41,25 @@ A shell with title updates disabled may require refocusing the pane. Wrappers, p
 
 Choose a macOS input source in the menu bar and type in a terminal pane or the Quick Terminal. Marked text appears at the cursor while you choose a candidate. In [Broadcast Input](SSH.md#broadcast), only the focused pane shows composition. Accepting a candidate sends the finished text to each writable pane. Cancel composition before moving to another pane if you want to discard it.
 
-Use **⌃⌘Space** for Character Viewer or the Dictation shortcut set in **System Settings → Keyboard**. Press and hold a letter to choose an accent when macOS offers the picker. In a terminal, replacing a letter sends Backspace followed by the chosen character. Programs that interpret Backspace as a command can behave differently.
+Use **⌃⌘Space** for Character Viewer or the Dictation shortcut set in **System Settings → Keyboard**. Switching input sources with **⌃Space** should leave the command line unchanged.
+
+Holding a letter repeats it by default, so holding `l` in Vim normal mode moves the cursor to the right. Use a dead key to type an accent. For example, on the ABC layout press **⌥E** followed by **E** to type `é`.
+
+To use the macOS press-and-hold accent picker in Gastty, quit the app, run the following command and reopen Gastty.
+
+```sh
+defaults write com.hampusaberg.Gastty ApplePressAndHoldEnabled -bool true
+```
+
+With the picker enabled, some letters stop repeating. Gastty sends the held letter immediately. If you choose an accent, Gastty inserts it after that letter without sending Backspace, so you may see `eé`. To restore the default, quit Gastty, run `defaults delete com.hampusaberg.Gastty ApplePressAndHoldEnabled` and reopen it.
 
 If Option produces terminal escape sequences when you want a dead key, set `macos-option-as-alt = false` in Ghostty config. Use `left` or `right` to reserve one Option key for terminal Alt and keep the other for typing. Use `true` for Alt on both sides. Reload with **⇧⌘,**.
 
+Use **Settings → Keyboard** to change or remove Gastty shortcuts. Removing **Close** leaves **⌘W** inactive. Disabled commands such as **Paste** in a read-only pane stay disabled when invoked from the keyboard.
+
 **⌘V** asks before an unsafe paste when `clipboard-paste-protection = true` (the default). Programs using bracketed paste can receive ordinary multiline text without a prompt. Set `clipboard-paste-bracketed-safe = false` to check those pastes too. Broadcast separately confirms pastes containing line breaks or control characters for all recipients. **Cancel** or Escape sends nothing.
 
-A program running locally or over SSH can use OSC 52 to request clipboard access. Gastty defaults to `clipboard-read = deny` and `clipboard-write = allow`. Each setting accepts `ask`, `allow` or `deny`. Choose `ask` to review each request in the focused pane. **Allow** grants that request once. Requests that need approval are denied if the pane is in the background or another sheet is open. Changing the clipboard while a sheet is open leaves the original request unchanged.
+A program running locally or over SSH can use OSC 52 to request clipboard access. Gastty defaults to `clipboard-read = deny` and `clipboard-write = allow`. Each setting accepts `ask`, `allow` or `deny`. Choose `ask` to review each request in the focused pane. A read request shows a preview of the text the program will receive. Control characters appear as escapes and an ellipsis marks a shortened preview. **Allow** shares the full text for that request only. Read-only panes deny read requests that need approval without opening a sheet. Requests that need approval are denied if the pane is in the background or another sheet is open. Changing the clipboard while a sheet is open leaves the original request unchanged.
 
 ## Verification
 

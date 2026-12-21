@@ -107,7 +107,7 @@ These are medians of three Release trials on an Apple M5 with 16 GiB of memory, 
 
 ## Status
 
-Terminal panes and the Quick Terminal use [macOS text input](docs/APPEARANCE.md#text-input-and-clipboard) for dead keys, input methods, Character Viewer and Dictation. Broadcast sends committed text to writable peers. Unsafe pastes and clipboard access requests use native confirmation sheets.
+Terminal panes and the Quick Terminal use [macOS text input](docs/APPEARANCE.md#text-input-and-clipboard) for dead keys, input methods, Character Viewer and Dictation. Held letters repeat by default. Broadcast sends committed text to writable peers. Native confirmation sheets preview unsafe pastes and clipboard text requested by programs.
 
 ## Keyboard shortcuts
 
