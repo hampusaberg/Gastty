@@ -21,13 +21,14 @@ struct ShortcutLayout {
         self.keyboardType = keyboardType
     }
 
-    func symbol(for code: UInt16) -> String? {
+    func symbol(for code: UInt16, shifted: Bool = false) -> String? {
         guard let bytes = CFDataGetBytePtr(data) else { return nil }
         let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
         var state: UInt32 = 0
         var length = 0
         var buffer = [UniChar](repeating: 0, count: 8)
-        let result = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDisplay), 0, keyboardType,
+        let modifiers = shifted ? UInt32(shiftKey >> 8) : 0
+        let result = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDisplay), modifiers, keyboardType,
                                     UInt32(kUCKeyTranslateNoDeadKeysMask), &state, buffer.count, &length, &buffer)
         guard result == noErr, length > 0 else { return nil }
         let symbol = String(decoding: buffer.prefix(length), as: UTF16.self)

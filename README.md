@@ -109,6 +109,8 @@ These are medians of three Release trials on an Apple M5 with 16 GiB of memory, 
 
 Terminal panes and the Quick Terminal use [macOS text input](docs/APPEARANCE.md#text-input-and-clipboard) for dead keys, input methods, Character Viewer and Dictation. Held letters repeat by default. Broadcast sends committed text to writable peers. Native confirmation sheets preview unsafe pastes and clipboard text requested by programs.
 
+Zoom In accepts **⌘+** and **⌘=** by default. Changing or clearing a menu shortcut frees the old combination for Ghostty bindings and terminal programs.
+
 ## Keyboard shortcuts
 
 Change these [defaults](Sources/TerminalApp/Settings/ShortcutRegistry.swift) in **Settings → Keyboard**.

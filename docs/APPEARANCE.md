@@ -55,7 +55,11 @@ With the picker enabled, some letters stop repeating. Gastty sends the held lett
 
 If Option produces terminal escape sequences when you want a dead key, set `macos-option-as-alt = false` in Ghostty config. Use `left` or `right` to reserve one Option key for terminal Alt and keep the other for typing. Use `true` for Alt on both sides. Reload with **⇧⌘,**.
 
-Use **Settings → Keyboard** to change or remove Gastty shortcuts. Removing **Close** leaves **⌘W** inactive. Disabled commands such as **Paste** in a read-only pane stay disabled when invoked from the keyboard.
+**View → Zoom In** accepts both **⌘+** and **⌘=** by default. On a US keyboard you can press the equals key with or without Shift. On a Swedish keyboard use **⌘+** or **⇧⌘0**. Changing or clearing Zoom In removes the extra **⌘=** shortcut. Assigning **⌘=** to another command gives it priority.
+
+Use **Settings → Keyboard** to change or remove Gastty shortcuts. The old combination becomes available to Ghostty bindings and terminal programs. For example, clearing **Close** frees **⌘W** for a custom binding, and clearing **Show Tab Context Menu** lets Vim or tmux receive **⇧F10**. Disabled commands such as **Paste** in a read-only pane stay disabled when invoked from the keyboard.
+
+While a Ghostty key table is active, **⌘Q** still quits and **⌘1** through **⌘9** still select tabs unless your Ghostty configuration binds those keys. An explicit binding in the active table takes priority over the menu.
 
 **⌘V** asks before an unsafe paste when `clipboard-paste-protection = true` (the default). Programs using bracketed paste can receive ordinary multiline text without a prompt. Set `clipboard-paste-bracketed-safe = false` to check those pastes too. Broadcast separately confirms pastes containing line breaks or control characters for all recipients. **Cancel** or Escape sends nothing.
 

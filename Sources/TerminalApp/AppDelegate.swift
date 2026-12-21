@@ -814,8 +814,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "toggleSidebar",
                         action: #selector(toggleConnectionsSidebar(_:)))
         viewMenu.addItem(.separator())
-        addRegistryItem(to: viewMenu, id: "zoomIn",
-                        action: #selector(SurfaceHostView.zoomIn(_:)))
+        let zoomIn = addRegistryItem(to: viewMenu, id: "zoomIn", action: #selector(SurfaceHostView.zoomIn(_:)))
+        ShortcutRegistry.shared.addZoomInAlternate(for: zoomIn)
         addRegistryItem(to: viewMenu, id: "zoomOut",
                         action: #selector(SurfaceHostView.zoomOut(_:)))
         addRegistryItem(to: viewMenu, id: "zoomReset",
@@ -867,7 +867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         helpItem.submenu = help
         help.addItem(withTitle: "Show Welcome Tour…", action: #selector(showWelcomeTour(_:)), keyEquivalent: "").target = self
         NSApp.helpMenu = help
-        terminalMenuShortcuts = TerminalMenuShortcuts(menu: main, registry: .shared)
+        terminalMenuShortcuts = TerminalMenuShortcuts(menu: main)
         return main
     }
 }

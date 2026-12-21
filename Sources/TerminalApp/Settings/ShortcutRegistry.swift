@@ -52,6 +52,12 @@ struct ShortcutBinding: Codable, Hashable {
 
     var isBound: Bool { !key.isEmpty }
 
+    var menuEquivalent: ShortcutBinding {
+        guard mods.contains(.shift), key != ",", let character = key.first,
+              character.isSymbol || character.isPunctuation else { return self }
+        return ShortcutBinding(key: key, mods: mods.subtracting(.shift))
+    }
+
     private static let keyLabels: [NSEvent.SpecialKey: String] = [
         .carriageReturn: "↩", .enter: "⌤", .tab: "⇥", .backTab: "⇤", .backspace: "⌫", .delete: "⌫",
         .upArrow: "↑", .downArrow: "↓", .leftArrow: "←", .rightArrow: "→",
@@ -202,11 +208,29 @@ final class ShortcutRegistry {
 
     func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout? = .current) -> ShortcutEntry? {
         guard candidate.isBound else { return nil }
-        let key = candidate.resolvedKey(in: layout).lowercased()
-        return entries.first {
-            let other = binding(for: $0.id)
-            return $0.id != id && other.mods == candidate.mods && other.resolvedKey(in: layout).lowercased() == key
+        func equivalent(_ binding: ShortcutBinding) -> ShortcutBinding {
+            var key = binding.resolvedKey(in: layout)
+            if binding.mods.contains(.shift), key != ",", let code = binding.keyCode {
+                key = layout?.symbol(for: code, shifted: true) ?? key
+            }
+            return ShortcutBinding(key: key.lowercased(), mods: binding.mods).menuEquivalent
         }
+        let key = equivalent(candidate)
+        return entries.first {
+            $0.id != id && equivalent(binding(for: $0.id)) == key
+        }
+    }
+
+    @MainActor func addZoomInAlternate(for item: NSMenuItem) {
+        let alternate = ShortcutBinding(key: "=", mods: .command)
+        guard !isOverridden("zoomIn"), item.keyEquivalent == "+", item.keyEquivalentModifierMask == .command,
+              conflict(for: alternate, excluding: "zoomIn") == nil, let menu = item.menu else { return }
+        let alias = menu.addItem(withTitle: item.title, action: item.action, keyEquivalent: alternate.key)
+        alias.identifier = NSUserInterfaceItemIdentifier("zoomInAlternate")
+        alias.target = item.target
+        alias.keyEquivalentModifierMask = alternate.mods.eventFlags
+        alias.isHidden = true
+        alias.allowsKeyEquivalentWhenHidden = true
     }
 
     func isOverridden(_ id: String) -> Bool {

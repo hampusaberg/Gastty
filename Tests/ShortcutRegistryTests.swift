@@ -47,6 +47,20 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertTrue(ShortcutRegistry(overrides: ["quickTerminal": moved]).isOverridden("quickTerminal"))
     }
 
+    @MainActor func testZoomConflictsFollowShiftedSymbolsAcrossLayouts() throws {
+        let us = try layout("US", type: 40)
+        let swedish = try layout("Swedish", type: 41)
+        XCTAssertEqual(us.symbol(for: 24), "=")
+        XCTAssertEqual(us.symbol(for: 24, shifted: true), "+")
+        XCTAssertEqual(swedish.symbol(for: 27), "+")
+        XCTAssertEqual(swedish.symbol(for: 29, shifted: true), "=")
+        let registry = ShortcutRegistry(overrides: [:])
+        let plus = ShortcutBinding(key: "=", mods: [.shift, .command], keyCode: 24)
+        XCTAssertEqual(registry.conflict(for: plus, excluding: "quickTerminal", in: us)?.id, "zoomIn")
+        let questionMark = ShortcutBinding(key: "+", mods: [.shift, .command], keyCode: 27)
+        XCTAssertNil(registry.conflict(for: questionMark, excluding: "quickTerminal", in: swedish))
+    }
+
     func testFunctionAndNavigationKeyLabels() throws {
         for number in 1...35 {
             let key = try XCTUnwrap(UnicodeScalar(0xf704 + number - 1))

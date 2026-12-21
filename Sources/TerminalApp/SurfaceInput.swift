@@ -75,7 +75,7 @@ extension SurfaceHostView {
         }
         let control = flags.contains(.control) && flags.isDisjoint(with: [.shift, .command, .option])
         let slash = control && event.charactersIgnoringModifiers == "/"
-        let route = keyBindings.route(binding: binding, menuShortcut: isMenuShortcut(event),
+        let route = keyBindings.route(binding: binding, menuItem: menuItem(for: event),
                                       controlEquivalent: slash || (control && event.charactersIgnoringModifiers == "\r")) {
             NSApp.mainMenu?.performKeyEquivalent(with: event) == true
         }
@@ -93,10 +93,10 @@ extension SurfaceHostView {
         }
     }
 
-    private func isMenuShortcut(_ event: NSEvent) -> Bool {
+    private func menuItem(for event: NSEvent) -> NSMenuItem? {
         guard let menu = (NSApp.delegate as? AppDelegate)?.terminalMenuShortcuts,
-              let key = ShortcutBinding.key(for: event) else { return false }
-        return menu.contains(key: key, mods: ShortcutModifiers(eventFlags: event.modifierFlags))
+              let key = ShortcutBinding.key(for: event) else { return nil }
+        return menu.item(key: key, mods: ShortcutModifiers(eventFlags: event.modifierFlags))
     }
 
     override func doCommand(by selector: Selector) {

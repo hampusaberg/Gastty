@@ -22,12 +22,11 @@ struct TerminalKeyBindings {
         }
     }
 
-    func route(binding: Binding?, menuShortcut: @autoclosure () -> Bool, controlEquivalent: Bool,
-               performMenu: () -> Bool) -> Route {
+    @MainActor func route(binding: Binding?, menuItem: @autoclosure () -> NSMenuItem?, controlEquivalent: Bool,
+                          performMenu: () -> Bool) -> Route {
         if binding != nil && (sequenceActive || tableDepth > 0) { return .terminal }
-        if menuShortcut() {
-            _ = performMenu()
-            return .handled
+        if let item = menuItem() {
+            return performMenu() || !item.isEnabled ? .handled : .terminal
         }
         if let binding {
             guard binding.consumed, !binding.all, !binding.performable else { return .terminal }
@@ -38,23 +37,25 @@ struct TerminalKeyBindings {
     }
 }
 
+@MainActor
 struct TerminalMenuShortcuts {
-    private var shortcuts: Set<ShortcutBinding> = []
+    private var shortcuts: [ShortcutBinding: NSMenuItem] = [:]
 
-    @MainActor init(menu: NSMenu, registry: ShortcutRegistry) {
-        for entry in registry.entries where entry.id != "quickTerminal" && entry.default.isBound {
-            shortcuts.insert(entry.default)
-        }
+    init(menu: NSMenu) {
         for root in menu.items {
             guard let submenu = root.submenu else { continue }
             for item in submenu.items where !item.keyEquivalent.isEmpty {
-                shortcuts.insert(ShortcutBinding(key: item.keyEquivalent.lowercased(),
-                                                 mods: ShortcutModifiers(eventFlags: item.keyEquivalentModifierMask)))
+                let mods = ShortcutModifiers(eventFlags: item.keyEquivalentModifierMask)
+                shortcuts[ShortcutBinding(key: item.keyEquivalent.lowercased(), mods: mods)] = item
             }
         }
     }
 
-    func contains(key: String, mods: ShortcutModifiers) -> Bool {
-        shortcuts.contains(ShortcutBinding(key: key, mods: mods))
+    func item(key: String, mods: ShortcutModifiers) -> NSMenuItem? {
+        let binding = ShortcutBinding(key: key, mods: mods)
+        let match = shortcuts[binding] ?? (mods.contains(.shift) ? shortcuts[binding.menuEquivalent] : nil)
+        guard let item = match,
+              !item.isHidden || item.allowsKeyEquivalentWhenHidden else { return nil }
+        return item
     }
 }
