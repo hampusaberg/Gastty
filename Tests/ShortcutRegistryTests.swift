@@ -119,7 +119,15 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertEqual(ShortcutBinding.key(for: letter), "a")
         XCTAssertEqual(ShortcutModifiers(eventFlags: letter.modifierFlags), .command)
     }
+    func testRecordingShiftedPlusKeepsZoomInDefault() {
+        let registry = ShortcutRegistry(overrides: [:])
+        registry.setBinding(ShortcutBinding(key: "+", mods: [.shift, .command]), for: "zoomIn")
+        XCTAssertFalse(registry.isOverridden("zoomIn"))
+        XCTAssertTrue(ShortcutBinding(key: "+", mods: [.shift, .command]).matches(ShortcutBinding(key: "+", mods: .command)))
+        XCTAssertFalse(ShortcutBinding(key: ",", mods: [.shift, .command]).matches(ShortcutBinding(key: ",", mods: .command)))
+    }
 }
+
 
 final class ShortcutDispatchTests: XCTestCase {
     @MainActor private final class Target: NSObject, NSMenuItemValidation {

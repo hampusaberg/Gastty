@@ -75,6 +75,7 @@ struct ShortcutBinding: Codable, Hashable {
 
     func matches(_ other: ShortcutBinding) -> Bool {
         self == other || keyCode != nil && keyCode == other.keyCode && mods == other.mods
+            || keyCode == nil && other.keyCode == nil && menuEquivalent == other.menuEquivalent
     }
 
     var currentKey: String {
