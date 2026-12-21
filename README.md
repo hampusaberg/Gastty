@@ -32,6 +32,8 @@ Requires **macOS 13 Ventura or later** on an **Apple Silicon Mac**. Gastty isnâ€
 
 ## Status
 
+The December 21 checks passed **418 XCTest cases** and **97 Docker SSH checks**. The Release app and askpass helper are arm64 only. Complete concurrency checking is enabled in Swift 5 language mode. See the [audit follow-up](docs/AUDIT.md) for pending live checks.
+
 The [welcome tour](docs/ONBOARDING.md) opens while Gastty checks for updates. Enable background alerts in **Settings â†’ Notifications**. [Opacity and blur](docs/APPEARANCE.md) preview live and save on release or quit. Menu shortcuts follow your keyboard layout, including layouts that switch to QWERTY when you hold Command. [Quick Terminal](docs/COMMAND-PALETTE.md#quick-terminal) pauses its global shortcut if switching layouts causes a conflict.
 
 Terminal panes and the Quick Terminal use [macOS text input](docs/APPEARANCE.md#text-input-and-clipboard) for dead keys, input methods, Character Viewer and Dictation. Held letters repeat by default. Broadcast sends committed text to writable peers. Native confirmation sheets preview unsafe pastes and clipboard text requested by programs.
@@ -159,9 +161,9 @@ git clone --recursive https://github.com/hampusaberg/Gastty.git
 cd Gastty
 zig_dir=$(./scripts/install-zig.sh)
 PATH="$zig_dir:$PATH" ./scripts/build-libghostty.sh
-xcodegen
+xcodegen generate -q
 xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
-  -derivedDataPath build/ -destination 'platform=macOS' build
+  -derivedDataPath build/ -destination 'platform=macOS' CODE_SIGN_IDENTITY=- build
 open build/Build/Products/Debug/Gastty.app
 ```
 

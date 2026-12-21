@@ -280,6 +280,17 @@ final class SecurityKeyTests: XCTestCase {
         XCTAssertEqual(result.error, "err")
     }
 
+    @MainActor func testRunnerPreservesMalformedOutputAndReportsCompleteLinesOnMain() async throws {
+        var lines = ""
+        let runner = KeyCommandRunner(onErrorLines: { text in
+            XCTAssertTrue(Thread.isMainThread)
+            lines += text
+        })
+        let result = try await runner.run("/bin/sh", ["-c", #"printf 'a\377b\npartial' >&2"#])
+        XCTAssertEqual(lines, "a\u{FFFD}b\n")
+        XCTAssertEqual(result.error, lines + "partial")
+    }
+
     func testRunnerEnforcesOutputLimit() async throws {
         do {
             _ = try await KeyCommandRunner().run("/usr/bin/yes", [])

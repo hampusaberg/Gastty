@@ -22,11 +22,24 @@ Debug, local Release and CI builds need no distribution secrets. Xcode uses `Sou
 
 ```sh
 xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Release \
-  -derivedDataPath build/ -destination 'platform=macOS' ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- build
+  -derivedDataPath build/ -destination 'generic/platform=macOS' ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- build
 open build/Build/Products/Release/Gastty.app
 ```
 
 The [release workflow](.github/workflows/release.yml) overrides `CODE_SIGN_ENTITLEMENTS` for tags, signs nested code first and signs the app with `Terminal.entitlements`. Keep common capabilities in both variants. Library validation stays enabled for distribution. See the [first signed release checklist](docs/SECURITY-AUDIT.md#first-developer-id-release).
+
+## Headless checks
+
+Build the [pinned framework](README.md#build-from-source) first. The XCTest target runs without launching Gastty and requires macOS 14 or later. The SSH compatibility suite also needs a running Docker engine and macOS Expect.
+
+```sh
+xcodegen generate -q
+xcodebuild -project Gastty.xcodeproj -scheme Gastty -configuration Debug \
+  -derivedDataPath build/ -destination 'platform=macOS' CODE_SIGN_IDENTITY=- build test
+swiftlint lint --quiet
+python3 scripts/test-appcast.py
+scripts/test-ssh-compat/run.sh
+```
 
 ## Layout in 30 seconds
 
@@ -40,14 +53,12 @@ The [release workflow](.github/workflows/release.yml) overrides `CODE_SIGN_ENTIT
 - **AppKit** owns windows, menus and the responder chain. `main.swift` starts NSApplication with `AppDelegate`. SwiftUI supplies hosted views such as Security Keys.
 - **Menu actions use the responder chain.** Define `@objc func someAction(_:)` on the class that should handle it (often `AppDelegate` or `TerminalWindowController`), leave the menu item's `target = nil`, and AppKit routes it. The Connections sidebar's gear button is a good example.
 - **`ConnectionStore`, `SettingsStore`, `GhosttyRuntime`** are singletons; they post `Notification`s on mutation and observers refresh.
-- **Persistence** uses `Persistence/PrivateStorage.swift` for file access. `Persistence/AppPersistence.swift` stores terminal layouts. Keep older data readable when changing schemas. See `ConnectionStore.WorkspaceConnectionsFileV2` for the migration to global connections and workspace-local folder references.
+- **Persistence** uses `Persistence/PrivateStorage.swift` for file access. `Persistence/AppPersistence.swift` stores terminal layouts. Keep older data readable when changing schemas. See `Persistence/ConnectionFiles.swift` for legacy decoding and the current global and workspace file formats.
 - **libghostty integration** flows through `GhosttyRuntime` (singleton app + action dispatcher) and `SurfaceHostView` (the NSView hosting one `ghostty_surface_t`). Keyboard input is in `SurfaceInput.swift` — note the PUA function-key carve-out for arrows.
 
 ## Code style
 
 - **SwiftLint** runs in CI. Local: `brew install swiftlint && swiftlint Sources/`. Warnings don't fail the build; errors do.
-- **Comments earn their keep.** Explain *why*, not *what*. Most existing files have a short doc comment at the top of each type explaining its role — match that tone.
-- **No `// MARK: -` spam.** Group with one `MARK: - Section` per actual section; don't sprinkle them above every function.
 - **Avoid `force unwraps` on optionals you can't prove are non-nil.** `guard let` is fine, especially in AppKit callbacks where `nil` is a legitimate "view tore down" signal.
 
 ## Adding a feature — typical flow

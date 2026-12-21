@@ -396,7 +396,7 @@ struct Smoke {
             precondition(command.keyEquivalent == "P" && command.keyEquivalentModifierMask.contains([.command, .shift]))
             let initialItems = PaletteSources.items(for: host, windows: [wc])
             precondition(!initialItems.contains { $0.id == "command:commandPalette" })
-            precondition(initialItems.contains { $0.id == "command:toggleTabLayout" && $0.shortcut == "⌥⌘S" })
+            precondition(initialItems.contains { $0.id == "command:toggleTabLayout" && $0.shortcut.displayString == "⌥⌘S" })
             precondition(initialItems.contains { $0.id == "command:focusTabs" })
             precondition(!initialItems.contains { $0.id == "command:tabContextMenu" })
             precondition(ShortcutConflictDetector.canDispatch("commandPalette"))

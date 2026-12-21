@@ -13,8 +13,8 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable, Sendable {
     init(eventFlags: NSEvent.ModifierFlags) {
         var s = ShortcutModifiers()
         if eventFlags.contains(.command) { s.insert(.command) }
-        if eventFlags.contains(.shift)   { s.insert(.shift) }
-        if eventFlags.contains(.option)  { s.insert(.option) }
+        if eventFlags.contains(.shift) { s.insert(.shift) }
+        if eventFlags.contains(.option) { s.insert(.option) }
         if eventFlags.contains(.control) { s.insert(.control) }
         self = s
     }
@@ -22,8 +22,8 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable, Sendable {
     var eventFlags: NSEvent.ModifierFlags {
         var f: NSEvent.ModifierFlags = []
         if contains(.command) { f.insert(.command) }
-        if contains(.shift)   { f.insert(.shift) }
-        if contains(.option)  { f.insert(.option) }
+        if contains(.shift) { f.insert(.shift) }
+        if contains(.option) { f.insert(.option) }
         if contains(.control) { f.insert(.control) }
         return f
     }
@@ -31,8 +31,8 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable, Sendable {
     var displayString: String {
         var s = ""
         if contains(.control) { s += "⌃" }
-        if contains(.option)  { s += "⌥" }
-        if contains(.shift)   { s += "⇧" }
+        if contains(.option) { s += "⌥" }
+        if contains(.shift) { s += "⇧" }
         if contains(.command) { s += "⌘" }
         return s
     }
@@ -212,13 +212,13 @@ final class ShortcutRegistry {
               default: .init(key: ",", mods: [.command, .shift]), category: "Gastty"),
         .init(id: "secureKeyboard", menuTitle: "Secure Keyboard Entry", default: .unbound, category: "Gastty"),
         .init(id: "readOnly", menuTitle: "Read-Only Pane", default: .unbound, category: "View", usesResponderChain: true),
-        .init(id: "newWindow",        menuTitle: "New Window",
+        .init(id: "newWindow", menuTitle: "New Window",
               default: .init(key: "n", mods: [.command]),
               category: "Tabs & Windows"),
-        .init(id: "newTab",           menuTitle: "New Tab",
+        .init(id: "newTab", menuTitle: "New Tab",
               default: .init(key: "t", mods: [.command]),
               category: "Tabs & Windows"),
-        .init(id: "closeActive",      menuTitle: "Close",
+        .init(id: "closeActive", menuTitle: "Close",
               default: .init(key: "w", mods: [.command]),
               category: "Tabs & Windows"),
 
@@ -228,23 +228,23 @@ final class ShortcutRegistry {
               default: .init(key: "s", mods: [.command, .shift]), category: "Connections", usesResponderChain: true),
         .init(id: "broadcast", menuTitle: "Broadcast Input to Tab",
               default: .init(key: "b", mods: [.command, .shift]), category: "Tabs & Windows", usesResponderChain: true),
-        .init(id: "quickConnect",     menuTitle: "Quick Connect…",
+        .init(id: "quickConnect", menuTitle: "Quick Connect…",
               default: .init(key: "k", mods: [.command]),
               category: "Connections"),
-        .init(id: "toggleSidebar",    menuTitle: "Toggle Connections Sidebar",
+        .init(id: "toggleSidebar", menuTitle: "Toggle Connections Sidebar",
               default: .init(key: "s", mods: [.command]),
               category: "Connections"),
-        .init(id: "openConnections",  menuTitle: "Connections…",
+        .init(id: "openConnections", menuTitle: "Connections…",
               default: .unbound,
               category: "Connections"),
 
-        .init(id: "zoomIn",           menuTitle: "Zoom In",
+        .init(id: "zoomIn", menuTitle: "Zoom In",
               default: .init(key: "+", mods: [.command]),
               category: "View", usesResponderChain: true),
-        .init(id: "zoomOut",          menuTitle: "Zoom Out",
+        .init(id: "zoomOut", menuTitle: "Zoom Out",
               default: .init(key: "-", mods: [.command]),
               category: "View", usesResponderChain: true),
-        .init(id: "zoomReset",        menuTitle: "Actual Size",
+        .init(id: "zoomReset", menuTitle: "Actual Size",
               default: .init(key: "0", mods: [.command]),
               category: "View", usesResponderChain: true),
         .init(id: "toggleSplitZoom", menuTitle: "Zoom Focused Pane",
@@ -257,7 +257,7 @@ final class ShortcutRegistry {
               default: .init(key: "\u{f701}", mods: [.command]), category: "View", usesResponderChain: true),
         .init(id: "selectCommandOutput", menuTitle: "Select Command Output…",
               default: .unbound, category: "View", usesResponderChain: true),
-        .init(id: "resetTerminal",    menuTitle: "Reset Terminal",
+        .init(id: "resetTerminal", menuTitle: "Reset Terminal",
               default: .unbound,
               category: "View"),
     ]

@@ -61,7 +61,7 @@ struct KeyCommandRunner: Sendable {
             let previous = error.count
             let outDone = try drain(stdout, &output), errDone = try drain(stderr, &error)
             if let onErrorLines, let end = error[previous...].lastIndex(of: 10) {
-                await onErrorLines(String(decoding: error[lineStart...end], as: UTF8.self))
+                await onErrorLines(decode(error[lineStart...end]))
                 lineStart = end + 1
             }
             if outDone && errDone {
@@ -83,8 +83,8 @@ struct KeyCommandRunner: Sendable {
         }
     }
 
-    private func decode(_ data: Data) -> String {
-        String(decoding: data, as: UTF8.self)
+    private func decode(_ bytes: Data) -> String {
+        String(decoding: bytes, as: UTF8.self)
     }
 
     private func spawn(_ executable: String, _ args: [String], environment: [String: String], handles: [FileHandle]) throws -> pid_t {

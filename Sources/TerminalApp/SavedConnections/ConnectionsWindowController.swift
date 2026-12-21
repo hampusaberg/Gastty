@@ -1,11 +1,22 @@
 import AppKit
 
+final class ConnectionToolbar: NSView {
+    func add(_ button: NSButton, title: String, target: NSWindowController, action: Selector) {
+        button.bezelStyle = .rounded
+        button.title = title
+        button.target = target
+        button.action = action
+        button.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(button)
+    }
+}
+
 final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
                                           NSOutlineViewDataSource, NSOutlineViewDelegate,
                                           NSMenuDelegate {
     private let outline = NSOutlineView()
     private let scrollView = NSScrollView()
-    private let toolbar = NSView()
+    private let toolbar = ConnectionToolbar()
     private let addButton = NSButton()
     private let addFolderButton = NSButton()
     private let editButton = NSButton()
@@ -98,26 +109,11 @@ final class ConnectionsWindowController: NSWindowController, NSWindowDelegate,
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(toolbar)
 
-        for (button, title, action) in [
-            (addButton, "Add", #selector(add(_:))),
-            (addFolderButton, "New Folder", #selector(addFolder(_:))),
-            (editButton, "Edit", #selector(editSelected(_:))),
-            (removeButton, "Remove", #selector(removeSelected(_:))),
-        ] as [(NSButton, String, Selector)] {
-            button.bezelStyle = .rounded
-            button.title = title
-            button.target = self
-            button.action = action
-            button.translatesAutoresizingMaskIntoConstraints = false
-            toolbar.addSubview(button)
-        }
-
-        credentialsButton.bezelStyle = .rounded
-        credentialsButton.title = "Credentials…"
-        credentialsButton.target = self
-        credentialsButton.action = #selector(openCredentials(_:))
-        credentialsButton.translatesAutoresizingMaskIntoConstraints = false
-        toolbar.addSubview(credentialsButton)
+        toolbar.add(addButton, title: "Add", target: self, action: #selector(add(_:)))
+        toolbar.add(addFolderButton, title: "New Folder", target: self, action: #selector(addFolder(_:)))
+        toolbar.add(editButton, title: "Edit", target: self, action: #selector(editSelected(_:)))
+        toolbar.add(removeButton, title: "Remove", target: self, action: #selector(removeSelected(_:)))
+        toolbar.add(credentialsButton, title: "Credentials…", target: self, action: #selector(openCredentials(_:)))
 
         NSLayoutConstraint.activate([
             modeSegments.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),

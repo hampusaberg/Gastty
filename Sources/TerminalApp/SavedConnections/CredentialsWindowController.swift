@@ -4,7 +4,7 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
                                           NSTableViewDataSource, NSTableViewDelegate {
     private let table = NSTableView()
     private let scrollView = NSScrollView()
-    private let toolbar = NSView()
+    private let toolbar = ConnectionToolbar()
     private let addButton = NSButton()
     private let editButton = NSButton()
     private let removeButton = NSButton()
@@ -70,18 +70,9 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(toolbar)
 
-        for (button, title, action) in [
-            (addButton,    "Add",    #selector(add(_:))),
-            (editButton,   "Edit",   #selector(editSelected(_:))),
-            (removeButton, "Remove", #selector(removeSelected(_:))),
-        ] as [(NSButton, String, Selector)] {
-            button.bezelStyle = .rounded
-            button.title = title
-            button.target = self
-            button.action = action
-            button.translatesAutoresizingMaskIntoConstraints = false
-            toolbar.addSubview(button)
-        }
+        toolbar.add(addButton, title: "Add", target: self, action: #selector(add(_:)))
+        toolbar.add(editButton, title: "Edit", target: self, action: #selector(editSelected(_:)))
+        toolbar.add(removeButton, title: "Remove", target: self, action: #selector(removeSelected(_:)))
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: content.topAnchor),
