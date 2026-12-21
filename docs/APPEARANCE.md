@@ -37,6 +37,18 @@ A shell with title updates disabled may require refocusing the pane. Wrappers, p
 
 **View → Read-Only Pane** toggles Ghostty’s PTY write lock for the focused pane. A padlock follows the selected pane in each tab. Output, selection and copying remain available. The lock prevents accidental input, including paste. It leaves existing processes and other panes running. Lock state and command status belong to the live shell and reset on relaunch.
 
+## Text input and clipboard
+
+Choose a macOS input source in the menu bar and type in a terminal pane or the Quick Terminal. Marked text appears at the cursor while you choose a candidate. In [Broadcast Input](SSH.md#broadcast), only the focused pane shows composition. Accepting a candidate sends the finished text to each writable pane. Cancel composition before moving to another pane if you want to discard it.
+
+Use **⌃⌘Space** for Character Viewer or the Dictation shortcut set in **System Settings → Keyboard**. Press and hold a letter to choose an accent when macOS offers the picker. In a terminal, replacing a letter sends Backspace followed by the chosen character. Programs that interpret Backspace as a command can behave differently.
+
+If Option produces terminal escape sequences when you want a dead key, set `macos-option-as-alt = false` in Ghostty config. Use `left` or `right` to reserve one Option key for terminal Alt and keep the other for typing. Use `true` for Alt on both sides. Reload with **⇧⌘,**.
+
+**⌘V** asks before an unsafe paste when `clipboard-paste-protection = true` (the default). Programs using bracketed paste can receive ordinary multiline text without a prompt. Set `clipboard-paste-bracketed-safe = false` to check those pastes too. Broadcast separately confirms pastes containing line breaks or control characters for all recipients. **Cancel** or Escape sends nothing.
+
+A program running locally or over SSH can use OSC 52 to request clipboard access. Gastty defaults to `clipboard-read = deny` and `clipboard-write = allow`. Each setting accepts `ask`, `allow` or `deny`. Choose `ask` to review each request in the focused pane. **Allow** grants that request once. Requests that need approval are denied if the pane is in the background or another sheet is open. Changing the clipboard while a sheet is open leaves the original request unchanged.
+
 ## Verification
 
 Run `scripts/smoke-appkit.sh` after a Debug build. The smoke app uses a private home and exercises the PTY with `true`, `false`, a password prompt and two local scripts launched with interpreter flags. It checks that closing the focused prompt releases secure input, that replacing the running script updates the icon, and that an explicit user theme takes priority. To capture just the appearance checks, set `GASTTY_SMOKE_CAPTURE` to an existing absolute output directory. This writes `light.png`, `dark.png`, `light-contrast.png`, `dark-contrast.png` and `settings.png` and exits before the later smoke cases. It drives the app’s appearance and Increase Contrast handlers directly without changing macOS preferences.

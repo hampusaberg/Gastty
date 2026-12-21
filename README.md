@@ -105,6 +105,10 @@ Gastty uses Metal through libghostty and stops rendering hidden panes. In the [G
 
 These are medians of three Release trials on an Apple M5 with 16 GiB of memory, using Gastty 0.7.10 with the new engine. The [benchmark methodology](docs/BENCHMARKS.md#what-each-sample-measures) explains the workload and how timing ends on a terminal reply.
 
+## Status
+
+Terminal panes and the Quick Terminal use [macOS text input](docs/APPEARANCE.md#text-input-and-clipboard) for dead keys, input methods, Character Viewer and Dictation. Broadcast sends committed text to writable peers. Unsafe pastes and clipboard access requests use native confirmation sheets.
+
 ## Keyboard shortcuts
 
 Change these [defaults](Sources/TerminalApp/Settings/ShortcutRegistry.swift) in **Settings → Keyboard**.
