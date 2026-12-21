@@ -30,6 +30,10 @@ Requires **macOS 13 Ventura or later** on an **Apple Silicon Mac**. Gastty isnâ€
 
 **To uninstall**, quit Gastty and move it from Applications to the Trash. This leaves your [settings and workspaces](#configuration) in place.
 
+## Status
+
+The [welcome tour](docs/ONBOARDING.md) opens while Gastty checks for updates. Enable background alerts in **Settings â†’ Notifications**. [Opacity and blur](docs/APPEARANCE.md) preview live and save on release or quit. Menu shortcuts follow your keyboard layout, and [Quick Terminal](docs/COMMAND-PALETTE.md#quick-terminal) pauses its global shortcut if switching layouts causes a conflict.
+
 ## Features
 
 ### Tabs, sidebars and workspaces

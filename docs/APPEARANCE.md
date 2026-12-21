@@ -15,6 +15,12 @@ If the pickers seem to have no effect, check your user files for a theme or expl
 
 **Gastty → Open Ghostty Config…** uses libghostty’s standard editor path selection. This can choose an existing Application Support file ahead of an XDG file and can create an empty file when none exists. **Reload Config** (⇧⌘,) reads changes into open terminals. Keyboard shortcuts for these commands and both input controls can be assigned under **Settings → Keyboard**.
 
+**Opacity** and **Blur** preview changes in visible terminals while you drag. Gastty saves both values together on release or when you quit during a drag. Arrow keys apply each step immediately. The welcome tour keeps a separate draft until you finish.
+
+## Keyboard layouts
+
+Menu shortcuts use the active layout. For **Reload Config**, hold Shift and Command and press the key that types a comma without modifiers. The menu may show the shifted character, such as a semicolon on Swedish or German keyboards or a question mark on French AZERTY. **Settings** uses Command with the same comma key. Include Shift when the layout needs it to type a symbol such as the equals sign in **Equalize Splits** (⌃⌘=). [Quick Terminal](COMMAND-PALETTE.md#quick-terminal) follows a physical key.
+
 ## Tab position and rows
 
 Choose **Top** or **Sidebar** in **Settings → Appearance**. Use **View → Use Tab Sidebar** (⌥⌘S) to switch live. **Sidebar rows** controls whether the selected pane’s directory or SSH host appears under each title. See [Tab layouts](LAYOUT.md) for compact tabs, narrow windows and the conditional terminal header.
