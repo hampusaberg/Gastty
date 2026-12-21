@@ -126,6 +126,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
                                                             .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
                                        owner: self, userInfo: nil))
         registerForDraggedTypes([.fileURL])
+        prompts?.touchPrompt = launch?.touch
         launch?.touch.onChange = { [weak self] in self?.showTouchPrompt($0) }
         if restoredID != nil { showDisconnected(status: nil) }
     }

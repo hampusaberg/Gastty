@@ -13,8 +13,6 @@ struct InstallTarget {
     var bootstrapArgs = [String]()
     var bootstrapAgent: PIVAgent?
     var jumpAgent: PIVAgent?
-    var bootstrapCard: String?
-    var jumpCard: String?
     var missingSecurityKey = false
     var confirmationLabel: String {
         label + hop + (missingSecurityKey ? " — Saved security key is gone. SSH will use the normal login." : "")
@@ -187,7 +185,7 @@ enum KeyInstaller {
 
     static func installationSSH(_ target: InstallTarget) -> [String] {
         let identity = target.bootstrapFile.map { ["-i", ($0 as NSString).expandingTildeInPath] } ?? []
-        let trace = target.bootstrapCard == nil ? [] : signingTrace
+        let trace = target.bootstrapIdentity?.usesPIVProvider == true ? signingTrace : []
         return [target.bootstrapSSH] + trace + ["-o", "StrictHostKeyChecking=ask"]
             + target.bootstrapArgs + target.args + identity + ["--", "\(target.user)@\(target.host)"]
     }

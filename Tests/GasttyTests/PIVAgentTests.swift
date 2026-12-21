@@ -255,8 +255,7 @@ extension PIVAgentTests {
         XCTAssertEqual(jumpOnly.options, keepalive + KeyIdentity.isolated)
         XCTAssertEqual(jumpOnly.route, route(jumpOnly.agents[0]))
 
-        let target = try InstallTarget(connection: host, jump: hop, identities: identities, account: { _ in nil },
-                                       cardSerial: { _ in XCTFail(); return nil })
+        let target = try InstallTarget(connection: host, jump: hop, identities: identities, account: { _ in nil })
         let bootstrap = try XCTUnwrap(target.bootstrapAgent)
         let jump = try XCTUnwrap(target.jumpAgent)
         let common = ["-T", "-a", "-x", "-o", "ConnectTimeout=15", "-o", "ClearAllForwardings=yes",

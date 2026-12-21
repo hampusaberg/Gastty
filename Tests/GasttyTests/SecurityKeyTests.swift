@@ -9,6 +9,7 @@ private final class FakeCard: PIVCommands, FIDOCommands, DiscoverableCredentials
     var slot = CardSlot(slot: .authentication)
     var objects = [Data: Data]()
     var interrupt = false
+    var cancelDuringSignature = false
     var failAuth = false
     var unreadableCHUID = false
     var interruptCHUID = false
@@ -29,6 +30,7 @@ private final class FakeCard: PIVCommands, FIDOCommands, DiscoverableCredentials
     func signature(_ data: Data, _ slot: PIV.Slot, _ type: Enrollment) async throws -> Data {
         log.append("sign \(slot.rawValue)")
         if interrupt { throw CancellationError() }
+        if cancelDuringSignature { withUnsafeCurrentTask { $0?.cancel() } }
         return try signer.signature(for: data).derRepresentation
     }
     func store(_ cert: X509Cert, _ slot: PIV.Slot) async throws {
@@ -133,6 +135,23 @@ final class SecurityKeyTests: XCTestCase {
             _ = try await device.update(card, action, "first", "second")
         }
         XCTAssertEqual(card.log, ["set first", "change first second", "unlock first", "list", "unlock first", "delete 17", "erase"])
+    }
+
+    func testLateSignatureAfterCancellationNeverWritesCertificate() async throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let card = FakeCard()
+        card.cancelDuringSignature = true
+        device.managementKeyState = .protected
+        let request = PIVRequest(type: .ecc, provider: .yubico)
+        let task = Task {
+            try await self.device.provision(card.slot, request: request, card: card, pin: "fixture", defaults: defaults)
+        }
+        do { try await task.value; XCTFail() } catch is CancellationError {}
+        XCTAssertEqual(card.log, ["inspect 154", "read", "create 154 P-256", "sign 154"])
+        XCTAssertTrue(device.isPending(card.slot, defaults: defaults))
+        XCTAssertNil(card.slot.certificate)
     }
 
     func testNoOverwriteAndResume() async throws {
@@ -303,6 +322,54 @@ extension SecurityKeyTests {
         XCTAssertEqual(history, [.pin])
         XCTAssertNil(model.device)
         XCTAssertEqual(model.message, "Rejected")
+    }
+
+    @MainActor func testSSHRefreshUsesParticipatingIdentitiesWithEmptyOrStaleCache() async throws {
+        let key = PublicKey.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)
+        device.slots[0].publicKey = key
+        device.slots[0].policy = PIVPolicy()
+        var identity = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9a-example.pub"), key: try XCTUnwrap(SSHPublicKey(key)))
+        let model = SecurityKeysModel(provider: FakeProvider([device]))
+        let destination = try await model.sshCards(destination: identity, jump: nil)
+        XCTAssertEqual(identity.card(in: destination)?.pinAttemptsRemaining, 2)
+        model.devices = [KeyDevice(model: "stale", serial: "43", firmware: "", apps: [])]
+        let jump = try await model.sshCards(destination: nil, jump: identity)
+        XCTAssertTrue(PIVSigningTrace(cards: jump, identities: [identity]).expectsTouch)
+        identity.pinNever = true
+        let agentOnly = try await model.sshCards(destination: identity, jump: identity)
+        XCTAssertTrue(agentOnly.isEmpty)
+        let ordinary = try await model.sshCards(destination: nil, jump: nil)
+        XCTAssertTrue(ordinary.isEmpty)
+    }
+
+    @MainActor func testCancellationKillsProxyEvenAfterLeaderExits() async throws {
+        var pids = [pid_t]()
+        let runner = KeyCommandRunner { lines in
+            pids = lines.split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }
+        }
+        let script = """
+        trap '' TERM
+        /bin/sleep 15 &
+        echo "$$ $!" >&2
+        exit 0
+        """
+        let task = Task { try await runner.run("/bin/bash", ["-c", script]) }
+        defer { task.cancel() }
+        let deadline = Date().addingTimeInterval(3)
+        while pids.isEmpty && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let group = try XCTUnwrap(pids.first)
+        XCTAssertEqual(pids.count, 2)
+        XCTAssertEqual(getpgid(try XCTUnwrap(pids.last)), group)
+        XCTAssertNotEqual(group, getpgrp())
+        task.cancel()
+        do { _ = try await task.value; XCTFail() } catch is CancellationError {}
+        func gone() -> Bool {
+            guard kill(-group, 0) == -1, errno == ESRCH || errno == EPERM else { return false }
+            return pids.allSatisfy { kill($0, 0) == -1 && errno == ESRCH }
+        }
+        let timeout = Date().addingTimeInterval(2)
+        while !gone() && Date() < timeout { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(gone())
     }
 
     func testProcessCancellation() async throws {
@@ -558,29 +625,108 @@ extension SecurityKeyTests {
         prompt.onChange = { events.append($0) }
         device.slots[0].publicKey = publicKey
         device.slots[0].policy = PIVPolicy(touch: .never)
-        XCTAssertTrue(PIVSigningTrace(cards: [device], identities: [identity]).devices.isEmpty)
+        XCTAssertFalse(PIVSigningTrace(cards: [device], identities: [identity]).expectsTouch)
         device.slots[0].policy = PIVPolicy(touch: .cached)
         identity.pinNever = true
-        XCTAssertTrue(PIVSigningTrace(cards: [device], identities: [identity]).devices.isEmpty)
+        XCTAssertFalse(PIVSigningTrace(cards: [device], identities: [identity]).expectsTouch)
         identity.pinNever = false
         let wrongSlot = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9c-example.pub"), key: key)
-        XCTAssertTrue(PIVSigningTrace(cards: [device], identities: [wrongSlot]).devices.isEmpty)
+        XCTAssertFalse(PIVSigningTrace(cards: [device], identities: [wrongSlot]).expectsTouch)
         let trace = PIVSigningTrace(cards: [device], identities: [identity])
         let start = "debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:"
         trace.consume("debug1: Authenticating to example\n" + start + "wrong\n", prompt: prompt)
         XCTAssertTrue(events.isEmpty)
-        let runner = KeyCommandRunner { lines in trace.consume(lines, prompt: prompt) }
-        let script = #"printf '%s' "$1" >&2; sleep 0.02; printf '%s\r\n' "$2" >&2"#
+        var received = ""
+        let runner = KeyCommandRunner { lines in
+            received += lines
+            trace.consume(lines, prompt: prompt)
+            prompt.beginPIN()
+        }
+        let script = #"printf '%s' "$1" >&2; sleep 0.02; printf '%s\r\n\377\n' "$2" >&2"#
         let result = try await runner.run("/bin/sh", ["-c", script, "fixture", start, key.fingerprint])
         XCTAssertTrue(result.error.contains(start + key.fingerprint))
+        XCTAssertEqual(received, result.error)
+        XCTAssertTrue(received.contains("\u{FFFD}"))
+        XCTAssertTrue(events.isEmpty)
+        prompt.endPIN(submitted: true)
         XCTAssertEqual(events, [device.model])
         trace.consume("debug3: send packet: type 50\n", prompt: prompt)
         XCTAssertEqual(events, [device.model, nil])
-        trace.consume(start + key.fingerprint + "\nsign_and_send_pubkey: signing failed for fixture\n", prompt: prompt)
+        trace.consume(start + key.fingerprint + "\n", prompt: prompt)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(events, [device.model, nil, device.model])
+        trace.consume("sign_and_send_pubkey: signing failed for fixture\n", prompt: prompt)
         trace.consume("Authenticated to example\n" + start + key.fingerprint + "\n", prompt: prompt)
-        trace.consume("debug1: Sending command: true\n", prompt: prompt)
+        XCTAssertFalse(trace.expectsTouch)
         trace.consume("debug1: Authenticating to example\n" + start + key.fingerprint + "\n", prompt: prompt)
         XCTAssertEqual(events, [device.model, nil, device.model, nil])
+    }
+
+    @MainActor func testProviderTouchWaitsForPINAndDiscardsCancelledRequests() async throws {
+        let prompt = PIVTouchPrompt()
+        var events = [String?]()
+        prompt.onChange = { events.append($0) }
+        prompt.show(device.model, waitingForPIN: true)
+        prompt.beginPIN()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(events.isEmpty)
+        prompt.endPIN(submitted: true)
+        XCTAssertEqual(events, [device.model])
+        prompt.beginPIN()
+        XCTAssertEqual(events, [device.model, nil])
+        prompt.show("Another device", waitingForPIN: true)
+        prompt.endPIN(submitted: false)
+        prompt.show("Late request")
+        XCTAssertEqual(events, [device.model, nil])
+    }
+
+    @MainActor func testTraceRetiresEachProviderHopBeforeRemoteOutput() throws {
+        let jumpKey = PublicKey.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 1, count: 32))!)
+        let hostKey = PublicKey.ed25519(Ed25519.PublicKey(keyData: Data(repeating: 2, count: 32))!)
+        let jump = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9a-hop.pub"), key: try XCTUnwrap(SSHPublicKey(jumpKey)))
+        let host = KeyIdentity(url: KeyIdentity.directory.appendingPathComponent("PIV-9c-host.pub"), key: try XCTUnwrap(SSHPublicKey(hostKey)))
+        device.slots[0].publicKey = jumpKey
+        device.slots[1].publicKey = hostKey
+        device.slots[0].policy = PIVPolicy()
+        device.slots[1].policy = PIVPolicy()
+        let prompt = PIVTouchPrompt()
+        var events = [String?]()
+        prompt.onChange = { events.append($0) }
+        let start = "debug1: Authenticating to example\n"
+        let done = "Authenticated to example\n"
+        func sign(_ identity: KeyIdentity, _ trace: PIVSigningTrace) {
+            let line = "debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:" + identity.key.fingerprint
+            trace.consume(line, prompt: prompt)
+            prompt.beginPIN()
+            prompt.endPIN(submitted: true)
+        }
+        let jumpOnly = PIVSigningTrace(cards: [device], identities: [jump, nil])
+        jumpOnly.consume(start + done + start, prompt: prompt)
+        sign(jump, jumpOnly)
+        XCTAssertFalse(jumpOnly.expectsTouch)
+        XCTAssertTrue(events.isEmpty)
+        let both = PIVSigningTrace(cards: [device], identities: [jump, host])
+        both.consume(start, prompt: prompt)
+        sign(host, both)
+        XCTAssertTrue(events.isEmpty)
+        sign(jump, both)
+        both.consume(done + start, prompt: prompt)
+        sign(jump, both)
+        XCTAssertEqual(events, [device.model, nil])
+        sign(host, both)
+        both.consume(done, prompt: prompt)
+        XCTAssertFalse(both.expectsTouch)
+        XCTAssertEqual(events, [device.model, nil, device.model, nil])
+        events = []
+        let viaJump = PIVSigningTrace(cards: [device], identities: [host], implicitJumps: 1)
+        viaJump.consume(start, prompt: prompt)
+        sign(host, viaJump)
+        XCTAssertTrue(events.isEmpty)
+        viaJump.consume(done + start, prompt: prompt)
+        sign(host, viaJump)
+        viaJump.consume("debug1: Sending command: true\n" + start, prompt: prompt)
+        sign(host, viaJump)
+        XCTAssertEqual(events, [device.model, nil])
     }
 
     func testAppleCannotProvisionSignatureSlot() async throws {
@@ -650,13 +796,13 @@ extension SecurityKeyTests {
         var target = try InstallTarget(connection: host, jump: nil, identities: [identity], account: { _ in nil })
         XCTAssertTrue(target.bootstrapUsesPIV)
         XCTAssertFalse(target.jumpUsesPIV)
-        target.bootstrapCard = "42"
         XCTAssertTrue(KeyInstaller.installationSSH(target).contains("-vvv"))
         host.securityKeyID = nil
         host.jumphostConnectionID = hop.id
         hop.securityKeyID = identity.id
         target = try InstallTarget(connection: host, jump: hop, identities: [identity], account: { _ in nil })
         XCTAssertFalse(target.bootstrapUsesPIV)
+        XCTAssertFalse(KeyInstaller.installationSSH(target).contains("-vvv"))
         XCTAssertTrue(target.jumpUsesPIV)
         XCTAssertTrue(target.route.joined().contains("-vvv"))
         XCTAssertFalse(try host.jumpRoute(hop, identities: [identity]).arguments.joined().contains("-vvv"))
@@ -768,12 +914,11 @@ extension SecurityKeyTests {
     func testInstallerUsesOrdinaryLoginForRemovedDestinationKey() throws {
         var host = SavedConnection(name: "", host: "destination", user: "me", identityFile: "/keys/ordinary", credentialID: UUID())
         host.securityKeyID = "PIV-9c-removed.pub"
-        let target = try InstallTarget(connection: host, jump: nil, identities: [], account: { _ in "me" },
-                                       cardSerial: { _ in XCTFail(); return "42" })
+        let target = try InstallTarget(connection: host, jump: nil, identities: [], account: { _ in "me" })
         XCTAssertTrue(target.confirmationLabel.contains("normal login"))
         XCTAssertEqual(target.bootstrapSSH, "/usr/bin/ssh")
         XCTAssertTrue(target.bootstrapArgs.isEmpty)
-        XCTAssertNil(target.bootstrapCard)
+        XCTAssertNil(target.bootstrapIdentity)
         XCTAssertFalse(target.bootstrapUsesPIV)
         XCTAssertTrue(target.accounts.isEmpty)
         let args = KeyInstaller.installationSSH(target)

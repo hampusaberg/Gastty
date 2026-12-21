@@ -58,9 +58,11 @@ extension SurfaceHostView {
             self?.stopSigning()
         })
         overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.sizingOptions = [.intrinsicContentSize]
         addSubview(overlay)
         touchOverlay = overlay
         NSLayoutConstraint.activate([
+            overlay.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32),
             overlay.centerXAnchor.constraint(equalTo: centerXAnchor),
             overlay.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])

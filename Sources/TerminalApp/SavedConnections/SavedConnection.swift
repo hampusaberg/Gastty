@@ -188,7 +188,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
             guard let tool = identity.ssh else { throw KeyFailure("Jump host: " + identity.sshRecovery) }
             ssh = tool
             (options, agent) = identity.authentication
-            if tracePIV && identity.pivSlot != nil && agent == nil { options = KeyInstaller.signingTrace + options }
+            if tracePIV && identity.usesPIVProvider { options = KeyInstaller.signingTrace + options }
         } else if let file = effective.identityFile, !file.isEmpty {
             options = ["-o", "IdentitiesOnly=yes", "-i", expandedIdentity(file)]
         }

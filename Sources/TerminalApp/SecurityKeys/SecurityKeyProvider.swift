@@ -165,9 +165,13 @@ struct YubiKeyProvider: SecurityKeyProvider {
             }
         } else {
             for item in try await USBSmartCardConnection.availableDevices() {
+                try Task.checkCancellation()
                 let c = try await USBSmartCardConnection(slot: item)
                 do {
-                    try await read(YubiKey(connection: c), card: c, hid: nil)
+                    try await withTaskCancellationHandler {
+                        try Task.checkCancellation()
+                        try await read(YubiKey(connection: c), card: c, hid: nil)
+                    } onCancel: { Task { await c.close(error: nil) } }
                 } catch { await c.close(error: nil); throw error }
                 await c.close(error: nil)
                 if serial != nil && !devices.isEmpty { break }
