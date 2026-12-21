@@ -15,30 +15,30 @@ extension SurfaceHostView {
         lastKeyEquivalent = nil
         let translated = event.translated(for: surface)
         let wasMarked = hasMarkedText()
-        let layout = runtime.keyboardLayoutRevision
+        var inputSourceChanged = false
         textInput.begin()
         let consumed: Bool
         if !wasMarked, translated.isPlainASCII, let inputContext {
             consumed = inputContext.handleEvent(translated) && !textInput.needsPreedit
         } else {
+            let source = wasMarked ? nil : ShortcutLayout.inputSourceID
             interpretKeyEvents([translated])
-            consumed = (!wasMarked && layout != runtime.keyboardLayoutRevision) ||
-                (textInput.needsPreedit && TerminalTextInput.isControl(translated.characters ?? ""))
+            inputSourceChanged = !wasMarked && source != ShortcutLayout.inputSourceID
+            consumed = textInput.needsPreedit && TerminalTextInput.isControl(translated.characters ?? "")
         }
         if textInput.needsPreedit { syncPreedit() }
         let output = textInput.finish(
             fallback: translated.ghosttyText,
             consumed: consumed,
-            rememberLetter: !requestsSecureInput && !SecureKeyboard.shared.enabled &&
-                event.modifierFlags.isDisjoint(with: [.control, .command, .option])
+            inputSourceChanged: inputSourceChanged
         )
         switch output {
         case .consumed:
             if !event.isARepeat { textInput.recordPress(event.keyCode, consumed: true) }
-        case let .commit(text, replace):
-            let replay = wasMarked && TerminalTextInput.replayAfterCommit(keyCode: event.keyCode, flags: translated.modifierFlags)
+        case let .commit(text):
+            let replay = wasMarked && textInput.replayAfterCommit(keyCode: event.keyCode, flags: translated.modifierFlags)
             if !event.isARepeat { textInput.recordPress(event.keyCode, consumed: !replay) }
-            commit(text, replaceLetter: replace, action: event.ghosttyKeyDownAction)
+            commit(text, action: event.ghosttyKeyDownAction)
             guard replay else { return }
             sendKey(event.ghosttyKeyEvent(event.ghosttyKeyDownAction, translationMods: translated.modifierFlags))
         case let .key(text, composing):
@@ -85,16 +85,9 @@ extension SurfaceHostView {
         keyDown(with: event)
     }
 
-    func commit(_ text: String, replaceLetter: Bool, action: ghostty_input_action_e = GHOSTTY_ACTION_PRESS) {
+    func commit(_ text: String, action: ghostty_input_action_e = GHOSTTY_ACTION_PRESS) {
         guard acceptsInput, !text.isEmpty else { return }
         var key = ghostty_input_key_s()
-        if replaceLetter {
-            key.action = GHOSTTY_ACTION_PRESS
-            key.keycode = 51
-            sendKey(key)
-            key.action = GHOSTTY_ACTION_RELEASE
-            sendKey(key)
-        }
         key.action = action
         key.keycode = UInt32.max
         sendKey(key, text: text)

@@ -6,21 +6,23 @@ extension SurfaceHostView: NSTextInputClient {
 
     func markedRange() -> NSRange { textInput.markedRange }
 
-    func selectedRange() -> NSRange {
-        if hasMarkedText() { return textInput.selection }
-        if let surface, ghostty_surface_has_selection(surface) {
-            var text = ghostty_text_s()
-            if ghostty_surface_read_selection(surface, &text) {
-                defer { ghostty_surface_free_text(surface, &text) }
-                return NSRange(location: Int(text.offset_start), length: Int(text.offset_len))
-            }
-        }
-        return NSRange(location: textInput.previousLetter == nil ? 0 : 1, length: 0)
+    private var terminalSelection: (range: NSRange, text: String)? {
+        guard let surface, ghostty_surface_has_selection(surface) else { return nil }
+        var selection = ghostty_text_s()
+        guard ghostty_surface_read_selection(surface, &selection) else { return nil }
+        defer { ghostty_surface_free_text(surface, &selection) }
+        guard let bytes = selection.text else { return nil }
+        let text = String(cString: bytes)
+        return (NSRange(location: Int(selection.offset_start), length: text.utf16.count), text)
     }
 
-    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+    func selectedRange() -> NSRange {
+        terminalSelection?.range ?? textInput.selection
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange _: NSRange) {
         guard acceptsInput, let text = (string as? NSAttributedString)?.string ?? string as? String else { return }
-        textInput.mark(text, selection: selectedRange, replacement: replacementRange)
+        textInput.mark(text, selection: selectedRange)
         if !textInput.interpreting { syncPreedit() }
     }
 
@@ -54,34 +56,28 @@ extension SurfaceHostView: NSTextInputClient {
         insertText(insertString, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
-    func insertText(_ string: Any, replacementRange: NSRange) {
+    func insertText(_ string: Any, replacementRange _: NSRange) {
         guard acceptsInput, textInput.interpreting || window?.firstResponder === self,
               let text = textInput.decode(string) else { return }
         let clear = hasMarkedText() && !textInput.interpreting
-        let output = textInput.insert(text, replacement: replacementRange)
+        let output = textInput.insert(text)
         if clear { syncPreedit() }
-        if case let .commit(value, replace) = output { commit(value, replaceLetter: replace) }
+        if case let .commit(value) = output { commit(value) }
     }
 
     func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
 
     func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
         guard range.length > 0, range.location != NSNotFound else { return nil }
-        if hasMarkedText() || textInput.previousLetter != nil {
-            let text = (textInput.previousLetter ?? textInput.marked) as NSString
-            let overlap = NSIntersectionRange(range, NSRange(location: 0, length: text.length))
-            guard overlap.length > 0 else { return nil }
-            actualRange?.pointee = overlap
-            return NSAttributedString(string: text.substring(with: overlap))
+        if let selection = terminalSelection {
+            actualRange?.pointee = selection.range
+            return NSAttributedString(string: selection.text)
         }
-        guard let surface else { return nil }
-        var selection = ghostty_text_s()
-        guard ghostty_surface_read_selection(surface, &selection) else { return nil }
-        defer { ghostty_surface_free_text(surface, &selection) }
-        guard let bytes = selection.text else { return nil }
-        let text = String(cString: bytes)
-        actualRange?.pointee = NSRange(location: Int(selection.offset_start), length: text.utf16.count)
-        return NSAttributedString(string: text)
+        guard hasMarkedText() else { return nil }
+        let overlap = NSIntersectionRange(range, markedRange())
+        guard overlap.length > 0 else { return nil }
+        actualRange?.pointee = overlap
+        return NSAttributedString(string: (textInput.marked as NSString).substring(with: overlap))
     }
 
     func characterIndex(for point: NSPoint) -> Int { NSNotFound }
@@ -90,6 +86,10 @@ extension SurfaceHostView: NSTextInputClient {
         guard let surface, let window else { return .zero }
         var x = 0.0, y = 0.0, width = 0.0, height = 0.0
         ghostty_surface_ime_point(surface, &x, &y, &width, &height)
+        if range.length == 0, width > 0, range.location != NSNotFound {
+            let cellWidth = Double(ghostty_surface_size(surface).cell_width_px) / window.backingScaleFactor
+            x += cellWidth * Double(range.location)
+        }
         actualRange?.pointee = range
         let rect = NSRect(x: x, y: bounds.height - y, width: range.length == 0 ? 0 : width, height: height)
         return window.convertToScreen(convert(rect, to: nil))

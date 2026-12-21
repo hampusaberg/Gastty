@@ -4,6 +4,12 @@ struct ShortcutLayout {
     private let data: CFData
     private let keyboardType: UInt32
 
+    static var inputSourceID: String? {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
+    }
+
     static var current: ShortcutLayout? {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
         return ShortcutLayout(source: source, keyboardType: UInt32(LMGetKbdType()))

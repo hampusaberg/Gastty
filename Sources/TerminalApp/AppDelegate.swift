@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: TerminalTextInput.defaults)
         DispatchQueue.global(qos: .utility).async { PIVListener.cleanStale() }
         NSApp.setActivationPolicy(.regular)
         NSApp.mainMenu = makeMainMenu()

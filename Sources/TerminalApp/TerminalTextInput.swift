@@ -1,17 +1,17 @@
 import AppKit
 
 struct TerminalTextInput {
+    static let defaults = ["ApplePressAndHoldEnabled": false]
+
     enum Output: Equatable {
         case consumed
         case key(String?, composing: Bool)
-        case commit(String, replaceLetter: Bool)
+        case commit(String)
     }
 
     private(set) var marked = ""
     private(set) var selection = NSRange()
     private(set) var interpreting = false
-    private(set) var previousLetter: String?
-    private var replacingLetter = false
     private var wasMarked = false
     private var inserted: String?
     private var leadSurrogate: UInt16?
@@ -43,9 +43,7 @@ struct TerminalTextInput {
         inserted = nil
     }
 
-    mutating func mark(_ text: String, selection: NSRange, replacement: NSRange) {
-        if replacesPreviousLetter(replacement) { replacingLetter = true }
-        previousLetter = nil
+    mutating func mark(_ text: String, selection: NSRange) {
         marked = text
         let length = text.utf16.count
         let start = min(selection.location, length)
@@ -55,7 +53,6 @@ struct TerminalTextInput {
     mutating func unmark() {
         marked = ""
         selection = NSRange()
-        replacingLetter = false
     }
 
     mutating func decode(_ value: Any) -> String? {
@@ -79,18 +76,11 @@ struct TerminalTextInput {
         return string as String
     }
 
-    private func replacesPreviousLetter(_ range: NSRange) -> Bool {
-        previousLetter != nil && range == NSRange(location: 0, length: 1)
-    }
-
-    mutating func insert(_ text: String, replacement: NSRange) -> Output {
-        let replace = replacingLetter || replacesPreviousLetter(replacement)
+    mutating func insert(_ text: String) -> Output {
         unmark()
-        previousLetter = nil
         if !interpreting {
-            return text.isEmpty ? .consumed : .commit(text, replaceLetter: replace)
+            return text.isEmpty ? .consumed : .commit(text)
         }
-        replacingLetter = replace
         if wasMarked && Self.isControl(text) {
             if inserted == nil { inserted = "" }
         } else if inserted == nil {
@@ -101,23 +91,16 @@ struct TerminalTextInput {
         return .consumed
     }
 
-    mutating func finish(fallback: @autoclosure () -> String?, consumed: Bool, rememberLetter: Bool) -> Output {
+    mutating func finish(fallback: @autoclosure () -> String?, consumed: Bool, inputSourceChanged: Bool = false) -> Output {
         defer {
             interpreting = false
             wasMarked = false
             inserted = nil
-            if !hasMarkedText { replacingLetter = false }
         }
-        previousLetter = nil
+        if inputSourceChanged { return .consumed }
         if let inserted {
             guard !inserted.isEmpty else { return .consumed }
-            if wasMarked || replacingLetter || hasMarkedText {
-                return .commit(inserted, replaceLetter: replacingLetter)
-            }
-            if rememberLetter, inserted.utf8.count == 1, let byte = inserted.utf8.first,
-               (97...122).contains(byte | 32) {
-                previousLetter = inserted
-            }
+            if needsPreedit { return .commit(inserted) }
             return .key(Self.printable(inserted), composing: false)
         }
         if consumed { return .consumed }
@@ -132,10 +115,12 @@ struct TerminalTextInput {
     }
 
     static func isControl(_ text: String) -> Bool {
-        text.utf8.count == 1 && (text.utf8.first ?? 0xff) < 0x20
+        guard text.utf8.count == 1, let byte = text.utf8.first else { return false }
+        return byte < 0x20 || byte == 0x7f
     }
 
-    static func replayAfterCommit(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+    func replayAfterCommit(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+        guard !hasMarkedText else { return false }
         switch keyCode {
         case 124...126: return true
         case 123: return !flags.isDisjoint(with: [.shift, .control, .option, .command])
