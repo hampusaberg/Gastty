@@ -269,7 +269,7 @@ extension PersistenceSafetyTests {
         XCTAssertFalse(fm.fileExists(atPath: directory.appendingPathComponent("offline.json").path))
     }
 
-    func testPreexistingCopiesAreCompactedEvenWhenOldestContentsRecur() throws {
+    func testRecurringLooseCopyWaitsForANewVersionBeforeCompaction() throws {
         let inputs = (0...6).map { Data("old-\($0)".utf8) }
         for (index, bytes) in (inputs + [inputs[6]]).enumerated() {
             let url = settings.appendingPathExtension("2026-01-01T00-00-00Z-\(UUID().uuidString).corrupt")
@@ -283,11 +283,16 @@ extension PersistenceSafetyTests {
         let latest = try XCTUnwrap(issues.first?.backup)
         XCTAssertEqual(issues.compactMap(\.backup), [latest, latest])
         XCTAssertEqual(try Data(contentsOf: latest), inputs[0])
+        XCTAssertFalse(fm.fileExists(atPath: archive.path))
+        let new = Data("new".utf8)
+        try new.write(to: settings)
+        _ = SettingsStore(directory: directory)
+        RecoveryCopies.compactionQueue.sync {}
         let old = try PropertyListDecoder().decode([String: Data].self, from: Data(contentsOf: archive))
-        XCTAssertEqual(Set(old.values), Set(inputs[1...2]))
+        XCTAssertEqual(Set(old.values), Set(inputs[1...3]))
         let copies = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "corrupt" }
         XCTAssertEqual(copies.count, 5)
-        XCTAssertEqual(try Set(copies.map { try Data(contentsOf: $0) }), Set(inputs.suffix(4) + [inputs[0]]))
+        XCTAssertEqual(try Set(copies.map { try Data(contentsOf: $0) }), Set(inputs.suffix(3) + [inputs[0], new]))
     }
 }
 

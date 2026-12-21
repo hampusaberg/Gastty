@@ -38,6 +38,34 @@ extension PersistenceSafetyTests {
         XCTAssertFalse(try archivedBytes().contains(recurring))
     }
 
+    func testMatchingLooseCopyDoesNotScheduleArchiveWork() throws {
+        let bytes = Data("same".utf8)
+        try preserve(bytes)
+        let damaged = Data("invalid".utf8)
+        try damaged.write(to: archive)
+        try preserve(bytes)
+        XCTAssertEqual(try Data(contentsOf: archive), damaged)
+        XCTAssertFalse(fm.fileExists(atPath: archive.appendingPathExtension("corrupt").path))
+    }
+
+    func testNewAndReusedCopiesSurviveCompactionWithFutureTimestamps() throws {
+        let future = Date().addingTimeInterval(86_400)
+        for i in 0..<6 {
+            let url = settings.appendingPathExtension("2026-01-01T00-00-00Z-\(UUID().uuidString).corrupt")
+            try Data("old-\(i)".utf8).write(to: url)
+            try fm.setAttributes([.modificationDate: future.addingTimeInterval(Double(i))], ofItemAtPath: url.path)
+        }
+        let copies = RecoveryCopies(source: settings)
+        let new = Data("new".utf8)
+        let reused = Data("old-0".utf8)
+        let urls = try StorageLock.withLock(in: directory) {
+            try [new, reused].map { try copies.preserve($0, suffix: "corrupt", lockedIn: directory) }
+        }
+        RecoveryCopies.compactionQueue.sync {}
+        XCTAssertEqual(try urls.map { try Data(contentsOf: $0) }, [new, reused])
+        XCTAssertEqual(try looseBytes().count, 5)
+    }
+
     func testRecoveryBoundsEncodedArchiveBytes() throws {
         let inputs = (1...8).map { Data(repeating: UInt8($0), count: RecoveryCopies.byteLimit / 2) }
         for bytes in inputs { try preserve(bytes) }

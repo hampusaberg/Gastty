@@ -11,7 +11,7 @@ struct RecoveryCopies {
     private var archive: URL { source.appendingPathExtension("recovery.plist") }
     private let manager = FileManager.default
 
-    private struct Copy {
+    private struct Copy: Equatable {
         let url: URL
         let date: Date
         let size: Int
@@ -36,28 +36,29 @@ struct RecoveryCopies {
                   let size = attributes[.size] as? Int else { return nil }
             let path = source.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent)
             return Copy(url: path, date: date, size: size)
-        }.sorted { $0.date > $1.date }
+        }.sorted { $0.date == $1.date ? $0.url.path < $1.url.path : $0.date > $1.date }
     }
 
     func preserve(_ bytes: Data, suffix: String, lockedIn directory: URL) throws -> URL {
         let existing = try copies()
-        let result: URL
+        let now = Date()
+        let newest = max(now, existing.first?.date.addingTimeInterval(0.001) ?? now)
         if let match = existing.first(where: { $0.size == bytes.count && (try? Data(contentsOf: $0.url)) == bytes }) {
-            result = match.url
-            if result != existing.first?.url {
-                try manager.setAttributes([.modificationDate: Date()], ofItemAtPath: result.path)
+            if match.url != existing.first?.url {
+                try manager.setAttributes([.modificationDate: newest], ofItemAtPath: match.url.path)
             }
-        } else {
-            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-            result = source.appendingPathExtension("\(stamp)-\(UUID().uuidString).\(suffix)").absoluteURL
-            try PrivateStorage.write(bytes, to: result, ifAbsent: true)
+            return match.url
+        }
+        let stamp = ISO8601DateFormatter().string(from: now).replacingOccurrences(of: ":", with: "-")
+        let result = source.appendingPathExtension("\(stamp)-\(UUID().uuidString).\(suffix)").absoluteURL
+        try PrivateStorage.write(bytes, to: result, ifAbsent: true)
+        if newest > now {
+            try manager.setAttributes([.modificationDate: newest], ofItemAtPath: result.path)
         }
         if existing.count >= Self.looseLimit || manager.fileExists(atPath: archive.path) {
             Self.compactionQueue.async {
                 do {
-                    try StorageLock.withLock(in: directory, createDirectory: false) {
-                        try compact()
-                    }
+                    try compact(in: directory)
                 } catch {
                     NSLog("Couldn’t compact backups for %@: %@", source.path, error.localizedDescription)
                 }
@@ -73,13 +74,41 @@ struct RecoveryCopies {
            saved.allSatisfy({ $0.key.suffix(64) == Self.digest($0.value) }) {
             return saved
         }
-        let damaged = archive.appendingPathExtension("corrupt")
-        guard rename(archive.path, damaged.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         return nil
     }
 
-    private func compact() throws {
-        let loose = try copies()
+    private func archiveID() throws -> UInt64? {
+        do {
+            let attributes = try manager.attributesOfItem(atPath: archive.path)
+            return (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    private func compact(in directory: URL) throws {
+        while true {
+            let (loose, identity) = try StorageLock.withLock(in: directory, createDirectory: false) {
+                try (copies(), archiveID())
+            }
+            let saved = try archived()
+            let (encoded, obsolete) = try pack(loose, saved: saved)
+            if encoded == nil && obsolete.isEmpty { return }
+            let committed = try StorageLock.withLock(in: directory, createDirectory: false) {
+                guard try copies() == loose, try archiveID() == identity else { return false }
+                if saved == nil {
+                    let damaged = archive.appendingPathExtension("corrupt")
+                    guard rename(archive.path, damaged.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                }
+                if let encoded { try PrivateStorage.write(encoded, to: archive) }
+                for url in obsolete { try manager.removeItem(at: url) }
+                return true
+            }
+            if committed { return }
+        }
+    }
+
+    private func pack(_ loose: [Copy], saved: [String: Data]?) throws -> (Data?, [URL]) {
         var seen = Set<String>()
         var obsolete: [URL] = []
         var entries: [String: Data] = [:]
@@ -102,14 +131,13 @@ struct RecoveryCopies {
                 obsolete.append(copy.url)
             }
         }
-        let saved = try archived()
         if let saved {
             for key in saved.keys.sorted() {
                 let hash = String(key.suffix(64))
                 if seen.insert(hash).inserted, let bytes = saved[key] { append(bytes, hash: hash) }
             }
         }
-        guard !obsolete.isEmpty || entries != saved else { return }
+        guard entries != saved else { return (nil, obsolete) }
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         var encoded = try encoder.encode(entries)
@@ -117,7 +145,6 @@ struct RecoveryCopies {
             entries[oldest] = nil
             encoded = try encoder.encode(entries)
         }
-        if entries != saved { try PrivateStorage.write(encoded, to: archive) }
-        for url in obsolete { try manager.removeItem(at: url) }
+        return (entries == saved ? nil : encoded, obsolete)
     }
 }
