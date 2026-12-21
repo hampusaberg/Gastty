@@ -428,7 +428,26 @@ extension CredentialStoreTests {
         XCTAssertEqual(AskpassSigning(flags: [], team: nil), .reject)
         XCTAssertEqual(AskpassSigning(flags: [.runtime], team: ""), .reject)
         XCTAssertEqual(AskpassSigning(flags: [], team: "invalid team"), .reject)
-        XCTAssertFalse(AskpassSigning.team("ABC1234567").accepts(audit_token_t(), identifier: "com.hampusaberg.GasttyAskpass"))
+        XCTAssertFalse(AskpassSigning.team("ABC1234567").accepts(audit_token_t(), identifier: "test.helper"))
+        XCTAssertFalse(AskpassSigning.team("ABC1234567").accepts(audit_token_t(), identifier: nil))
+        XCTAssertTrue(AskpassSigning.adHoc.accepts(audit_token_t(), identifier: nil))
+    }
+
+    func testPromptIdentifiersMatchTheBuiltAppAndEmbeddedToolSignatures() throws {
+        func signedIdentifier(_ url: URL) throws -> String {
+            var code: SecStaticCode?
+            var info: CFDictionary?
+            XCTAssertEqual(SecStaticCodeCreateWithPath(url as CFURL, [], &code), errSecSuccess)
+            let executable = try XCTUnwrap(code)
+            XCTAssertEqual(SecCodeCopySigningInformation(executable, [], &info), errSecSuccess)
+            let fields = try XCTUnwrap(info as? [CFString: Any])
+            return try XCTUnwrap(fields[kSecCodeInfoIdentifier] as? String)
+        }
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let app = products.appendingPathComponent("Gastty.app")
+        let helper = app.appendingPathComponent("Contents/MacOS/GasttyAskpass")
+        XCTAssertEqual(AskpassSigning.applicationIdentifier(containing: helper), try signedIdentifier(app))
+        XCTAssertEqual(AskpassSigning.helperIdentifier(at: helper), try signedIdentifier(helper))
     }
 }
 

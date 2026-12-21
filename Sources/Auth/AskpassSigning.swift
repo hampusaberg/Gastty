@@ -27,11 +27,23 @@ enum AskpassSigning: Equatable {
         return Self(flags: SecCodeSignatureFlags(rawValue: flags), team: fields[kSecCodeInfoTeamIdentifier] as? String)
     }()
 
-    func accepts(_ token: audit_token_t, identifier: String) -> Bool {
+    static func applicationIdentifier(containing helper: URL) -> String? {
+        let contents = helper.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+        return Bundle(url: contents.deletingLastPathComponent())?.bundleIdentifier
+    }
+
+    static func helperIdentifier(at executable: URL) -> String? {
+        let info = CFBundleCopyInfoDictionaryForURL(executable as CFURL) as? [String: Any]
+        return info?["CFBundleIdentifier"] as? String
+    }
+
+    func accepts(_ token: audit_token_t, identifier: String?) -> Bool {
         switch self {
         case .adHoc: return true
         case .reject: return false
         case .team(let team):
+            guard let identifier, !identifier.isEmpty,
+                  identifier.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-".contains($0)) }) else { return false }
             let audit = withUnsafeBytes(of: token) { Data($0) }
             let attributes = [kSecGuestAttributeAudit: audit] as CFDictionary
             let rule = "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""

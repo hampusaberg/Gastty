@@ -33,7 +33,7 @@ struct AskpassSocket {
         }
     }
 
-    func peer(identifier: String) throws -> (pid: pid_t, path: String) {
+    func peer(identifier: String?) throws -> (pid: pid_t, path: String) {
         var token = audit_token_t()
         var size = socklen_t(MemoryLayout.size(ofValue: token))
         var bytes = [CChar](repeating: 0, count: 4096)
@@ -98,15 +98,15 @@ final class AskpassListener {
             rmdir(directory)
             throw error
         }
-        let executable = URL(fileURLWithPath: helper).resolvingSymlinksInPath().path
+        let executable = URL(fileURLWithPath: helper).resolvingSymlinksInPath()
         let queue = DispatchQueue(label: "Gastty SSH prompts")
         source = DispatchSource.makeReadSource(fileDescriptor: listener.file.fileDescriptor, queue: queue)
         source.setEventHandler {
             let client = accept(listener.file.fileDescriptor, nil, nil)
             guard client >= 0, let channel = try? AskpassSocket(client),
                   fcntl(client, F_SETFL, 0) == 0,
-                  let peer = try? channel.peer(identifier: "com.hampusaberg.GasttyAskpass"),
-                  URL(fileURLWithPath: peer.path).resolvingSymlinksInPath().path == executable,
+                  let peer = try? channel.peer(identifier: AskpassSigning.helperIdentifier(at: executable)),
+                  URL(fileURLWithPath: peer.path).resolvingSymlinksInPath().path == executable.path,
                   let parent = AskpassSocket.parent(of: peer.pid), AskpassSocket.descends(parent, from: getpid()),
                   let request = try? channel.receive() else { return }
             guard request.parentPID == parent, let result = reply(request) else {

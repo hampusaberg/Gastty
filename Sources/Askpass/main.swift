@@ -43,7 +43,8 @@ do {
     } catch POSIXError.ECONNREFUSED {
         fallback(request)
     }
-    let peer = try channel.peer(identifier: "com.hampusaberg.Gastty")
+    guard let helper = Bundle.main.executableURL else { throw POSIXError(.ENOENT) }
+    let peer = try channel.peer(identifier: AskpassSigning.applicationIdentifier(containing: helper))
     guard peer.pid > 1, AskpassSocket.descends(getppid(), from: peer.pid) else { throw POSIXError(.EACCES) }
     try channel.send(request)
     let reply = try channel.receive()
