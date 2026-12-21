@@ -135,6 +135,9 @@ targets:
       - Sources/TerminalApp/Splits/SplitGeometry.swift
       - Sources/TerminalApp/Splits/HalfSplitView.swift
       - Sources/TerminalApp/KeyEventText.swift
+      - Sources/TerminalApp/TerminalTextInput.swift
+      - Sources/TerminalApp/TerminalKeyBindings.swift
+      - Sources/TerminalApp/ClipboardDecision.swift
       - Sources/TerminalApp/AppActivity.swift
       - Sources/TerminalApp/Palette/PaletteSearch.swift
       - Sources/TerminalApp/QuickTerminal/QuickTerminalGeometry.swift

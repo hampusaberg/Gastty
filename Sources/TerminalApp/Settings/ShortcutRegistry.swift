@@ -45,12 +45,14 @@ struct ShortcutBinding: Codable, Hashable {
 
     static let unbound = ShortcutBinding(key: "", mods: [])
 
-    static func key(for event: NSEvent) -> String? {
+    static func key(for event: NSEvent, preserveComma: Bool = true) -> String? {
         let flags = event.modifierFlags
         let useCommand = flags.contains(.command) && flags.isDisjoint(with: [.control, .option])
         if flags.contains(.shift), let base = event.characters(byApplyingModifiers: useCommand ? .command : []),
            isPrintableSymbol(base) {
-            return base
+            guard !preserveComma || base != "," else { return base }
+            let shifted = event.characters(byApplyingModifiers: useCommand ? [.command, .shift] : .shift)
+            return shifted ?? event.charactersIgnoringModifiers ?? base
         }
         if flags.contains(.command), let text = event.characters(byApplyingModifiers: .command),
            text.first?.isLetter == true || (!flags.contains(.shift) && isPrintableSymbol(text)) {
@@ -78,10 +80,11 @@ struct ShortcutBinding: Codable, Hashable {
     }
 
     @MainActor func apply(to item: NSMenuItem, in layout: ShortcutLayout?) {
-        let equivalent = keyCode == nil ? shiftedKey(from: key, in: layout) ?? key
+        let binding = keyCode == nil ? menuEquivalent : self
+        let equivalent = keyCode == nil ? binding.shiftedKey(from: key, in: layout) ?? key
             : resolvedKey(in: layout, command: mods.contains(.command))
-        item.keyEquivalent = mods.contains(.shift) ? equivalent.uppercased() : equivalent
-        item.keyEquivalentModifierMask = mods.eventFlags
+        item.keyEquivalent = binding.mods.contains(.shift) ? equivalent.uppercased() : equivalent
+        item.keyEquivalentModifierMask = binding.mods.eventFlags
         if equivalent != key { item.allowsAutomaticKeyEquivalentLocalization = false }
     }
 
@@ -93,7 +96,17 @@ struct ShortcutBinding: Codable, Hashable {
         return ShortcutBinding(key: symbol.lowercased(), mods: flags)
     }
 
+    func menuConflictKey(in layout: ShortcutLayout?) -> ShortcutBinding {
+        (keyCode == nil ? menuEquivalent : self).conflictKey(in: layout)
+    }
+
     var isBound: Bool { !key.isEmpty }
+
+    var menuEquivalent: ShortcutBinding {
+        guard mods.contains(.shift), key != ",", let character = key.first,
+              character.isSymbol || character.isPunctuation else { return self }
+        return ShortcutBinding(key: key, mods: mods.subtracting(.shift))
+    }
 
     private static let keyLabels: [NSEvent.SpecialKey: String] = [
         .carriageReturn: "↩", .enter: "⌤", .tab: "⇥", .backTab: "⇤", .backspace: "⌫", .delete: "⌫",
@@ -112,6 +125,7 @@ struct ShortcutBinding: Codable, Hashable {
 
     func matches(_ other: ShortcutBinding) -> Bool {
         self == other || keyCode != nil && keyCode == other.keyCode && mods == other.mods
+            || keyCode == nil && other.keyCode == nil && menuEquivalent == other.menuEquivalent
     }
 
     @MainActor var displayString: String {
@@ -245,11 +259,23 @@ final class ShortcutRegistry {
 
     func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout?) -> ShortcutEntry? {
         guard candidate.isBound else { return nil }
-        let key = candidate.conflictKey(in: layout)
+        let key = candidate.menuConflictKey(in: layout)
         return entries.first {
             let other = binding(for: $0.id)
-            return $0.id != id && other.isBound && other.conflictKey(in: layout) == key
+            return $0.id != id && other.isBound && other.menuConflictKey(in: layout) == key
         }
+    }
+
+    @MainActor func addZoomInAlternate(for item: NSMenuItem) {
+        let alternate = ShortcutBinding(key: "=", mods: .command)
+        guard !isOverridden("zoomIn"), item.keyEquivalent == "+", item.keyEquivalentModifierMask == .command,
+              conflict(for: alternate, excluding: "zoomIn") == nil, let menu = item.menu else { return }
+        let alias = menu.addItem(withTitle: item.title, action: item.action, keyEquivalent: alternate.key)
+        alias.identifier = NSUserInterfaceItemIdentifier("zoomInAlternate")
+        alias.target = item.target
+        alias.keyEquivalentModifierMask = alternate.mods.eventFlags
+        alias.isHidden = true
+        alias.allowsKeyEquivalentWhenHidden = true
     }
 
     @MainActor func conflictTitle(for candidate: ShortcutBinding, excluding id: String, menu: NSMenu?) -> String? {
@@ -260,12 +286,12 @@ final class ShortcutRegistry {
                                   menu: NSMenu?, in layout: ShortcutLayout?) -> String? {
         guard candidate.isBound else { return nil }
         if let entry = conflict(for: candidate, excluding: id, in: layout) { return entry.menuTitle }
-        let key = candidate.conflictKey(in: layout)
+        let key = candidate.menuConflictKey(in: layout)
         for root in menu?.items ?? [] {
             for item in root.submenu?.items ?? [] where !item.keyEquivalent.isEmpty {
-                if let identifier = item.identifier, entry(for: identifier.rawValue) != nil { continue }
+                if let id = item.identifier?.rawValue, id == "zoomInAlternate" || entry(for: id) != nil { continue }
                 let fixed = ShortcutBinding(key: item.keyEquivalent, mods: ShortcutModifiers(eventFlags: item.keyEquivalentModifierMask))
-                if fixed.conflictKey(in: layout) == key { return item.title }
+                if fixed.menuConflictKey(in: layout) == key { return item.title }
             }
         }
         return nil

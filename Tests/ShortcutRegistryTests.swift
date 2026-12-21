@@ -199,6 +199,28 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertTrue(ShortcutRegistry(overrides: ["quickTerminal": moved]).isOverridden("quickTerminal"))
     }
 
+    @MainActor func testZoomConflictsFollowShiftedSymbolsAcrossLayouts() throws {
+        let us = try layout("US", type: 40)
+        let swedish = try layout("Swedish", type: 41)
+        XCTAssertEqual(us.symbol(for: 24), "=")
+        XCTAssertEqual(us.symbol(for: 24, shift: true), "+")
+        XCTAssertEqual(swedish.symbol(for: 27), "+")
+        XCTAssertEqual(swedish.symbol(for: 29, shift: true), "=")
+        let registry = ShortcutRegistry(overrides: [:])
+        let plus = ShortcutBinding(key: "=", mods: [.shift, .command], keyCode: 24)
+        XCTAssertEqual(registry.conflict(for: plus, excluding: "quickTerminal", in: us)?.id, "zoomIn")
+        let recorded = ShortcutBinding(key: "+", mods: [.shift, .command])
+        for layout in [us, swedish] {
+            let item = NSMenuItem()
+            recorded.apply(to: item, in: layout)
+            XCTAssertEqual(item.keyEquivalent, "+")
+            XCTAssertEqual(item.keyEquivalentModifierMask, .command)
+            XCTAssertEqual(registry.conflict(for: recorded, excluding: "newTab", in: layout)?.id, "zoomIn")
+        }
+        let questionMark = ShortcutBinding(key: "+", mods: [.shift, .command], keyCode: 27)
+        XCTAssertNil(registry.conflict(for: questionMark, excluding: "quickTerminal", in: swedish))
+    }
+
     @MainActor func testFunctionAndNavigationKeyLabels() throws {
         for number in 1...35 {
             let key = try XCTUnwrap(UnicodeScalar(0xf704 + number - 1))
@@ -261,7 +283,15 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertEqual(ShortcutBinding.key(for: letter), "a")
         XCTAssertEqual(ShortcutModifiers(eventFlags: letter.modifierFlags), .command)
     }
+    func testRecordingShiftedPlusKeepsZoomInDefault() {
+        let registry = ShortcutRegistry(overrides: [:])
+        registry.setBinding(ShortcutBinding(key: "+", mods: [.shift, .command]), for: "zoomIn")
+        XCTAssertFalse(registry.isOverridden("zoomIn"))
+        XCTAssertTrue(ShortcutBinding(key: "+", mods: [.shift, .command]).matches(ShortcutBinding(key: "+", mods: .command)))
+        XCTAssertFalse(ShortcutBinding(key: ",", mods: [.shift, .command]).matches(ShortcutBinding(key: ",", mods: .command)))
+    }
 }
+
 
 final class ShortcutDispatchTests: XCTestCase {
     @MainActor private final class Target: NSObject, NSMenuItemValidation {

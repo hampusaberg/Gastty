@@ -5,6 +5,12 @@ struct ShortcutLayout {
     private let data: CFData
     private let keyboardType: UInt32
 
+    @MainActor static var inputSourceID: String? {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
+    }
+
     private final class InputSourceObserver: NSObject {
         override init() {
             super.init()
@@ -16,7 +22,7 @@ struct ShortcutLayout {
 
         @objc private func changed() {
             DispatchQueue.main.async {
-                NotificationCenter.default.post(name: ShortcutRegistry.changedNotification, object: nil)
+                NotificationCenter.default.post(name: ShortcutRegistry.changedNotification, object: self)
             }
         }
     }

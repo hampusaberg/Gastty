@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: OnboardingWindowController?
 
     private var pendingWakeRecovery = false
+    private(set) var terminalMenuShortcuts: TerminalMenuShortcuts?
     private let conflictDetector = ShortcutConflictDetector()
     private var pendingConflictDiagnostics: [ShortcutConflict] = []
     private var didShowConflictDiagnostic = false
@@ -46,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: TerminalTextInput.defaults)
         DispatchQueue.global(qos: .utility).async {
             PIVListener.cleanStale()
             SSHTemporaryFiles.cleanStale()
@@ -259,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func shortcutsDidChange(_ note: Notification) {
+        if note.object != nil { GhosttyRuntime.shared.keyboardLayoutChanged() }
         NSApp.mainMenu = makeMainMenu()
         QuickTerminalHotKey.shared.refresh()
         palette?.refreshShortcuts()
@@ -757,8 +760,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addRegistryItem(to: viewMenu, id: "toggleSidebar",
                         action: #selector(toggleConnectionsSidebar(_:)))
         viewMenu.addItem(.separator())
-        addRegistryItem(to: viewMenu, id: "zoomIn",
-                        action: #selector(SurfaceHostView.zoomIn(_:)))
+        let zoomIn = addRegistryItem(to: viewMenu, id: "zoomIn", action: #selector(SurfaceHostView.zoomIn(_:)))
+        ShortcutRegistry.shared.addZoomInAlternate(for: zoomIn)
         addRegistryItem(to: viewMenu, id: "zoomOut",
                         action: #selector(SurfaceHostView.zoomOut(_:)))
         addRegistryItem(to: viewMenu, id: "zoomReset",
@@ -810,6 +813,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         helpItem.submenu = help
         help.addItem(withTitle: "Show Welcome Tour…", action: #selector(showWelcomeTour(_:)), keyEquivalent: "").target = self
         NSApp.helpMenu = help
+        terminalMenuShortcuts = TerminalMenuShortcuts(menu: main)
         return main
     }
 }

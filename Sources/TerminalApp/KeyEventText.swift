@@ -18,7 +18,8 @@ extension NSEvent {
 }
 
 extension NSEvent.ModifierFlags {
-    func pressedModifier(keyCode: UInt16) -> Bool? {
+    func pressedModifier(keyCode: UInt16, composing: Bool = false) -> Bool? {
+        guard !composing else { return nil }
         let flag: Self
         let left, right: Int32
         let isRight: Bool

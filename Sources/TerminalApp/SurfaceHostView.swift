@@ -6,6 +6,10 @@ final class SurfaceHostView: NSView, SecureInputHost {
     let runtime: GhosttyRuntime
     var surface: ghostty_surface_t?
     private var geometry = SurfaceGeometry()
+    weak var clipboardDecision: ClipboardDecision?
+    var textInput = TerminalTextInput()
+    var keyBindings = TerminalKeyBindings()
+    var lastKeyEquivalent: TimeInterval?
     private(set) var presentation: SurfacePresentation?
     var defersPresentation = false
     var requestsSecureInput = false {
@@ -20,6 +24,8 @@ final class SurfaceHostView: NSView, SecureInputHost {
         guard !closing else { return }
         closing = true
         prompts?.close()
+        clipboardDecision?.cancel()
+        discardComposition()
         stopSigning()
         outputPicker = nil
         progressBar?.stop()
@@ -33,6 +39,10 @@ final class SurfaceHostView: NSView, SecureInputHost {
     var inputMode = PaneInputMode.writable {
         didSet {
             guard inputMode != oldValue else { return }
+            if inputMode != .writable {
+                clipboardDecision?.cancel()
+                discardComposition()
+            }
             session?.broadcasting = false
             refreshIndicators()
         }
@@ -162,6 +172,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { clipboardDecision?.cancel() }
         if let window {
             launch?.touch.window = window
             if surface == nil && !disconnected { createSurface(in: window) }
@@ -277,6 +288,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
     }
 
     override func resignFirstResponder() -> Bool {
+        discardComposition()
         syncPresentation(isFirstResponder: false)
         return super.resignFirstResponder()
     }
@@ -314,7 +326,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
             }
         }
         if text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) != nil {
-            GhosttyRuntime.confirmClipboard(on: self, operation: .paste, pasteText: text,
+            GhosttyRuntime.confirmClipboard(on: self, operation: .paste, text: text,
                                             recipientCount: peers.count + 1) { if $0 { send() } }
         } else {
             send()

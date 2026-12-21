@@ -34,6 +34,10 @@ Requires **macOS 13 Ventura or later** on an **Apple Silicon Mac**. Gastty isn�
 
 The [welcome tour](docs/ONBOARDING.md) opens while Gastty checks for updates. Enable background alerts in **Settings → Notifications**. [Opacity and blur](docs/APPEARANCE.md) preview live and save on release or quit. Menu shortcuts follow your keyboard layout, including layouts that switch to QWERTY when you hold Command. [Quick Terminal](docs/COMMAND-PALETTE.md#quick-terminal) pauses its global shortcut if switching layouts causes a conflict.
 
+Terminal panes and the Quick Terminal use [macOS text input](docs/APPEARANCE.md#text-input-and-clipboard) for dead keys, input methods, Character Viewer and Dictation. Held letters repeat by default. Broadcast sends committed text to writable peers. Native confirmation sheets preview unsafe pastes and clipboard text requested by programs.
+
+Zoom In accepts **⌘+** and **⌘=** by default. Changing or clearing a menu shortcut frees the old combination for Ghostty bindings and terminal programs.
+
 ## Features
 
 ### Tabs, sidebars and workspaces
