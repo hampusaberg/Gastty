@@ -1,6 +1,6 @@
 import AppKit
 
-struct ShortcutModifiers: OptionSet, Codable, Hashable {
+struct ShortcutModifiers: OptionSet, Codable, Hashable, Sendable {
     let rawValue: Int
 
     static let command = ShortcutModifiers(rawValue: 1 << 0)
@@ -38,7 +38,7 @@ struct ShortcutModifiers: OptionSet, Codable, Hashable {
     }
 }
 
-struct ShortcutBinding: Codable, Hashable {
+struct ShortcutBinding: Codable, Hashable, Sendable {
     var key: String
     var mods: ShortcutModifiers
     var keyCode: UInt16?
@@ -119,7 +119,7 @@ struct ShortcutBinding: Codable, Hashable {
         return ShortcutBinding(key: key, mods: mods.subtracting(.shift))
     }
 
-    private static let keyLabels: [NSEvent.SpecialKey: String] = [
+    @MainActor private static let keyLabels: [NSEvent.SpecialKey: String] = [
         .carriageReturn: "↩", .enter: "⌤", .tab: "⇥", .backTab: "⇤", .backspace: "⌫", .delete: "⌫",
         .upArrow: "↑", .downArrow: "↓", .leftArrow: "←", .rightArrow: "→",
         .insert: "Insert", .deleteForward: "⌦", .home: "↖", .begin: "Begin", .end: "↘", .pageUp: "⇞", .pageDown: "⇟",
@@ -143,7 +143,7 @@ struct ShortcutBinding: Codable, Hashable {
         displayString(in: keyCode == nil ? nil : .current)
     }
 
-    func displayString(in layout: ShortcutLayout?) -> String {
+    @MainActor func displayString(in layout: ShortcutLayout?) -> String {
         guard isBound else { return "—" }
         let key = resolvedKey(in: layout, command: mods.contains(.command))
         if key == " " { return mods.displayString + "Space" }
@@ -187,7 +187,7 @@ struct ShortcutEntry: Identifiable {
 }
 
 final class ShortcutRegistry {
-    static let shared = ShortcutRegistry()
+    @MainActor static let shared = ShortcutRegistry()
 
     static let changedNotification = Notification.Name("ShortcutRegistry.changed")
 

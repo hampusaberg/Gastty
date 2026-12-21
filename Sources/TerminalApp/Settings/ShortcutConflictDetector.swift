@@ -28,7 +28,7 @@ final class ShortcutConflictDetector {
         self.registry = registry
     }
 
-    deinit {
+    isolated deinit {
         if let monitor { NSEvent.removeMonitor(monitor) }
     }
 

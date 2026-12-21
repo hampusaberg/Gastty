@@ -1,7 +1,7 @@
 import Foundation
 
 enum OnboardingUpdateCheck {
-    enum Result {
+    enum Result: Sendable {
         case upToDate
         case updateAvailable(latest: String)
     }
@@ -10,13 +10,13 @@ enum OnboardingUpdateCheck {
         feedURL: URL,
         currentVersion: String,
         timeout: TimeInterval = 3,
-        completion: @escaping (Result) -> Void
+        completion: @escaping @MainActor @Sendable (Result) -> Void
     ) {
         var request = URLRequest(url: feedURL)
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
-        Task {
+        Task { [request] in
             let result: Result
             if let data = try? await download(request), let latest = parseLatestVersion(from: data),
                versionIsNewer(latest, than: currentVersion) {

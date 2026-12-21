@@ -149,7 +149,7 @@ final class SurfaceHostView: NSView, SecureInputHost {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    deinit {
+    isolated deinit {
         if let upload { DispatchQueue.main.async { upload.cancel() } }
         DispatchQueue.main.async { SecureKeyboard.shared.update() }
         if let prompts { DispatchQueue.main.async { prompts.close() } }

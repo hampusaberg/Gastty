@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 final class SettingsStore {
-    static let shared = SettingsStore(directory: PrivateStorage.supportDirectory())
+    @MainActor static let shared = SettingsStore(directory: PrivateStorage.supportDirectory())
 
     static let quickTerminalChanged = Notification.Name("SettingsStore.quickTerminalChanged")
     static let layoutOnlyKey = "layoutOnly"

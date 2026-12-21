@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-final class PIVListener {
+final class PIVListener: @unchecked Sendable {
     fileprivate static let queue = DispatchQueue(label: "Gastty PIV agent")
     private static let active = OSAllocatedUnfairLock(initialState: Set<String>())
     private let source: DispatchSourceRead
@@ -97,20 +97,27 @@ final class PIVListener {
 }
 
 private final class PIVClients {
-    private static var count = 0
+    private static let count = OSAllocatedUnfairLock(initialState: 0)
     private var clients = [Int32: PIVClient]()
 
     func accept(_ listener: Int32, reply: @escaping (Data) async -> Data) {
         let fd = Darwin.accept(listener, nil, nil)
         guard fd >= 0 else { return }
         var uid: uid_t = 0, gid: gid_t = 0
-        guard Self.count < 16, clients.count < 4, getpeereid(fd, &uid, &gid) == 0, uid == geteuid(),
+        guard clients.count < 4, getpeereid(fd, &uid, &gid) == 0, uid == geteuid(),
               fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0,
-              fcntl(fd, F_SETNOSIGPIPE, 1) == 0 else { close(fd); return }
-        Self.count += 1
+              fcntl(fd, F_SETNOSIGPIPE, 1) == 0, Self.reserveClient() else { close(fd); return }
         clients[fd] = PIVClient(fd, reply: reply) { [weak self] in
-            Self.count -= 1
+            Self.count.withLock { $0 -= 1 }
             self?.clients[fd] = nil
+        }
+    }
+
+    private static func reserveClient() -> Bool {
+        count.withLock {
+            guard $0 < 16 else { return false }
+            $0 += 1
+            return true
         }
     }
 

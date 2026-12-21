@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Security
 
-struct SavedCredential: Identifiable, Codable, Hashable {
+struct SavedCredential: Identifiable, Codable, Hashable, Sendable {
     var id: UUID = UUID()
     var name: String
     var user: String
@@ -123,18 +123,34 @@ struct CredentialKeychain: Sendable {
     }
 }
 
+@MainActor
 final class CredentialStore {
     static let shared = CredentialStore()
-    static let changedNotification = Notification.Name("TerminalCredentialsDidChange")
+    nonisolated static let changedNotification = Notification.Name("TerminalCredentialsDidChange")
 
     private(set) var credentials: [SavedCredential] = []
 
-    private static let keychainService =
+    nonisolated private static let keychainService =
         Bundle.main.bundleIdentifier ?? "com.hampusaberg.Gastty"
 
     let keychain: CredentialKeychain
-    private let file: JSONFile?
-    @MainActor private var saving = false
+
+    private final class Metadata: @unchecked Sendable {
+        private let file: JSONFile
+        var url: URL { file.url }
+        @MainActor var issue: StorageIssue? { file.issue }
+
+        init(_ file: JSONFile) {
+            self.file = file
+        }
+
+        func perform<T: Sendable>(_ operation: @escaping @Sendable (JSONFile) throws -> T) async throws -> T {
+            try await StorageLock.credentialIO { [self] in try operation(file) }
+        }
+    }
+
+    private let metadata: Metadata?
+    private var saving = false
 
     private convenience init() {
         self.init(keychain: .system, directory: PrivateStorage.supportDirectory())
@@ -142,56 +158,58 @@ final class CredentialStore {
 
     init(keychain: CredentialKeychain, directory: URL?) {
         self.keychain = keychain
-        file = directory.map { JSONFile($0.appendingPathComponent("credentials.json"), keepBackup: true) }
+        let file = directory.map { JSONFile($0.appendingPathComponent("credentials.json"), keepBackup: true) }
         credentials = (try? file?.read(File.self))?.credentials ?? []
+        metadata = file.map(Metadata.init)
     }
 
-    @MainActor func add(_ credential: SavedCredential, password: String? = nil) async throws {
+    func add(_ credential: SavedCredential, password: String? = nil) async throws {
         try await commit(credential, operation: .add, password: password == "" ? nil : password)
     }
 
-    @MainActor func update(_ credential: SavedCredential, password: String? = nil) async throws {
+    func update(_ credential: SavedCredential, password: String? = nil) async throws {
         try await commit(credential, operation: .update, password: password)
     }
 
-    @MainActor func remove(_ credential: SavedCredential) async throws {
+    func remove(_ credential: SavedCredential) async throws {
         try await commit(credential, operation: .remove, password: "")
     }
 
     private enum Operation { case add, update, remove }
 
-    @MainActor private func commit(_ credential: SavedCredential, operation: Operation, password: String?) async throws {
+    private func commit(_ credential: SavedCredential, operation: Operation, password: String?) async throws {
         guard !saving else { throw KeyFailure("A credential is already being saved. Try again shortly.") }
-        guard let file else { throw KeyFailure("The credentials folder is unavailable.") }
-        if let issue = file.issue {
+        guard let metadata else { throw KeyFailure("The credentials folder is unavailable.") }
+        if let issue = metadata.issue {
             throw KeyFailure("Credentials are read-only. " + issue.localizedDescription + " Check Gastty Data Recovery.")
         }
         saving = true
         defer { saving = false }
         let current = File(credentials: credentials)
-        credentials = try await save(credential, operation: operation, password: password, file: file, current: current)
+        credentials = try await save(credential, operation: operation, password: password, metadata: metadata, current: current)
         notify()
     }
 
-    @MainActor private func refresh(_ restored: [SavedCredential]) {
+    private func refresh(_ restored: [SavedCredential]) {
         guard restored != credentials else { return }
         credentials = restored
         notify()
     }
 
+    nonisolated
     private func save(_ credential: SavedCredential, operation: Operation, password: String?,
-                      file: JSONFile, current: File) async throws -> [SavedCredential] {
+                      metadata: Metadata, current: File) async throws -> [SavedCredential] {
         do {
-            return try await StorageLock.withCredentialLock(in: file.url.deletingLastPathComponent()) {
-                let previous = try await StorageLock.credentialIO {
+            return try await StorageLock.withCredentialLock(in: metadata.url.deletingLastPathComponent()) {
+                let previous = try await metadata.perform { file in
                     try file.changedValue(File.self, missing: File(credentials: [])) ?? current
                 }
                 do {
                     return try await self.persist(operation, credential: credential, password: password,
-                                                  replacing: previous, in: file)
+                                                  replacing: previous, in: metadata)
                 } catch {
                     do {
-                        let restored = try await StorageLock.credentialIO { try file.read(File.self) }
+                        let restored = try await metadata.perform { try $0.read(File.self) }
                         await self.refresh(restored?.credentials ?? [])
                     } catch {
                         NSLog("Couldn’t refresh credentials: %@", error.localizedDescription)
@@ -200,18 +218,19 @@ final class CredentialStore {
                 }
             }
         } catch is POSIXError {
-            throw StorageIssue.report(file.url, .write)
+            throw StorageIssue.report(metadata.url, .write)
         }
     }
 
+    nonisolated
     private func persist(_ operation: Operation, credential: SavedCredential, password: String?,
-                         replacing previous: File, in file: JSONFile) async throws -> [SavedCredential] {
+                         replacing previous: File, in metadata: Metadata) async throws -> [SavedCredential] {
         let next = try previous.applying(operation, to: credential)
         let id = credential.id
         if operation == .add, let password {
             try await keychain.add(password, for: id)
             do {
-                try await StorageLock.credentialIO { _ = try file.save(next) }
+                try await metadata.perform { _ = try $0.save(next) }
             } catch let original {
                 do {
                     try await keychain.write("", for: id)
@@ -222,12 +241,12 @@ final class CredentialStore {
                 throw original
             }
         } else {
-            try await StorageLock.credentialIO { _ = try file.save(next) }
+            try await metadata.perform { _ = try $0.save(next) }
             do {
                 if let password { try await keychain.write(password, for: id) }
             } catch let original {
                 do {
-                    try await StorageLock.credentialIO { _ = try file.save(previous) }
+                    try await metadata.perform { _ = try $0.save(previous) }
                 } catch {
                     throw KeyFailure("\(original.localizedDescription) Metadata rollback failed. \(error.localizedDescription) "
                                      + "Credential metadata may no longer match Keychain.")
@@ -242,20 +261,20 @@ final class CredentialStore {
         credentials.first { $0.id == id }
     }
 
-    private static func account(for id: UUID) -> String { "credential:\(id.uuidString)" }
+    nonisolated private static func account(for id: UUID) -> String { "credential:\(id.uuidString)" }
 
-    fileprivate static func passwordItem(_ id: UUID) -> [CFString: Any] {
+    nonisolated fileprivate static func passwordItem(_ id: UUID) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword,
          kSecAttrService: keychainService,
          kSecAttrAccount: account(for: id)]
     }
 
-    static func passwordAttributes(_ password: String) -> [CFString: Any] {
+    nonisolated static func passwordAttributes(_ password: String) -> [CFString: Any] {
         [kSecValueData: Data(password.utf8),
          kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
     }
 
-    static func presenceQuery(for id: UUID? = nil) -> [CFString: Any] {
+    nonisolated static func presenceQuery(for id: UUID? = nil) -> [CFString: Any] {
         var query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: keychainService,
                                       kSecReturnAttributes: true, kSecMatchLimit: id == nil ? kSecMatchLimitAll : kSecMatchLimitOne]
         if let id { query[kSecAttrAccount] = account(for: id) }
@@ -298,10 +317,10 @@ final class CredentialStore {
 
     static func promptSession(for connection: SavedConnection, window: NSWindow?,
                               helper: String? = AskpassSession.bundledHelper,
-                              lookup: (UUID) -> SavedConnection? = { id in
+                              lookup: @MainActor (UUID) -> SavedConnection? = { id in
                                   ConnectionStore.shared.connection(id: id)
                               },
-                              account: (UUID) -> String? = passwordAccount) -> AskpassSession? {
+                              account: @MainActor (UUID) -> String? = passwordAccount) -> AskpassSession? {
         let jump = connection.jumphostConnectionID.flatMap(lookup)
         let route = promptRoute(for: connection, jump: jump, account: account)
         guard !route.accounts.isEmpty else { return nil }
@@ -314,7 +333,7 @@ final class CredentialStore {
     }
 
     static func promptRoute(for connection: SavedConnection, jump: SavedConnection?,
-                            account: (UUID) -> String? = passwordAccount) -> (accounts: [String: UUID], hopCount: Int) {
+                            account: @MainActor (UUID) -> String? = passwordAccount) -> (accounts: [String: UUID], hopCount: Int) {
         let hops = jump.map { [$0.host] } ?? connection.jumpSpec?.components(separatedBy: ",") ?? []
         let count = 1 + hops.count
         let destination = hopHost(connection.host)
@@ -334,7 +353,7 @@ final class CredentialStore {
         return (accounts, count)
     }
 
-    static func hopHost(_ hop: String) -> String {
+    nonisolated static func hopHost(_ hop: String) -> String {
         var host = Substring(hop.trimmingCharacters(in: .whitespaces))
         if let at = host.lastIndex(of: "@") { host = host[host.index(after: at)...] }
         if host.hasPrefix("["), let close = host.firstIndex(of: "]") {

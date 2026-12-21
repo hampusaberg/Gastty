@@ -57,7 +57,7 @@ final class UploadIndicator: NSObject {
     private var connected = false
     private var overwrite: (alert: NSAlert, reply: OverwriteReply)?
 
-    private final class OverwriteReply {
+    private final class OverwriteReply: @unchecked Sendable {
         private let ready = DispatchSemaphore(value: 0)
         private var decision: SFTPUpload.OverwriteDecision?
 

@@ -208,7 +208,7 @@ final class ShortcutRecorderButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    deinit {
+    isolated deinit {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
 

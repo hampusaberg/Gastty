@@ -105,7 +105,7 @@ final class CredentialStoreTests: XCTestCase {
         XCTAssertFalse(command.contains("GASTTY_PROMPT_PORT"))
     }
 
-    func testAmbiguousHop() {
+    @MainActor func testAmbiguousHop() {
         var c = SavedConnection(name: "", host: "host", user: "me")
         c.credentialID = UUID()
         c.jumpHost = "host"
@@ -190,7 +190,7 @@ extension CredentialStoreTests {
 }
 
 extension CredentialStoreTests {
-    func testInstallerUsesValidatedMultiHopRoute() throws {
+    @MainActor func testInstallerUsesValidatedMultiHopRoute() throws {
         let id = UUID()
         var connection = SavedConnection(name: "", host: "dest", user: "alex", jumpHost: "gate,sam@[::1]:2222",
                                          jumpUser: "j", credentialID: id)
@@ -203,7 +203,7 @@ extension CredentialStoreTests {
         XCTAssertThrowsError(try InstallTarget(connection: connection, jump: nil, identities: []))
     }
 
-    func testInstallerRefusesAmbiguousSavedAndManualHops() throws {
+    @MainActor func testInstallerRefusesAmbiguousSavedAndManualHops() throws {
         for (host, hop) in [("prod.example", "PROD.example"), ("::1", "[::1]"), ("[::1]", "::1")] {
             var connection = SavedConnection(name: "", host: host, user: "alex", jumpHost: "gate," + hop,
                                              jumpUser: "sam", credentialID: UUID())
@@ -251,7 +251,7 @@ extension CredentialStoreTests {
 }
 
 extension CredentialStoreTests {
-    func testPaneTunnelAndInstallKeepLiteralArguments() async throws {
+    @MainActor func testPaneTunnelAndInstallKeepLiteralArguments() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -494,7 +494,7 @@ extension CredentialStoreTests {
         }
     }
 
-    func testJumpAndDestinationOfferOnlyTheirOwnIPv6Credential() throws {
+    @MainActor func testJumpAndDestinationOfferOnlyTheirOwnIPv6Credential() throws {
         let gateID = UUID(), targetID = UUID()
         let jump = SavedConnection(name: "", host: "[2001:db8::1]", user: "alex", credentialID: gateID)
         let saved = SavedConnection(name: "", host: "[2001:db8::2]", user: "alex",

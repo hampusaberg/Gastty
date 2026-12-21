@@ -21,11 +21,11 @@ struct ConnectionOutline {
 }
 
 final class ConnectionStore {
-    static let shared = ConnectionStore()
-    static var sharedSaveFailure: ((String, URL?) -> Void)? {
+    @MainActor static let shared = ConnectionStore()
+    @MainActor static var sharedSaveFailure: ((String, URL?) -> Void)? {
         didSet { if isSharedLoaded { shared.onSaveFailure = sharedSaveFailure } }
     }
-    private(set) static var isSharedLoaded = false
+    @MainActor private(set) static var isSharedLoaded = false
 
     static let changedNotification = Notification.Name("TerminalConnectionsDidChange")
 
@@ -364,7 +364,7 @@ final class ConnectionStore {
         loadAll(workspaceIDs)
     }
 
-    private convenience init() {
+    @MainActor private convenience init() {
         self.init(workspaces: .shared, onSaveFailure: Self.sharedSaveFailure)
         Self.isSharedLoaded = true
         NotificationCenter.default.addObserver(
@@ -385,7 +385,7 @@ final class ConnectionStore {
         notify()
     }
 
-    @objc private func workspacesDidChange(_ note: Notification) {
+    @MainActor @objc private func workspacesDidChange(_ note: Notification) {
         syncWorkspaces(Set(WorkspaceStore.shared.workspaces.map(\.id)))
     }
 

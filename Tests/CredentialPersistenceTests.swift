@@ -12,11 +12,11 @@ extension PersistenceSafetyTests {
     }
 
     @MainActor func testCredentialWriteFailureRollsBackAdditionAndNeverDeletesAnExistingPassword() async throws {
-        StorageIssue.present = { [weak self] issue in
+        StorageIssue.present = { [reportedIssues] issue in
             XCTAssertFalse(StorageLock.isHeld)
             XCTAssertFalse(Thread.isMainThread)
             withUnsafeCurrentTask { XCTAssertNil($0) }
-            self?.issues.append(issue)
+            reportedIssues.withLock { $0.append(issue) }
         }
         var mock = rejectingKeychain
         let events = OSAllocatedUnfairLock(initialState: [String]())
@@ -172,7 +172,7 @@ extension PersistenceSafetyTests {
         XCTAssertTrue(stale.credentials.isEmpty)
     }
 
-    func testCredentialVersionZeroIsProtected() throws {
+    @MainActor func testCredentialVersionZeroIsProtected() throws {
         let url = directory.appendingPathComponent("credentials.json")
         let bytes = Data(#"{"version":0,"credentials":[]}"#.utf8)
         try bytes.write(to: url)
@@ -183,10 +183,10 @@ extension PersistenceSafetyTests {
 
     func testCredentialMetadataWorkLeavesCooperativePool() async throws {
         try await StorageLock.withCredentialLock(in: directory) {
-            try await StorageLock.credentialIO {
+            try await StorageLock.credentialIO { [directory] in
                 XCTAssertFalse(Thread.isMainThread)
                 withUnsafeCurrentTask { XCTAssertNil($0) }
-                let file = JSONFile(self.directory.appendingPathComponent("credentials.json"))
+                let file = JSONFile(directory.appendingPathComponent("credentials.json"))
                 try file.save(["name": "fixture"])
                 XCTAssertEqual(try file.read([String: String].self), ["name": "fixture"])
             }
@@ -213,7 +213,7 @@ extension PersistenceSafetyTests {
 
     func testCredentialLockReleasesWhileAnotherWriterWaits() async throws {
         let first = expectation(description: "First writer acquired lock")
-        let holder = Task {
+        let holder = Task { [directory] in
             try await StorageLock.withCredentialLock(in: directory) {
                 first.fulfill()
                 try await Task.sleep(nanoseconds: 50_000_000)
@@ -221,7 +221,7 @@ extension PersistenceSafetyTests {
         }
         await fulfillment(of: [first], timeout: 2)
         let second = expectation(description: "Second writer acquired lock")
-        let waiter = Task { try await StorageLock.withCredentialLock(in: directory) { second.fulfill() } }
+        let waiter = Task { [directory] in try await StorageLock.withCredentialLock(in: directory) { second.fulfill() } }
         await fulfillment(of: [second], timeout: 2)
         try await holder.value
         try await waiter.value

@@ -1,6 +1,6 @@
 import Foundation
 
-struct AskpassMessage: Codable {
+struct AskpassMessage: Codable, Sendable {
     let id: UUID
     let text: String
     let hint: String

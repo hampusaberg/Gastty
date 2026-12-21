@@ -3,7 +3,7 @@ import GhosttyKit
 import SwiftUI
 
 extension SSHLogin {
-    init(_ connection: SavedConnection, withoutYubiKey: Bool = false) throws {
+    @MainActor init(_ connection: SavedConnection, withoutYubiKey: Bool = false) throws {
         let credential = connection.credentialID.flatMap { CredentialStore.shared.credential(id: $0) }
         let jump = connection.jumphostConnectionID.flatMap { ConnectionStore.shared.connection(id: $0) }
         try self.init(connection, jump: jump, credential: credential, identities: KeyIdentity.load(),

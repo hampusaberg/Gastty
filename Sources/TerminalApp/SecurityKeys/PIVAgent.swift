@@ -48,7 +48,7 @@ extension PIVAgent {
     }
 }
 
-struct PIVSignRequest {
+struct PIVSignRequest: Sendable {
     enum Algorithm: String {
         case rsa256 = "rsa-sha2-256", rsa512 = "rsa-sha2-512"
         case p256 = "ecdsa-sha2-nistp256", p384 = "ecdsa-sha2-nistp384", ed = "ssh-ed25519"
@@ -152,7 +152,7 @@ struct PIVSignRequest {
                 do {
                     let result = try await withTaskCancellationHandler {
                         try await checked(card.metadata, sign: card.sign)
-                    } onCancel: { Task { await card.close() } }
+                    } onCancel: { [close = card.close] in Task { await close() } }
                     await card.close()
                     return result
                 } catch {
@@ -172,7 +172,7 @@ actor PIVSigningQueue {
     private var tail: Task<Void, Never>?
     private var pending = 0
 
-    func run(_ operation: @escaping () async throws -> Data) async throws -> Data {
+    func run(_ operation: @escaping @Sendable () async throws -> Data) async throws -> Data {
         guard pending < 16 else { throw KeyInstaller.PIVFailure.unavailable }
         pending += 1
         defer { pending -= 1 }

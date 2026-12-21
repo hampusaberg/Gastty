@@ -56,13 +56,18 @@ import SwiftUI
 }
 
 extension PIVPolicy {
-    @MainActor func signing(on device: String, prompt: PIVTouchPrompt?,
-                            sign: () async throws -> Data) async throws -> Data {
+    func signing(on device: String, prompt: PIVTouchPrompt?, sign: () async throws -> Data) async throws -> Data {
         try Task.checkCancellation()
         guard expectsTouch, let prompt else { return try await sign() }
-        prompt.show(device)
-        defer { prompt.show(nil) }
-        return try await sign()
+        await prompt.show(device)
+        do {
+            let signature = try await sign()
+            await prompt.show(nil)
+            return signature
+        } catch {
+            await prompt.show(nil)
+            throw error
+        }
     }
 }
 

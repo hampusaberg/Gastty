@@ -141,7 +141,7 @@ final class AgentDetection {
         }
     }
 
-    deinit {
+    isolated deinit {
         pending?.cancel()
         source?.cancel()
     }

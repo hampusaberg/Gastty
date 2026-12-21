@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 struct StorageIssue: LocalizedError {
     enum Reason: Equatable {
@@ -24,7 +25,12 @@ struct StorageIssue: LocalizedError {
         }
     }
 
-    static var present: ((StorageIssue) -> Void)?
+    private static let presenter = OSAllocatedUnfairLock<(@Sendable (StorageIssue) -> Void)?>(initialState: nil)
+
+    static var present: (@Sendable (StorageIssue) -> Void)? {
+        get { presenter.withLock { $0 } }
+        set { presenter.withLock { $0 = newValue } }
+    }
 
     @discardableResult
     static func report(_ url: URL, _ reason: Reason, backup: URL? = nil) -> StorageIssue {

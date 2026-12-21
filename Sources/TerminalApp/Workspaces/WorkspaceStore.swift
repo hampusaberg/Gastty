@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 final class WorkspaceStore {
-    static let shared = WorkspaceStore(directory: PrivateStorage.supportDirectory()) {
+    @MainActor static let shared = WorkspaceStore(directory: PrivateStorage.supportDirectory()) {
         ConnectionStore.shared.prepareToRemoveWorkspace($0)
     }
 

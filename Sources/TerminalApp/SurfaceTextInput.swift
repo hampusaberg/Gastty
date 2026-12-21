@@ -1,7 +1,7 @@
 import AppKit
 import GhosttyKit
 
-extension SurfaceHostView: NSTextInputClient {
+extension SurfaceHostView: @MainActor NSTextInputClient {
     func hasMarkedText() -> Bool { textInput.hasMarkedText }
 
     func markedRange() -> NSRange { textInput.markedRange }

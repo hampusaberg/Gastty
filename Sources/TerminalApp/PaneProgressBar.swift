@@ -47,7 +47,7 @@ final class PaneProgressBar: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    deinit {
+    isolated deinit {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         expiration?.invalidate()
     }
@@ -70,8 +70,10 @@ final class PaneProgressBar: NSView {
     func update(_ report: PaneProgress) {
         if expiration == nil {
             expiration = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
-                guard let self, let host = self.superview as? SurfaceHostView else { return }
-                host.updateProgress(PaneProgress(.remove, percent: nil))
+                MainActor.assumeIsolated {
+                    guard let host = self?.superview as? SurfaceHostView else { return }
+                    host.updateProgress(PaneProgress(.remove, percent: nil))
+                }
             }
             expiration?.tolerance = 1
         } else {

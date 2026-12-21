@@ -1,10 +1,15 @@
 import Foundation
 import XCTest
+import os
 
 final class PersistenceSafetyTests: XCTestCase {
     let fm = FileManager.default
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    var issues = [StorageIssue]()
+    let reportedIssues = OSAllocatedUnfairLock(initialState: [StorageIssue]())
+    var issues: [StorageIssue] {
+        get { reportedIssues.withLock { $0 } }
+        set { reportedIssues.withLock { $0 = newValue } }
+    }
     var index: URL { directory.appendingPathComponent("workspaces.json") }
     var global: URL { directory.appendingPathComponent("connections.json") }
     var settings: URL { directory.appendingPathComponent("settings.json") }
@@ -14,7 +19,7 @@ final class PersistenceSafetyTests: XCTestCase {
 
     override func setUpWithError() throws {
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        StorageIssue.present = { [weak self] in self?.issues.append($0) }
+        StorageIssue.present = { [reportedIssues] issue in reportedIssues.withLock { $0.append(issue) } }
     }
 
     override func tearDownWithError() throws {

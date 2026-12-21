@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyKit
+import os
 import Sparkle
 import UserNotifications
 
@@ -53,12 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SSHTemporaryFiles.cleanStale()
         }
         NSApp.setActivationPolicy(.regular)
-        var hadStorageIssue = false
-        let present: (StorageIssue) -> Void = { issue in
+        let hadStorageIssue = OSAllocatedUnfairLock(initialState: false)
+        let present: @Sendable (StorageIssue) -> Void = { issue in
             DispatchQueue.main.async { RecoveryNotice.shared.show(issue) }
         }
         StorageIssue.present = { issue in
-            hadStorageIssue = true
+            hadStorageIssue.withLock { $0 = true }
             present(issue)
         }
         ConnectionStore.sharedSaveFailure = { path, backup in
@@ -70,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncAppFocus()
         GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance)
         appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 if GhosttyRuntime.shared.applyAppearance(NSApp.effectiveAppearance) {
                     self?.refreshChrome()
                 }
@@ -95,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        if SettingsStore.shared.shouldOnboard(hadStorageIssue: hadStorageIssue) {
+        if SettingsStore.shared.shouldOnboard(hadStorageIssue: hadStorageIssue.withLock { $0 }) {
             showOnboarding { [weak self] in self?.openInitialWindows() }
             #if !DEBUG
             checkForTourUpdate()

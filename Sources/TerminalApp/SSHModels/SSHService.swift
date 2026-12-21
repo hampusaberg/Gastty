@@ -18,7 +18,7 @@ final class SSHService: @unchecked Sendable {
         process.standardError = lifetime.fileHandleForReading
     }
 
-    func start(onExit: (@MainActor () -> Void)? = nil) throws {
+    func start(onExit: (@MainActor @Sendable () -> Void)? = nil) throws {
         guard writerCloseOnExec else {
             throw KeyFailure("Could not supervise the SSH process.")
         }

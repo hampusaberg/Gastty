@@ -15,7 +15,7 @@ struct ShortcutLayout {
         return Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
     }
 
-    private final class InputSourceObserver: NSObject {
+    private final class InputSourceObserver: NSObject, Sendable {
         override init() {
             super.init()
             DistributedNotificationCenter.default().addObserver(

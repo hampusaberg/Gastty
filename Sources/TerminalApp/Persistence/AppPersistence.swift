@@ -112,16 +112,20 @@ enum PersistedOrientation: String, Codable {
 }
 
 enum AppPersistence {
-    static func load() -> PersistedAppState? {
+    @MainActor static func load() -> PersistedAppState? {
         try? WorkspaceStore.shared.stateFile?.read(PersistedAppState.self)
     }
 
-    static func saveOpenWindows(_ state: PersistedAppState, write: (PersistedAppState) -> Void = save) {
+    @MainActor static func saveOpenWindows(_ state: PersistedAppState) {
+        saveOpenWindows(state, write: save)
+    }
+
+    static func saveOpenWindows(_ state: PersistedAppState, write: (PersistedAppState) -> Void) {
         guard !state.windows.isEmpty else { return }
         write(state)
     }
 
-    static func save(_ state: PersistedAppState) {
+    @MainActor static func save(_ state: PersistedAppState) {
         _ = try? WorkspaceStore.shared.stateFile?.save(state)
     }
 }

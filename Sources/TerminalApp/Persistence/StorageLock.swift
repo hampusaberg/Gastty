@@ -38,7 +38,7 @@ enum StorageLock {
         return try body()
     }
 
-    static func credentialIO<T>(_ operation: @escaping () throws -> T) async throws -> T {
+    static func credentialIO<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             metadata.async {
                 continuation.resume(with: Result { try operation() })

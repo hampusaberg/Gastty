@@ -59,15 +59,15 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         name.isEmpty ? "\(user)@\(host)" : name
     }
 
-    var sshCommand: String {
+    @MainActor var sshCommand: String {
         command(jump: jumphostConnectionID.flatMap(Self.savedJump), identities: KeyIdentity.load())
     }
 
-    private static func savedJump(_ id: UUID) -> SavedConnection? {
+    @MainActor private static func savedJump(_ id: UUID) -> SavedConnection? {
         ConnectionStore.shared.connection(id: id)
     }
 
-    func command(jump: SavedConnection?, identities: [KeyIdentity]) -> String {
+    @MainActor func command(jump: SavedConnection?, identities: [KeyIdentity]) -> String {
         do {
             let launch = try transport(jump: jump, identities: identities)
             return try command(using: launch)
@@ -114,7 +114,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         }
     }
 
-    func transport(jump: SavedConnection?, identities: [KeyIdentity]) throws -> Transport {
+    @MainActor func transport(jump: SavedConnection?, identities: [KeyIdentity]) throws -> Transport {
         var parts: [String] = []
         var binary: String?
         var agent: PIVAgent?
@@ -150,7 +150,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         return "env \(override)/bin/bash " + KeyTools.command([helper] + supervisor + [mode] + parts)
     }
 
-    func jumpArguments(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> [String] {
+    @MainActor func jumpArguments(_ jump: SavedConnection?, identities: [KeyIdentity]) throws -> [String] {
         try jumpRoute(jump, identities: identities).arguments
     }
 
@@ -161,7 +161,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         var usesKey = false
     }
 
-    func jumpRoute(_ jump: SavedConnection?, identities: [KeyIdentity], tracePIV: Bool = false) throws -> JumpRoute {
+    @MainActor func jumpRoute(_ jump: SavedConnection?, identities: [KeyIdentity], tracePIV: Bool = false) throws -> JumpRoute {
         guard let jump else {
             guard jumphostConnectionID == nil else { throw KeyFailure("Missing saved jump host.") }
             guard let spec = jumpSpec else { return JumpRoute() }
@@ -207,7 +207,7 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         return JumpRoute(arguments: ["-o", command], label: spec, agent: agent, usesKey: effective.securityKeyID != nil)
     }
 
-    func sshCommand(with credential: SavedCredential?) -> String {
+    @MainActor func sshCommand(with credential: SavedCredential?) -> String {
         applying(credential).sshCommand
     }
 
@@ -240,8 +240,9 @@ struct SavedConnection: Identifiable, Codable, Hashable {
         return SSHFields.accountIssue(user: user, identityFile: identityFile)
     }
 
+    @MainActor
     func launchIssue(with credential: SavedCredential?,
-                     lookup: (UUID) -> SavedConnection? = Self.savedJump) -> String? {
+                     lookup: @MainActor (UUID) -> SavedConnection? = Self.savedJump) -> String? {
         if let issue = applying(credential).destinationIssue { return issue }
         let jump = jumphostConnectionID.flatMap(lookup)
         do {

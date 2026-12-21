@@ -26,6 +26,7 @@ struct SSHLogin {
     let notice: String?
     let usesPIV: Bool
 
+    @MainActor
     init(_ saved: SavedConnection, jump: SavedConnection?, credential: SavedCredential?, identities: [KeyIdentity],
          withoutYubiKey: Bool = false, presence: () -> YubiKeyPresence) throws {
         func eligible(_ server: SavedConnection) -> Bool {

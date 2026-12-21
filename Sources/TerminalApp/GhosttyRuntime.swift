@@ -4,31 +4,33 @@ import GhosttyKit
 import os
 import UserNotifications
 
+@MainActor
 final class GhosttyRuntime {
     static let shared = GhosttyRuntime()
-    private static let wakeups = WakeupCoalescer()
+    nonisolated private static let wakeups = WakeupCoalescer()
 
-    @MainActor func keyboardLayoutChanged() {
+    func keyboardLayoutChanged() {
         if let app { ghostty_app_keyboard_changed(app) }
     }
 
-    @MainActor private var notificationLimiter = AttentionLimiter()
+    private var notificationLimiter = AttentionLimiter()
 
-    @MainActor lazy var deliverNotification: (UNNotificationRequest) -> Void = { request in
+    lazy var deliverNotification: @MainActor (UNNotificationRequest) -> Void = { request in
         let center = UNUserNotificationCenter.current()
         center.delegate = NSApp.delegate as? UNUserNotificationCenterDelegate
+        let submit: @MainActor @Sendable () -> Void = { center.add(request) { _ in } }
         center.getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
-            center.add(request) { _ in }
+            DispatchQueue.main.async(execute: submit)
         }
     }
-    @MainActor var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
     lazy var pasteboard = NSPasteboard.general
 
     let app: ghostty_app_t?
     private(set) var config: ghostty_config_t?
     private static let configRevision = OSAllocatedUnfairLock(initialState: 0)
-    @MainActor private(set) var previewingOpacity = false
+    private(set) var previewingOpacity = false
     private var showsAgentIcons = SettingsStore.shared.settings.agentIcons
     private var scheme: ghostty_color_scheme_e?
     private(set) var background: ghostty_config_color_s?
@@ -39,6 +41,11 @@ final class GhosttyRuntime {
 
     func register(surface host: SurfaceHostView) { liveSurfaces.add(host) }
     func unregister(surface host: SurfaceHostView) { liveSurfaces.remove(host) }
+
+    nonisolated private static func withMainActor<T: Sendable>(_ body: @MainActor () -> T) -> T {
+        if Thread.isMainThread { return MainActor.assumeIsolated(body) }
+        return DispatchQueue.main.sync(execute: body)
+    }
 
     private init() {
         if let resources = Bundle.main.url(forResource: "ghostty", withExtension: nil) {
@@ -73,8 +80,10 @@ final class GhosttyRuntime {
         runtime.action_cb = { _, target, action in
             if target.tag == GHOSTTY_TARGET_APP, action.tag == GHOSTTY_ACTION_CONFIG_CHANGE,
                let applied = action.action.config_change.config {
-                GhosttyRuntime.shared.readColors(applied)
-                GhosttyRuntime.shared.paneDim = GhosttyRuntime.paneDimStyle(applied)
+                GhosttyRuntime.withMainActor {
+                    GhosttyRuntime.shared.readColors(applied)
+                    GhosttyRuntime.shared.paneDim = GhosttyRuntime.paneDimStyle(applied)
+                }
                 return true
             }
             if action.tag == GHOSTTY_ACTION_RELOAD_CONFIG {
@@ -260,47 +269,53 @@ final class GhosttyRuntime {
                 return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED
             }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
-            guard let surface = host.surface else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
-            let board = GhosttyRuntime.shared.pasteboard
-            let wantsText = (0..<count).contains { mimes?[$0].map { String(cString: $0) } == "text/plain" }
-            let value = wantsText ? board.string(forType: .string) : nil
-            guard value != nil || list else { return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE }
-            let listsText = list && board.availableType(from: [.string]) != nil
-            GhosttyRuntime.completeClipboard(surface, state: state, text: value, listsText: listsText, confirmed: false)
-            return GHOSTTY_CLIPBOARD_READ_STARTED
+            return GhosttyRuntime.withMainActor {
+                guard let surface = host.surface else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
+                let board = GhosttyRuntime.shared.pasteboard
+                let wantsText = (0..<count).contains { mimes?[$0].map { String(cString: $0) } == "text/plain" }
+                let value = wantsText ? board.string(forType: .string) : nil
+                guard value != nil || list else { return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE }
+                let listsText = list && board.availableType(from: [.string]) != nil
+                GhosttyRuntime.completeClipboard(surface, state: state, text: value, listsText: listsText, confirmed: false)
+                return GHOSTTY_CLIPBOARD_READ_STARTED
+            }
         }
         runtime.confirm_read_clipboard_cb = { userdata, confirm, state, request in
             guard let userdata else { return }
             let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
-            guard let surface = host.surface else { return }
-            guard let payload = confirm?.pointee,
-                  let (operation, value) = GhosttyRuntime.clipboardConfirmation(payload, request: request) else {
-                ghostty_surface_deny_clipboard_request(surface, state)
-                return
-            }
-            let listsText = payload.available_len == 1
-            GhosttyRuntime.queueClipboardConfirmation(on: host, operation: operation, text: value) { allowed in
-                if allowed {
-                    GhosttyRuntime.completeClipboard(surface, state: state, text: value, listsText: listsText, confirmed: true)
-                } else {
+            GhosttyRuntime.withMainActor {
+                guard let surface = host.surface else { return }
+                guard let payload = confirm?.pointee,
+                      let (operation, value) = GhosttyRuntime.clipboardConfirmation(payload, request: request) else {
                     ghostty_surface_deny_clipboard_request(surface, state)
+                    return
+                }
+                let listsText = payload.available_len == 1
+                GhosttyRuntime.queueClipboardConfirmation(on: host, operation: operation, text: value) { allowed in
+                    if allowed {
+                        GhosttyRuntime.completeClipboard(surface, state: state, text: value, listsText: listsText, confirmed: true)
+                    } else {
+                        ghostty_surface_deny_clipboard_request(surface, state)
+                    }
                 }
             }
         }
         runtime.write_clipboard_cb = { userdata, location, content, len, confirm in
-            guard location == GHOSTTY_CLIPBOARD_STANDARD,
-                  let str = GhosttyRuntime.firstClipboardText(content, count: len) else { return }
-            let write: (Bool) -> Void = { allowed in
-                guard allowed else { return }
-                let board = GhosttyRuntime.shared.pasteboard
-                board.clearContents()
-                board.setString(str, forType: .string)
-            }
-            if confirm, let userdata {
-                let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
-                GhosttyRuntime.queueClipboardConfirmation(on: host, operation: .write, text: str, completion: write)
-            } else if !confirm {
-                write(true)
+            GhosttyRuntime.withMainActor {
+                guard location == GHOSTTY_CLIPBOARD_STANDARD,
+                      let str = GhosttyRuntime.firstClipboardText(content, count: len) else { return }
+                let write: @MainActor @Sendable (Bool) -> Void = { allowed in
+                    guard allowed else { return }
+                    let board = GhosttyRuntime.shared.pasteboard
+                    board.clearContents()
+                    board.setString(str, forType: .string)
+                }
+                if confirm, let userdata {
+                    let host = Unmanaged<SurfaceHostView>.fromOpaque(userdata).takeUnretainedValue()
+                    GhosttyRuntime.queueClipboardConfirmation(on: host, operation: .write, text: str, completion: write)
+                } else if !confirm {
+                    write(true)
+                }
             }
         }
         runtime.close_surface_cb = { userdata, _ in
@@ -316,7 +331,7 @@ final class GhosttyRuntime {
         self.app = withUnsafePointer(to: &runtime) { rtPtr in
             ghostty_app_new(rtPtr, cfg)
         }
-        MainActor.assumeIsolated { applyInputSettings(cfg) }
+        applyInputSettings(cfg)
         readColors(cfg)
         paneDim = Self.paneDimStyle(cfg)
     }
@@ -327,7 +342,7 @@ final class GhosttyRuntime {
         if ghostty_config_get(config, &color, "foreground", 10) { foreground = color }
     }
 
-    @MainActor func terminalFont(size: CGFloat) -> NSFont? {
+    func terminalFont(size: CGFloat) -> NSFont? {
         guard let surface = liveSurfaces.allObjects.lazy.compactMap(\.surface).first,
               let raw = ghostty_surface_quicklook_font(surface) else { return nil }
         let font = Unmanaged<CTFont>.fromOpaque(raw).takeRetainedValue()
@@ -348,12 +363,12 @@ final class GhosttyRuntime {
         return style
     }
 
-    deinit {
+    isolated deinit {
         if let app { ghostty_app_free(app) }
         if let config { ghostty_config_free(config) }
     }
 
-    private static func linkText(_ bytes: UnsafePointer<CChar>?, length: some BinaryInteger) -> String? {
+    nonisolated private static func linkText(_ bytes: UnsafePointer<CChar>?, length: some BinaryInteger) -> String? {
         guard let bytes, length > 0, length <= 8192 else { return nil }
         return String(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(length)), encoding: .utf8)
     }
@@ -416,11 +431,11 @@ final class GhosttyRuntime {
     }
 
     private static func queueClipboardConfirmation(on host: SurfaceHostView, operation: ClipboardOperation,
-                                                   text: String?, completion: @escaping (Bool) -> Void) {
+                                                   text: String?, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
         let revision = configRevision.withLock { $0 }
         DispatchQueue.main.async {
             guard configRevision.withLock({ $0 == revision }) else {
-                completion(false)
+                withExtendedLifetime(host) { completion(false) }
                 return
             }
             confirmClipboard(on: host, operation: operation, text: text) { allowed in
@@ -448,7 +463,6 @@ final class GhosttyRuntime {
     }
 }
 
-@MainActor
 extension GhosttyRuntime {
     typealias ClipboardOperation = ClipboardDecision.Operation
 
@@ -534,7 +548,7 @@ extension GhosttyRuntime {
         if let next { controller.window?.makeFirstResponder(next) }
     }
 
-    @MainActor func handleSurfaceClose(_ host: SurfaceHostView) {
+    func handleSurfaceClose(_ host: SurfaceHostView) {
         host.prompts?.close()
         host.session?.owner?.handleSurfaceClose(host)
     }

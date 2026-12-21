@@ -78,15 +78,16 @@ final class SSHTargetProcess: @unchecked Sendable {
     }
 }
 
+@MainActor
 final class AskpassSession: NSObject, NSTextFieldDelegate {
     private var listener: AskpassListener?
     private var pins: PINSubmissions
     private var currentAttempts: Int?
     private let targetProcess: SSHTargetProcess?
-    @MainActor var processID: (() -> pid_t)?
+    var processID: (() -> pid_t)?
     let timeoutInterval: TimeInterval
     private var expectsPIN = false
-    @MainActor func controlTextDidChange(_ notification: Notification) {
+    func controlTextDidChange(_ notification: Notification) {
         guard let field = notification.object as? NSSecureTextField, let button = sheet?.buttons.first else { return }
         let count = field.stringValue.utf8.count
         button.isEnabled = expectsPIN ? (currentAttempts == nil ? (4...63) : (6...8)).contains(count) : count > 0
@@ -98,12 +99,12 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
     private let target: String
     private weak var window: NSWindow?
     private var sheet: NSAlert?
-    @MainActor weak var touchPrompt: PIVTouchPrompt?
-    @MainActor private var pendingReply: Reply?
+    weak var touchPrompt: PIVTouchPrompt?
+    private var pendingReply: Reply?
     private(set) var cancelled = false
     private(set) var environment = [String: String]()
 
-    static var bundledHelper: String? {
+    nonisolated static var bundledHelper: String? {
         Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("GasttyAskpass").path
     }
 
@@ -135,7 +136,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         RunLoop.main.add(timeout, forMode: .modalPanel)
     }
 
-    @MainActor func close() {
+    func close() {
         processID = nil
         timeout?.invalidate()
         timeout = nil
@@ -157,17 +158,17 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         passwords = SavedPasswordSubmissions(accounts: [:])
     }
 
-    private static func isSSH(_ pid: pid_t) -> Bool {
+    nonisolated private static func isSSH(_ pid: pid_t) -> Bool {
         var bytes = [CChar](repeating: 0, count: 4096)
         guard proc_pidpath(pid, &bytes, UInt32(bytes.count)) > 0 else { return false }
         return isSSH(path: String(cString: bytes))
     }
 
-    static func isSSH(path: String) -> Bool {
+    nonisolated static func isSSH(path: String) -> Bool {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().lastPathComponent == "ssh"
     }
 
-    static func acceptsParent(of request: AskpassMessage) -> Bool {
+    nonisolated static func acceptsParent(of request: AskpassMessage) -> Bool {
         if request.authenticated { return true }
         switch request.classify(accounts: []) {
         case .input, .pin, .saved: return isSSH(request.parentPID)
@@ -175,7 +176,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         }
     }
 
-    private func receive(_ request: AskpassMessage) -> AskpassMessage? {
+    nonisolated private func receive(_ request: AskpassMessage) -> AskpassMessage? {
         guard Self.acceptsParent(of: request) else { return nil }
         let destination: Bool
         if let targetProcess {
@@ -195,15 +196,19 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         }
         let answer = Reply()
         Task { @MainActor in await self.present(request, destination: destination, answer: answer) }
-        guard answer.ready.wait(timeout: .now() + timeoutInterval + 1) == .success, !answer.refused else { return nil }
-        return AskpassMessage(id: request.id, text: answer.value ?? "", hint: "", cancelled: answer.value == nil)
+        return answer.wait(for: request, until: .now() + timeoutInterval + 1)
     }
 
-    private final class Reply {
-        let ready = DispatchSemaphore(value: 0)
-        private(set) var value: String?
-        private(set) var refused = false
+    private final class Reply: @unchecked Sendable {
+        private let ready = DispatchSemaphore(value: 0)
+        private var value: String?
+        private var refused = false
         @MainActor private var finished = false
+
+        func wait(for request: AskpassMessage, until deadline: DispatchTime) -> AskpassMessage? {
+            guard ready.wait(timeout: deadline) == .success, !refused else { return nil }
+            return AskpassMessage(id: request.id, text: value ?? "", hint: "", cancelled: value == nil)
+        }
 
         @MainActor func finish(_ value: String?, refused: Bool = false) {
             guard !finished else { return }
@@ -214,7 +219,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         }
     }
 
-    @MainActor static func parentWindow(owner: NSWindow?, key: NSWindow?, main: NSWindow?, ordered: [NSWindow]) -> NSWindow? {
+    static func parentWindow(owner: NSWindow?, key: NSWindow?, main: NSWindow?, ordered: [NSWindow]) -> NSWindow? {
         if let owner {
             if owner.isMiniaturized { owner.deminiaturize(nil) }
             owner.makeKeyAndOrderFront(nil)
@@ -223,7 +228,7 @@ final class AskpassSession: NSObject, NSTextFieldDelegate {
         return ([key, main].compactMap { $0 } + ordered).first { $0.isVisible && !$0.isSheet && $0.canBecomeKey }
     }
 
-    @MainActor private func present(_ request: AskpassMessage, destination: Bool, answer: Reply) async {
+    private func present(_ request: AskpassMessage, destination: Bool, answer: Reply) async {
         guard listener != nil, !cancelled else { answer.finish(nil); return }
         if targetProcess == nil {
             guard let root = processID?(), root > 1, AskpassSocket.descends(request.parentPID, from: root) else {

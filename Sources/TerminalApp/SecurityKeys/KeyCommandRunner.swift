@@ -1,13 +1,13 @@
 import Foundation
 
-struct KeyToolResult {
+struct KeyToolResult: Sendable {
     let status: Int32
     let output: String
     let error: String
 }
 
-struct KeyCommandRunner {
-    var onErrorLines: (@MainActor (String) -> Void)?
+struct KeyCommandRunner: Sendable {
+    var onErrorLines: (@MainActor @Sendable (String) -> Void)?
 
     func run(_ executable: String, _ args: [String], input: String = "", timeout: TimeInterval = 10,
              environment: [String: String] = [:], onStart: (@Sendable (Int32) -> Void)? = nil) async throws -> KeyToolResult {

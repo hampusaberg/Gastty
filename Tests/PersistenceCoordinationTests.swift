@@ -82,10 +82,11 @@ extension PersistenceSafetyTests {
     func testFirstLaunchRaceAdoptsWinnerAndConcurrentDeletionResumesOnce() throws {
         func launchPair() -> [UUID] {
             let ids = OSAllocatedUnfairLock(initialState: [UUID]())
-            DispatchQueue.concurrentPerform(iterations: 2) { _ in
-                let store = WorkspaceStore(directory: self.directory)
+            DispatchQueue.concurrentPerform(iterations: 2) { [directory] _ in
+                let store = WorkspaceStore(directory: directory)
                 XCTAssertNotNil(store.directory)
-                ids.withLock { $0.append(store.activeID) }
+                let id = store.activeID
+                ids.withLock { $0.append(id) }
             }
             return ids.withLock { $0 }
         }
@@ -303,9 +304,9 @@ extension PersistenceSafetyTests {
         let alias = directory.appendingPathComponent("alias")
         try fm.createSymbolicLink(at: alias, withDestinationURL: directory)
         let finished = expectation(description: "Nested lock completed")
-        DispatchQueue.global().async {
+        DispatchQueue.global().async { [directory] in
             do {
-                try StorageLock.withLock(in: self.directory) {
+                try StorageLock.withLock(in: directory) {
                     try StorageLock.withLock(in: alias) { finished.fulfill() }
                 }
             } catch {

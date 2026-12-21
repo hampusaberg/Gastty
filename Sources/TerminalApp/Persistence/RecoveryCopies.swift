@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-struct RecoveryCopies {
+struct RecoveryCopies: Sendable {
     static let compactionQueue = DispatchQueue(label: "Gastty.recovery.compaction", qos: .utility)
     static let entryLimit = 20
     static let byteLimit = 8 * 1024 * 1024
@@ -9,7 +9,7 @@ struct RecoveryCopies {
 
     let source: URL
     private var archive: URL { source.appendingPathExtension("recovery.plist") }
-    private let manager = FileManager.default
+    private var manager: FileManager { .default }
 
     private struct Copy: Equatable {
         let url: URL

@@ -66,7 +66,7 @@ struct Snippet: Codable, Equatable, Identifiable {
 }
 
 struct SnippetStore {
-    static let shared = PrivateStorage.supportDirectory().map { SnippetStore(url: $0.appendingPathComponent("snippets.json")) }
+    @MainActor static let shared = PrivateStorage.supportDirectory().map { SnippetStore(url: $0.appendingPathComponent("snippets.json")) }
 
     private let file: JSONFile
     var url: URL { file.url }

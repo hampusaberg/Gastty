@@ -7,8 +7,8 @@ extension PersistenceSafetyTests {
         let events = OSAllocatedUnfairLock(initialState: [Notification.Name]())
         let center = NotificationCenter.default
         let observers = [WorkspaceStore.willSwitch, WorkspaceStore.didChange, WorkspaceStore.didSwitch].map { name in
-            center.addObserver(forName: name, object: nil, queue: nil) { note in
-                guard note.object as? WorkspaceStore === store else { return }
+            center.addObserver(forName: name, object: nil, queue: nil) { [id = ObjectIdentifier(store)] note in
+                guard let source = note.object as? WorkspaceStore, ObjectIdentifier(source) == id else { return }
                 XCTAssertFalse(StorageLock.isHeld)
                 events.withLock { $0.append(name) }
             }
@@ -131,10 +131,10 @@ extension PersistenceSafetyTests {
         let file = try XCTUnwrap(local.stateFile)
         try file.save(PersistedAppState(windows: []))
         WorkspaceStore(directory: directory).remove(open.id)
-        let observer = NotificationCenter.default.addObserver(forName: WorkspaceStore.willSwitch, object: nil, queue: nil) { note in
+        let observer = NotificationCenter.default.addObserver(forName: WorkspaceStore.willSwitch, object: nil, queue: nil) { [directory] note in
             guard let store = note.object as? WorkspaceStore, store.activeID == open.id else { return }
             XCTAssertNil(store.stateFile)
-            XCTAssertEqual(WorkspaceStore(directory: self.directory).workspaces, [home])
+            XCTAssertEqual(WorkspaceStore(directory: directory).workspaces, [home])
         }
         defer { NotificationCenter.default.removeObserver(observer) }
         XCTAssertEqual(notifications(from: local) { local.remove(open.id) },
@@ -153,9 +153,10 @@ extension PersistenceSafetyTests {
         local.switchTo(open.id)
         let file = try XCTUnwrap(local.stateFile)
         try file.save(PersistedAppState(windows: []))
-        let observer = NotificationCenter.default.addObserver(forName: WorkspaceStore.willSwitch, object: nil, queue: nil) { note in
-            guard let store = note.object as? WorkspaceStore, store === local else { return }
-            let remote = WorkspaceStore(directory: self.directory)
+        let observer = NotificationCenter.default.addObserver(forName: WorkspaceStore.willSwitch, object: nil, queue: nil) {
+            [id = ObjectIdentifier(local), directory, url = file.url] note in
+            guard let store = note.object as? WorkspaceStore, ObjectIdentifier(store) == id else { return }
+            let remote = WorkspaceStore(directory: directory)
             XCTAssertEqual(remote.active, home)
             XCTAssertTrue(remote.workspaces.contains(open))
             remote.remove(open.id)
@@ -164,7 +165,7 @@ extension PersistenceSafetyTests {
             AppPersistence.saveOpenWindows(PersistedAppState(windows: [window])) { state in
                 _ = try? store.stateFile?.save(state)
             }
-            XCTAssertFalse(self.fm.fileExists(atPath: file.url.deletingLastPathComponent().path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
         }
         defer { NotificationCenter.default.removeObserver(observer) }
         local.remove(open.id)

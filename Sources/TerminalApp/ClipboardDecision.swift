@@ -37,7 +37,7 @@ final class ClipboardDecision {
         self.completion = completion
     }
 
-    deinit { completion?(false) }
+    isolated deinit { completion?(false) }
 
     func finish(allowed: Bool) {
         guard let completion else { return }
