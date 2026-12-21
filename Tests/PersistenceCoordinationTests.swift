@@ -43,6 +43,7 @@ extension PersistenceSafetyTests {
             for _ in 0..<3 { _ = SettingsStore(directory: directory) }
             XCTAssertEqual(Set(issues.suffix(3).compactMap { $0.backup?.path }).count, 1)
         }
+        RecoveryCopies.compactionQueue.sync {}
         let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         let backups = files.filter { $0.pathExtension == "corrupt" }
         XCTAssertEqual(backups.count, 5)
@@ -274,12 +275,15 @@ extension PersistenceSafetyTests {
         try inputs[0].write(to: settings)
         for _ in 0..<2 { _ = SettingsStore(directory: directory) }
         let archive = settings.appendingPathExtension("recovery.plist")
-        XCTAssertEqual(issues.compactMap(\.backup), [archive, archive])
+        RecoveryCopies.compactionQueue.sync {}
+        let latest = try XCTUnwrap(issues.first?.backup)
+        XCTAssertEqual(issues.compactMap(\.backup), [latest, latest])
+        XCTAssertEqual(try Data(contentsOf: latest), inputs[0])
         let old = try PropertyListDecoder().decode([String: Data].self, from: Data(contentsOf: archive))
-        XCTAssertEqual(Set(old.values), Set(inputs.prefix(2)))
+        XCTAssertEqual(Set(old.values), Set(inputs[1...2]))
         let copies = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "corrupt" }
         XCTAssertEqual(copies.count, 5)
-        XCTAssertEqual(try Set(copies.map { try Data(contentsOf: $0) }), Set(inputs.suffix(5)))
+        XCTAssertEqual(try Set(copies.map { try Data(contentsOf: $0) }), Set(inputs.suffix(4) + [inputs[0]]))
     }
 }
 

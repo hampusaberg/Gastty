@@ -5,8 +5,8 @@ enum StorageLock {
     private static let acquisition = DispatchQueue(label: "Gastty.credentials.acquire")
     private static let release = DispatchQueue(label: "Gastty.credentials.release")
 
-    static func withLock<T>(in directory: URL, _ body: () throws -> T) throws -> T {
-        let (fd, key) = try openLock(".gastty-lock", in: directory)
+    static func withLock<T>(in directory: URL, createDirectory: Bool = true, _ body: () throws -> T) throws -> T {
+        let (fd, key) = try openLock(".gastty-lock", in: directory, createDirectory: createDirectory)
         defer { close(fd) }
         let held = Thread.current.threadDictionary
         if held[key] != nil { return try body() }
@@ -46,11 +46,11 @@ enum StorageLock {
         return try result.get()
     }
 
-    private static func openLock(_ name: String, in directory: URL) throws -> (Int32, String) {
+    private static func openLock(_ name: String, in directory: URL, createDirectory: Bool = true) throws -> (Int32, String) {
         let path = directory.appendingPathComponent(name).path
         let flags = O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
         var fd = open(path, flags, 0o600)
-        if fd < 0, errno == ENOENT {
+        if fd < 0, errno == ENOENT, createDirectory {
             PrivateStorage.prepare(directory)
             fd = open(path, flags, 0o600)
         }

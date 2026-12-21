@@ -2,6 +2,11 @@ import CryptoKit
 import Foundation
 
 struct RecoveryCopies {
+    static let compactionQueue = DispatchQueue(label: "Gastty.recovery.compaction", qos: .utility)
+    static let entryLimit = 20
+    static let byteLimit = 8 * 1024 * 1024
+    private static let looseLimit = 5
+
     let source: URL
     private var archive: URL { source.appendingPathExtension("recovery.plist") }
     private let manager = FileManager.default
@@ -9,15 +14,7 @@ struct RecoveryCopies {
     private struct Copy {
         let url: URL
         let date: Date
-        let bytes: Data
-        let hash: String
-
-        init(url: URL, date: Date, bytes: Data) {
-            self.url = url
-            self.date = date
-            self.bytes = bytes
-            hash = RecoveryCopies.digest(bytes)
-        }
+        let size: Int
     }
 
     private static func digest(_ bytes: Data) -> String {
@@ -36,57 +33,91 @@ struct RecoveryCopies {
                   let attributes = try? manager.attributesOfItem(atPath: url.path),
                   attributes[.type] as? FileAttributeType == .typeRegular,
                   let date = attributes[.modificationDate] as? Date,
-                  let bytes = try? Data(contentsOf: url) else { return nil }
+                  let size = attributes[.size] as? Int else { return nil }
             let path = source.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent)
-            return Copy(url: path, date: date, bytes: bytes)
+            return Copy(url: path, date: date, size: size)
         }.sorted { $0.date > $1.date }
     }
 
-    func preserve(_ bytes: Data, suffix: String) throws -> URL {
-        let hash = Self.digest(bytes)
-        var existing = try copies()
+    func preserve(_ bytes: Data, suffix: String, lockedIn directory: URL) throws -> URL {
+        let existing = try copies()
         let result: URL
-        if let match = existing.first(where: { $0.hash == hash }) {
+        if let match = existing.first(where: { $0.size == bytes.count && (try? Data(contentsOf: $0.url)) == bytes }) {
             result = match.url
-        } else if manager.fileExists(atPath: archive.path), let saved = try? archived(), saved[hash] == bytes {
-            result = archive
+            if result != existing.first?.url {
+                try manager.setAttributes([.modificationDate: Date()], ofItemAtPath: result.path)
+            }
         } else {
             let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
             result = source.appendingPathExtension("\(stamp)-\(UUID().uuidString).\(suffix)").absoluteURL
             try PrivateStorage.write(bytes, to: result, ifAbsent: true)
-            existing.insert(Copy(url: result, date: Date(), bytes: bytes), at: 0)
         }
-        do {
-            try compact(existing)
-        } catch {
-            NSLog("Couldn’t compact backups for %@: %@", source.path, error.localizedDescription)
-        }
-        return manager.fileExists(atPath: result.path) ? result : archive
-    }
-
-    private func archived() throws -> [String: Data] {
-        try PropertyListDecoder().decode([String: Data].self, from: Data(contentsOf: archive))
-    }
-
-    private func compact(_ copies: [Copy]) throws {
-        var seen = Set<String>()
-        var older = [Copy]()
-        for copy in copies {
-            if !seen.insert(copy.hash).inserted {
-                try manager.removeItem(at: copy.url)
-            } else if seen.count > 5 {
-                older.append(copy)
+        if existing.count >= Self.looseLimit || manager.fileExists(atPath: archive.path) {
+            Self.compactionQueue.async {
+                do {
+                    try StorageLock.withLock(in: directory, createDirectory: false) {
+                        try compact()
+                    }
+                } catch {
+                    NSLog("Couldn’t compact backups for %@: %@", source.path, error.localizedDescription)
+                }
             }
         }
-        guard !older.isEmpty else { return }
-        var saved: [String: Data] = [:]
-        if manager.fileExists(atPath: archive.path) {
-            saved = try archived()
+        return result
+    }
+
+    private func archived() throws -> [String: Data]? {
+        guard manager.fileExists(atPath: archive.path) else { return [:] }
+        let bytes = try Data(contentsOf: archive)
+        if let saved = try? PropertyListDecoder().decode([String: Data].self, from: bytes),
+           saved.allSatisfy({ $0.key.suffix(64) == Self.digest($0.value) }) {
+            return saved
         }
-        for copy in older { saved[copy.hash] = copy.bytes }
+        let damaged = archive.appendingPathExtension("corrupt")
+        guard rename(archive.path, damaged.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return nil
+    }
+
+    private func compact() throws {
+        let loose = try copies()
+        var seen = Set<String>()
+        var obsolete: [URL] = []
+        var entries: [String: Data] = [:]
+        var remaining = Self.byteLimit
+        func append(_ bytes: Data, hash: String) {
+            guard entries.count < Self.entryLimit, bytes.count <= remaining else {
+                remaining = -1
+                return
+            }
+            entries[String(format: "%02d-", entries.count) + hash] = bytes
+            remaining -= bytes.count
+        }
+        for copy in loose {
+            let bytes = try Data(contentsOf: copy.url)
+            let hash = Self.digest(bytes)
+            if !seen.insert(hash).inserted {
+                obsolete.append(copy.url)
+            } else if seen.count > Self.looseLimit {
+                append(bytes, hash: hash)
+                obsolete.append(copy.url)
+            }
+        }
+        let saved = try archived()
+        if let saved {
+            for key in saved.keys.sorted() {
+                let hash = String(key.suffix(64))
+                if seen.insert(hash).inserted, let bytes = saved[key] { append(bytes, hash: hash) }
+            }
+        }
+        guard !obsolete.isEmpty || entries != saved else { return }
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        try PrivateStorage.write(encoder.encode(saved), to: archive)
-        for copy in older { try manager.removeItem(at: copy.url) }
+        var encoded = try encoder.encode(entries)
+        while encoded.count > Self.byteLimit, let oldest = entries.keys.max() {
+            entries[oldest] = nil
+            encoded = try encoder.encode(entries)
+        }
+        if entries != saved { try PrivateStorage.write(encoded, to: archive) }
+        for url in obsolete { try manager.removeItem(at: url) }
     }
 }

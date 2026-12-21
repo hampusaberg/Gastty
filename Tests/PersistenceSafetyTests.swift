@@ -18,6 +18,7 @@ final class PersistenceSafetyTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        RecoveryCopies.compactionQueue.sync {}
         StorageIssue.present = nil
         try fm.removeItem(at: directory)
     }

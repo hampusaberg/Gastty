@@ -182,7 +182,8 @@ final class JSONFile {
         if let bytes {
             do {
                 backup = try StorageLock.withLock(in: directory) {
-                    try RecoveryCopies(source: url).preserve(bytes, suffix: reason == .malformed ? "corrupt" : "bak")
+                    let suffix = reason == .malformed ? "corrupt" : "bak"
+                    return try RecoveryCopies(source: url).preserve(bytes, suffix: suffix, lockedIn: directory)
                 }
             } catch {
                 NSLog("Unable to copy %@: %@", url.path, error.localizedDescription)
