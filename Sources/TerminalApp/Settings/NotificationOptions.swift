@@ -4,6 +4,8 @@ import UserNotifications
 final class NotificationOptions: NSView {
     private let button = NSButton(title: "Enable Notifications…", target: nil, action: nil)
     private let status = NSTextField(labelWithString: "")
+    private var requestingAuthorization = false
+    private var refreshTask: Task<Void, Never>?
 
     init() {
         super.init(frame: .zero)
@@ -31,6 +33,7 @@ final class NotificationOptions: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        refreshTask?.cancel()
         NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         guard let window else { return }
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
@@ -39,8 +42,11 @@ final class NotificationOptions: NSView {
     }
 
     @objc private func refresh() {
-        Task {
+        guard !requestingAuthorization, window != nil else { return }
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
             let settings = await UNUserNotificationCenter.current().notificationSettings()
+            guard let self, !Task.isCancelled else { return }
             let permission = settings.authorizationStatus
             button.isEnabled = true
             if permission == .notDetermined {
@@ -56,12 +62,17 @@ final class NotificationOptions: NSView {
     }
 
     @objc private func enable() {
+        guard !requestingAuthorization else { return }
+        requestingAuthorization = true
+        refreshTask?.cancel()
         button.isEnabled = false
         Task {
             do {
                 _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+                requestingAuthorization = false
                 refresh()
             } catch {
+                requestingAuthorization = false
                 status.stringValue = error.localizedDescription
                 button.isEnabled = true
             }
