@@ -66,6 +66,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
         keyboard.view = keyboardContainer
         tabView.addTabViewItem(keyboard)
 
+        let notifications = NSTabViewItem(identifier: "notifications")
+        notifications.label = "Notifications"
+        notifications.view = NotificationOptions()
+        tabView.addTabViewItem(notifications)
+
         content.addSubview(tabView)
         NSLayoutConstraint.activate([
             tabView.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),

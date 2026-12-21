@@ -130,6 +130,18 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    func offerUpdate(to version: String, target: AnyObject, action: Selector) {
+        guard let content = window?.contentView, !flow.finished else { return }
+        let button = NSButton(title: "Update to \(version)…", target: target, action: action)
+        button.bezelStyle = .inline
+        button.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            button.centerYAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+        ])
+    }
+
     private func layoutChrome() {
         guard let content = window?.contentView else { return }
         for background in [material, backdrop] {
