@@ -291,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func flushPendingConflictsIfPossible() {
         guard !pendingConflictDiagnostics.isEmpty,
               !didShowConflictDiagnostic,
-              let window = controllers.last?.window else {
+              let window = (NSApp.keyWindow?.windowController as? TerminalWindowController)?.window ?? controllers.last?.window else {
             return
         }
         let conflicts = pendingConflictDiagnostics
