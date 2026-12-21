@@ -15,6 +15,27 @@ struct WorkspaceConnectionsFile: Codable {
     var version = 3
     var folders: [ConnectionFolder]
     var refs: [WorkspaceConnectionRef]
+
+    mutating func normalizeFolders() {
+        let indices = Dictionary(folders.indices.map { (folders[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        var checked = Set<UUID>()
+        for folder in folders where !checked.contains(folder.id) {
+            var path = Set<UUID>()
+            var current = folder
+            while !checked.contains(current.id), let parent = current.parentID {
+                path.insert(current.id)
+                guard let next = indices[parent], !path.contains(parent) else {
+                    if let index = indices[current.id] { folders[index].parentID = nil }
+                    break
+                }
+                current = folders[next]
+            }
+            checked.formUnion(path)
+        }
+        for index in refs.indices {
+            if let id = refs[index].folderID, indices[id] == nil { refs[index].folderID = nil }
+        }
+    }
 }
 
 struct LegacyConnections: Decodable {

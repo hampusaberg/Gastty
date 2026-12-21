@@ -404,10 +404,11 @@ final class ConnectionStore {
         globalFile = global
         allConnections = (try? global.read(decode: GlobalConnectionsFile.decode))?.connections ?? []
         var known = Set(allConnections.map(\.id))
+        workspaceFiles = WorkspaceStore.workspaceFiles("connections.json", ids: workspaceIDs, directory: directory, keepBackup: true)
         for id in workspaceIDs {
             foldersByWorkspace[id] = []
             refsByWorkspace[id] = []
-            guard let file = workspaceFile(id),
+            guard let file = workspaceFiles[id],
                   let loaded = try? file.read(version: 3, decode: WorkspaceConnections.decode) else { continue }
             let workspace: WorkspaceConnectionsFile
             switch loaded {
@@ -485,8 +486,11 @@ final class ConnectionStore {
         let saved = write(payload, to: file) { previous, current in
             let old = try previous.map(WorkspaceConnections.decode)?.layout
             let disk = try WorkspaceConnections.decode(current).layout
-            return WorkspaceConnectionsFile(folders: payload.folders.merging(disk.folders, since: old?.folders ?? [], by: \.id),
-                                            refs: payload.refs.merging(disk.refs, since: old?.refs ?? [], by: \.connectionID))
+            var merged = WorkspaceConnectionsFile(
+                folders: payload.folders.merging(disk.folders, since: old?.folders ?? [], by: \.id),
+                refs: payload.refs.merging(disk.refs, since: old?.refs ?? [], by: \.connectionID))
+            merged.normalizeFolders()
+            return merged
         }
         guard let saved else { return false }
         foldersByWorkspace[id] = saved.folders
@@ -501,7 +505,7 @@ final class ConnectionStore {
     private func workspaceFile(_ id: UUID) -> JSONFile? {
         if let file = workspaceFiles[id] { return file }
         guard let directory else { return nil }
-        let file = WorkspaceStore.workspaceFile("connections.json", id: id, directory: directory, keepBackup: true)
+        let file = WorkspaceStore.workspaceFiles("connections.json", ids: [id], directory: directory, keepBackup: true)[id]
         workspaceFiles[id] = file
         return file
     }
