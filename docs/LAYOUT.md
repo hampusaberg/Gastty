@@ -35,6 +35,14 @@ An inline rename commits when you switch layouts or collapse the sidebar. Press 
 
 The terminal has no header in normal use. A narrow strip appears for zoom, a read-only or disconnected selected pane, or broadcast input in the active tab. Select a disconnected split to see the exit code when available, **Reconnect** (⌘R) and **Close**. The transcript remains available for selection and copying. Broadcast has one **Stop Broadcasting** button above the terminal. The red border still identifies every receiving pane and the progress bar sits inside it. See [SSH panes](SSH.md).
 
+## Your data
+
+Gastty keeps your workspace list in `workspaces.json`, with layouts and connection folders under `workspaces/<ID>/`. The top-level `connections.json` holds saved hosts and forwards. Gastty keeps the previous version of these connection files and the workspace list beside each file with a `.bak` suffix.
+
+If a file is damaged, unreadable or from a newer release, **Gastty Data Recovery** lists it. Gastty leaves the file in place. Whenever possible it saves an additional timestamped copy ending in `.corrupt` or `.bak`. That copy preserves the problem file and may have the same damage. If the workspace list is unavailable, workspaces can be temporary. Changes to affected data may disappear when you quit.
+
+Choose **Reveal in Finder**, save any work you need and quit Gastty. Keep copies of the original and its backups. Correct access permissions, open the file with a compatible Gastty release, or copy a known-good backup into place under the original filename. Reopen Gastty and check the affected settings, workspace or connections. An interrupted workspace import or deletion resumes on launch.
+
 ## Onboarding integration
 
 Use `AppSettings.tabLayout` (`LayoutPreference.top` or `.sidebar`) and `AppSettings.sidebarRowDensity` (`SidebarRowDensity.rich` or `.minimal`). Older files and unknown values fall back independently to top and rich. Preview on the main actor using the existing window controller.
