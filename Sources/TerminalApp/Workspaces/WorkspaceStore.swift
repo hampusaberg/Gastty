@@ -29,7 +29,7 @@ final class WorkspaceStore {
     private var states: [UUID: JSONFile] = [:]
 
     var stateFile: JSONFile? {
-        guard let directory else { return nil }
+        guard activeID != removingID, let directory else { return nil }
         if let file = states[activeID] { return file }
         let files = try? Self.workspaceFiles("state.json", ids: [activeID], directory: directory, restore: restoreOpenWorkspace)
         let file = files?[activeID]

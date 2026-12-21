@@ -146,6 +146,33 @@ extension PersistenceSafetyTests {
         XCTAssertTrue(issues.isEmpty)
     }
 
+    func testRemoteDeletionDuringLocalRemovalSkipsWindowSave() throws {
+        let local = WorkspaceStore(directory: directory)
+        let home = local.active
+        let open = local.add(name: "Work", iconSymbol: "star")
+        local.switchTo(open.id)
+        let file = try XCTUnwrap(local.stateFile)
+        try file.save(PersistedAppState(windows: []))
+        let observer = NotificationCenter.default.addObserver(forName: WorkspaceStore.willSwitch, object: nil, queue: nil) { note in
+            guard let store = note.object as? WorkspaceStore, store === local else { return }
+            let remote = WorkspaceStore(directory: self.directory)
+            XCTAssertEqual(remote.active, home)
+            XCTAssertTrue(remote.workspaces.contains(open))
+            remote.remove(open.id)
+            XCTAssertNil(store.stateFile)
+            let window = PersistedWindowState(sessions: [], activeSessionIndex: 0)
+            AppPersistence.saveOpenWindows(PersistedAppState(windows: [window])) { state in
+                _ = try? store.stateFile?.save(state)
+            }
+            XCTAssertFalse(self.fm.fileExists(atPath: file.url.deletingLastPathComponent().path))
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        local.remove(open.id)
+        XCTAssertEqual(local.active, home)
+        XCTAssertEqual(WorkspaceStore(directory: directory).workspaces, [home])
+        XCTAssertTrue(issues.isEmpty)
+    }
+
     func testMergedActiveDeletionKeepsOpenWorkspaceAndFutureSaves() throws {
         let local = WorkspaceStore(directory: directory)
         let survivor = local.activeID
