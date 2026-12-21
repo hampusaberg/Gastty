@@ -393,7 +393,7 @@ struct Smoke {
             restoreTerminalFocus()
             precondition(delegate.palette == nil && delegate.quickTerminal == nil)
             let command = menu.first { $0.title == "Command Palette…" }!
-            precondition(command.keyEquivalent == "p" && command.keyEquivalentModifierMask.contains([.command, .shift]))
+            precondition(command.keyEquivalent == "P" && command.keyEquivalentModifierMask.contains([.command, .shift]))
             let initialItems = PaletteSources.items(for: host, windows: [wc])
             precondition(!initialItems.contains { $0.id == "command:commandPalette" })
             precondition(initialItems.contains { $0.id == "command:toggleTabLayout" && $0.shortcut == "⌥⌘S" })

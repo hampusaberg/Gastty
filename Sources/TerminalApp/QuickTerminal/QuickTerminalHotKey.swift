@@ -48,7 +48,7 @@ final class QuickTerminalHotKey {
             return
         }
         let binding = ShortcutRegistry.shared.binding(for: "quickTerminal")
-        let conflict = ShortcutRegistry.shared.conflict(for: binding, excluding: "quickTerminal")
+        let conflict = ShortcutRegistry.shared.conflictTitle(for: binding, excluding: "quickTerminal", menu: NSApp.mainMenu)
         guard binding != current || conflict != nil else { return }
         unregister()
         guard binding.isBound, let code = binding.keyCode,
@@ -57,7 +57,7 @@ final class QuickTerminalHotKey {
             return
         }
         if let conflict {
-            notice = "Shortcut also assigned to \(conflict.menuTitle). Choose another."
+            notice = "Shortcut also assigned to \(conflict). Choose another."
             return
         }
         guard installHandler() else {

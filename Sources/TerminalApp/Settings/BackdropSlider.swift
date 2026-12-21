@@ -43,3 +43,23 @@ final class BackdropSlider: NSSlider {
         dragEnded?()
     }
 }
+
+final class BackdropEdits {
+    private(set) var pending: (opacity: Double, blur: Int)?
+
+    func stage(opacity: Double, blur: Int) -> Bool {
+        let value = (AppSettings.snappedOpacity(opacity), AppSettings.clampedBlurRadius(blur))
+        if let pending, pending == value { return false }
+        pending = value
+        return true
+    }
+
+    func flush(to store: SettingsStore) {
+        guard let pending else { return }
+        self.pending = nil
+        store.update {
+            $0.windowOpacity = pending.opacity
+            $0.backgroundBlurRadius = pending.blur
+        }
+    }
+}

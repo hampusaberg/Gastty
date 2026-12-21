@@ -17,6 +17,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
     private let agentIcons = NSButton(checkboxWithTitle: "Show coding agent icons in tabs", target: nil, action: nil)
     private let layoutSegments = NSSegmentedControl(labels: ["Top", "Sidebar"], trackingMode: .selectOne, target: nil, action: nil)
     private let densitySegments = NSSegmentedControl(labels: ["Rich", "Minimal"], trackingMode: .selectOne, target: nil, action: nil)
+    private let backdropEdits = BackdropEdits()
     private let opacitySlider = BackdropSlider.opacity()
     private let opacityLabel = NSTextField(labelWithString: "100%")
     private let blurSlider = BackdropSlider.blur()
@@ -65,6 +66,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
         ])
         keyboard.view = keyboardContainer
         tabView.addTabViewItem(keyboard)
+
+        let notifications = NSTabViewItem(identifier: "notifications")
+        notifications.label = "Notifications"
+        notifications.view = NotificationOptions()
+        tabView.addTabViewItem(notifications)
 
         content.addSubview(tabView)
         NSLayoutConstraint.activate([
@@ -155,7 +161,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
 
         for (title, slider, label) in [("Opacity", opacitySlider, opacityLabel), ("Blur", blurSlider, blurLabel)] {
             slider.configure(target: self, action: #selector(backdropChanged(_:)))
-            slider.dragEnded = { [weak self] in self?.commitBackdrop() }
+            slider.dragEnded = { [weak self] in self?.flushBackdrop() }
             slider.widthAnchor.constraint(equalToConstant: 280).isActive = true
             label.identifier = NSUserInterfaceItemIdentifier(title.lowercased() + "Value")
             label.alignment = .right
@@ -187,8 +193,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
         layoutSegments.selectedSegment = settings.tabLayout == .sidebar ? 1 : 0
         densitySegments.selectedSegment = settings.sidebarRowDensity == .minimal ? 1 : 0
         fontPreview.render(settings)
-        opacitySlider.doubleValue = settings.windowOpacity
-        blurSlider.integerValue = settings.backgroundBlurRadius
+        opacitySlider.doubleValue = backdropEdits.pending?.opacity ?? settings.windowOpacity
+        blurSlider.integerValue = backdropEdits.pending?.blur ?? settings.backgroundBlurRadius
         updateBackdropLabels()
     }
 
@@ -318,24 +324,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSMe
             opacitySlider.doubleValue = AppSettings.opacity(opacity, enablingBlur: blurSlider.integerValue > 0)
         }
         updateBackdropLabels()
+        let changed = backdropEdits.stage(opacity: opacitySlider.doubleValue, blur: blurSlider.integerValue)
         guard sender.trackingDrag else {
-            commitBackdrop()
+            flushBackdrop()
             return
         }
-        let opacity = AppSettings.snappedOpacity(opacitySlider.doubleValue)
-        if opacity != SettingsStore.shared.settings.windowOpacity {
+        guard changed, let draft = backdropEdits.pending else { return }
+        let terminals = NSApp.windows.compactMap { $0.windowController as? TerminalWindowController }.filter(\.visibleForPreview)
+        if draft.opacity != SettingsStore.shared.settings.windowOpacity && terminals.contains(where: {
+            $0.backdrop(opacity: draft.opacity, blurRadius: draft.blur).translucent
+        }) {
             GhosttyRuntime.shared.beginOpacityPreview()
         }
-        for window in NSApp.windows {
-            (window.windowController as? TerminalWindowController)?.previewBackdrop(opacity: opacity, blurRadius: blurSlider.integerValue)
+        for terminal in terminals {
+            terminal.previewBackdrop(opacity: draft.opacity, blurRadius: draft.blur)
         }
     }
 
-    private func commitBackdrop() {
-        SettingsStore.shared.update {
-            $0.windowOpacity = opacitySlider.doubleValue
-            $0.backgroundBlurRadius = blurSlider.integerValue
-        }
+    func flushBackdrop() {
+        guard backdropEdits.pending != nil else { return }
+        backdropEdits.flush(to: .shared)
         if GhosttyRuntime.shared.previewingOpacity {
             GhosttyRuntime.shared.cancelOpacityPreview()
             for window in NSApp.windows {

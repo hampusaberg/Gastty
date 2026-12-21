@@ -46,8 +46,51 @@ struct ShortcutBinding: Codable, Hashable {
     static let unbound = ShortcutBinding(key: "", mods: [])
 
     static func key(for event: NSEvent) -> String? {
-        if event.modifierFlags.contains(.shift), event.characters(byApplyingModifiers: []) == "," { return "," }
+        let flags = event.modifierFlags
+        let useCommand = flags.contains(.command) && flags.isDisjoint(with: [.control, .option])
+        if flags.contains(.shift), let base = event.characters(byApplyingModifiers: useCommand ? .command : []),
+           isPrintableSymbol(base) {
+            return base
+        }
+        if flags.contains(.command), let text = event.characters(byApplyingModifiers: .command),
+           text.first?.isLetter == true || (!flags.contains(.shift) && isPrintableSymbol(text)) {
+            return text.lowercased()
+        }
         return event.charactersIgnoringModifiers?.lowercased()
+    }
+
+    private static func isPrintableSymbol(_ key: String) -> Bool {
+        guard key.count == 1, let character = key.first else { return false }
+        return character.isPunctuation || character.isSymbol || character.isNumber
+    }
+
+    private var needsShiftTranslation: Bool {
+        mods.contains(.shift) && (keyCode != nil || Self.isPrintableSymbol(key))
+    }
+
+    private func shiftedKey(from base: String, in layout: ShortcutLayout?) -> String? {
+        guard needsShiftTranslation else { return nil }
+        return layout?.shiftedSymbol(for: base, keyCode: keyCode, command: mods.contains(.command))
+    }
+
+    @MainActor func apply(to item: NSMenuItem) {
+        apply(to: item, in: keyCode != nil || needsShiftTranslation ? .current : nil)
+    }
+
+    @MainActor func apply(to item: NSMenuItem, in layout: ShortcutLayout?) {
+        let equivalent = keyCode == nil ? shiftedKey(from: key, in: layout) ?? key
+            : resolvedKey(in: layout, command: mods.contains(.command))
+        item.keyEquivalent = mods.contains(.shift) ? equivalent.uppercased() : equivalent
+        item.keyEquivalentModifierMask = mods.eventFlags
+        if equivalent != key { item.allowsAutomaticKeyEquivalentLocalization = false }
+    }
+
+    func conflictKey(in layout: ShortcutLayout?) -> ShortcutBinding {
+        let base = resolvedKey(in: layout, command: mods.contains(.command))
+        let symbol = shiftedKey(from: base, in: layout) ?? base
+        var flags = mods
+        if symbol != base, Self.isPrintableSymbol(symbol) { flags.remove(.shift) }
+        return ShortcutBinding(key: symbol.lowercased(), mods: flags)
     }
 
     var isBound: Bool { !key.isEmpty }
@@ -63,25 +106,21 @@ struct ShortcutBinding: Codable, Hashable {
         .select: "Select", .execute: "Execute", .undo: "Undo", .redo: "Redo", .find: "Find", .help: "Help", .modeSwitch: "Mode Switch",
     ]
 
-    func resolvedKey(in layout: ShortcutLayout?) -> String {
-        keyCode.flatMap { layout?.symbol(for: $0) } ?? key
+    func resolvedKey(in layout: ShortcutLayout?, command: Bool = false) -> String {
+        keyCode.flatMap { layout?.symbol(for: $0, command: command) } ?? key
     }
 
     func matches(_ other: ShortcutBinding) -> Bool {
         self == other || keyCode != nil && keyCode == other.keyCode && mods == other.mods
     }
 
-    var currentKey: String {
-        keyCode == nil ? key : resolvedKey(in: .current)
-    }
-
-    var displayString: String {
+    @MainActor var displayString: String {
         displayString(in: keyCode == nil ? nil : .current)
     }
 
     func displayString(in layout: ShortcutLayout?) -> String {
         guard isBound else { return "—" }
-        let key = resolvedKey(in: layout)
+        let key = resolvedKey(in: layout, command: mods.contains(.command))
         if key == " " { return mods.displayString + "Space" }
         guard key.unicodeScalars.count == 1, let scalar = key.unicodeScalars.first else {
             return mods.displayString + key.uppercased()
@@ -200,13 +239,36 @@ final class ShortcutRegistry {
         return entry(for: id)?.default ?? .unbound
     }
 
-    func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout? = .current) -> ShortcutEntry? {
+    @MainActor func conflict(for candidate: ShortcutBinding, excluding id: String) -> ShortcutEntry? {
+        conflict(for: candidate, excluding: id, in: .current)
+    }
+
+    func conflict(for candidate: ShortcutBinding, excluding id: String, in layout: ShortcutLayout?) -> ShortcutEntry? {
         guard candidate.isBound else { return nil }
-        let key = candidate.resolvedKey(in: layout).lowercased()
+        let key = candidate.conflictKey(in: layout)
         return entries.first {
             let other = binding(for: $0.id)
-            return $0.id != id && other.mods == candidate.mods && other.resolvedKey(in: layout).lowercased() == key
+            return $0.id != id && other.isBound && other.conflictKey(in: layout) == key
         }
+    }
+
+    @MainActor func conflictTitle(for candidate: ShortcutBinding, excluding id: String, menu: NSMenu?) -> String? {
+        conflictTitle(for: candidate, excluding: id, menu: menu, in: .current)
+    }
+
+    @MainActor func conflictTitle(for candidate: ShortcutBinding, excluding id: String,
+                                  menu: NSMenu?, in layout: ShortcutLayout?) -> String? {
+        guard candidate.isBound else { return nil }
+        if let entry = conflict(for: candidate, excluding: id, in: layout) { return entry.menuTitle }
+        let key = candidate.conflictKey(in: layout)
+        for root in menu?.items ?? [] {
+            for item in root.submenu?.items ?? [] where !item.keyEquivalent.isEmpty {
+                if let identifier = item.identifier, entry(for: identifier.rawValue) != nil { continue }
+                let fixed = ShortcutBinding(key: item.keyEquivalent, mods: ShortcutModifiers(eventFlags: item.keyEquivalentModifierMask))
+                if fixed.conflictKey(in: layout) == key { return item.title }
+            }
+        }
+        return nil
     }
 
     func isOverridden(_ id: String) -> Bool {
