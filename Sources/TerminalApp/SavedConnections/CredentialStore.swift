@@ -9,12 +9,13 @@ struct SavedCredential: Identifiable, Codable, Hashable {
     var identityFile: String?
 }
 
-struct CredentialKeychain {
+struct CredentialKeychain: Sendable {
+    private static let queue = DispatchQueue(label: "Gastty credential Keychain", qos: .utility)
     typealias Item = [CFString: Any]
-    let copy: (Item) -> (OSStatus, AnyObject?)
-    let update: (Item, Item) -> OSStatus
-    let add: (Item) -> OSStatus
-    let delete: (Item) -> OSStatus
+    let copy: @Sendable (Item) -> (OSStatus, AnyObject?)
+    let update: @Sendable (Item, Item) -> OSStatus
+    let add: @Sendable (Item) -> OSStatus
+    let delete: @Sendable (Item) -> OSStatus
 
     static let system = CredentialKeychain(copy: { query in
         var result: AnyObject?
@@ -33,48 +34,72 @@ struct CredentialKeychain {
         }
     }
 
-    func write(_ password: String, for id: UUID) async throws {
-        let query = CredentialStore.passwordItem(id)
-        var status: OSStatus
-        if password.isEmpty {
-            status = delete(query)
-            if status == errSecItemNotFound { return }
-        } else {
-            let attributes = CredentialStore.passwordAttributes(password)
-            status = update(query, attributes)
-            if status == errSecItemNotFound {
-                status = add(query.merging(attributes) { _, value in value })
+    private func perform<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            Self.queue.async {
+                continuation.resume(with: Result { try operation() })
             }
         }
-        guard status == errSecSuccess else { throw Failure(status: status) }
+    }
+
+    func write(_ password: String, for id: UUID) async throws {
+        try await perform { [self] in
+            let query = CredentialStore.passwordItem(id)
+            var status: OSStatus
+            if password.isEmpty {
+                status = delete(query)
+                if status == errSecItemNotFound { return }
+            } else {
+                var attributes = CredentialStore.passwordAttributes(password)
+                defer {
+                    if var data = attributes.removeValue(forKey: kSecValueData) as? Data { data.wipeSecret() }
+                }
+                status = update(query, attributes)
+                if status == errSecItemNotFound {
+                    status = add(query.merging(attributes) { _, value in value })
+                }
+            }
+            guard status == errSecSuccess else { throw Failure(status: status) }
+        }
     }
 
     func passwordIDs() async throws -> Set<UUID> {
-        let (status, value) = copy(CredentialStore.presenceQuery())
-        if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess else { throw Failure(status: status) }
-        guard let rows = value as? [Item] else { throw Failure(status: errSecDecode) }
-        let prefix = "credential:"
-        return Set(rows.compactMap { row in
-            guard let account = row[kSecAttrAccount] as? String, account.hasPrefix(prefix) else { return nil }
-            return UUID(uuidString: String(account.dropFirst(prefix.count)))
-        })
+        try await perform { [self] in
+            let (status, value) = copy(CredentialStore.presenceQuery())
+            if status == errSecItemNotFound { return [] }
+            guard status == errSecSuccess else { throw Failure(status: status) }
+            guard let rows = value as? [Item] else { throw Failure(status: errSecDecode) }
+            let prefix = "credential:"
+            return Set(rows.compactMap { row in
+                guard let account = row[kSecAttrAccount] as? String, account.hasPrefix(prefix) else { return nil }
+                return UUID(uuidString: String(account.dropFirst(prefix.count)))
+            })
+        }
     }
 
     func hasPassword(for id: UUID) async -> Bool {
-        copy(CredentialStore.presenceQuery(for: id)).0 == errSecSuccess
+        (try? await perform { [self] in
+            copy(CredentialStore.presenceQuery(for: id)).0 == errSecSuccess
+        }) ?? false
     }
 
     func password(for id: UUID) async throws -> String {
+        try await perform { [self] in
+            var data = try passwordData(for: id)
+            defer { data.wipeSecret() }
+            guard let password = String(data: data, encoding: .utf8) else { throw Failure(status: errSecDecode) }
+            return password
+        }
+    }
+
+    private func passwordData(for id: UUID) throws -> Data {
         var query = CredentialStore.passwordItem(id)
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
         let (status, value) = copy(query)
         guard status == errSecSuccess else { throw Failure(status: status) }
-        guard let data = value as? Data, let password = String(data: data, encoding: .utf8) else {
-            throw Failure(status: errSecDecode)
-        }
-        return password
+        guard let data = value as? Data else { throw Failure(status: errSecDecode) }
+        return data
     }
 }
 

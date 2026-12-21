@@ -369,7 +369,8 @@ extension CredentialStoreTests {
 extension CredentialStoreTests {
     @MainActor func testPromptOwnerCanReleaseSessionAndCloseClearsProcessLookup() throws {
         var session = AskpassSession(target: "fixture", accounts: [:], helper: "/usr/bin/true")
-        weak var observed = session
+        weak var observed: AskpassSession?
+        observed = session
         let path = try XCTUnwrap(session?.environment["GASTTY_PROMPT_PORT"])
         session = nil
         XCTAssertNil(observed)
@@ -379,5 +380,33 @@ extension CredentialStoreTests {
         closed.processID = { getpid() }
         closed.close()
         XCTAssertNil(closed.processID)
+    }
+}
+
+extension CredentialStoreTests {
+    @MainActor func testPasswordLookupsLeaveTheCooperativePool() async throws {
+        let id = UUID()
+        let secret = UUID().uuidString + " 雪"
+        let keychain = CredentialKeychain(copy: { query in
+            XCTAssertFalse(Thread.isMainThread)
+            withUnsafeCurrentTask { XCTAssertNil($0) }
+            XCTAssertEqual(query[kSecAttrAccount] as? String, "credential:\(id)")
+            if query[kSecReturnData] as? Bool == true { return (errSecSuccess, Data(secret.utf8) as NSData) }
+            XCTAssertEqual(query[kSecReturnAttributes] as? Bool, true)
+            return (errSecSuccess, nil)
+        }, update: { _, _ in XCTFail(); return errSecParam }, add: { _ in XCTFail(); return errSecParam },
+           delete: { _ in XCTFail(); return errSecParam })
+        let present = await keychain.hasPassword(for: id)
+        XCTAssertTrue(present)
+        let password = try await keychain.password(for: id)
+        XCTAssertEqual(password, secret)
+    }
+
+    func testWipeSecretClearsShortAndLongBuffers() {
+        for size in [0, 7, 8192] {
+            var bytes = Data(repeating: 1, count: size)
+            bytes.wipeSecret()
+            XCTAssertEqual(bytes, Data(repeating: 0, count: size))
+        }
     }
 }
