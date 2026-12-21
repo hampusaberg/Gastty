@@ -387,7 +387,7 @@ extension ConnectionStoreTests {
         try Data("invalid".utf8).write(to: file)
         try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         let store = load()
-        XCTAssertEqual(try mode(file), 0o600)
+        XCTAssertEqual(try mode(file), 0o644)
         store.addFolder(name: "New")
         store.add(SavedConnection(name: "New", host: "example.test", user: "alex"))
         XCTAssertEqual(try mode(global), 0o600)
@@ -397,7 +397,9 @@ extension ConnectionStoreTests {
         }
         let items = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         XCTAssertEqual(items.count, 2)
-        for url in items { XCTAssertEqual(try mode(url), 0o600) }
+        XCTAssertEqual(try mode(file), 0o644)
+        let backup = try XCTUnwrap(items.first { $0.pathExtension == "corrupt" })
+        XCTAssertEqual(try mode(backup), 0o600)
     }
 }
 

@@ -72,3 +72,21 @@ extension PersistenceSafetyTests {
         XCTAssertFalse(fm.fileExists(atPath: directory.appendingPathComponent("workspaces").path))
     }
 }
+
+extension PersistenceSafetyTests {
+    func testSameSnippetEditsKeepOtherWritersVersionInBackup() throws {
+        let url = directory.appendingPathComponent("snippets.json")
+        let first = SnippetStore(url: url)
+        let second = SnippetStore(url: url)
+        var item = Snippet(name: "Where", command: "pwd")
+        try first.update(item.id, with: item)
+        var competing = try XCTUnwrap(second.load().first)
+        item.command = "ls"
+        try first.update(item.id, with: item)
+        competing.command = "date"
+        try second.update(competing.id, with: competing)
+        XCTAssertEqual(try first.load(), [competing])
+        let data = try Data(contentsOf: url.appendingPathExtension("bak"))
+        XCTAssertEqual(try JSONDecoder().decode([Snippet].self, from: data), [item])
+    }
+}

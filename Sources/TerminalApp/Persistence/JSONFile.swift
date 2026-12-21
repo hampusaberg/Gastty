@@ -115,7 +115,6 @@ final class JSONFile {
         } catch is UnsupportedSchema {
             throw protect(.newer, bytes: bytes)
         } catch {
-            PrivateStorage.restrict(url)
             throw protect(.malformed, bytes: bytes)
         }
     }

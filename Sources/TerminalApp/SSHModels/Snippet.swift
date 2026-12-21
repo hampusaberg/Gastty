@@ -72,7 +72,7 @@ struct SnippetStore {
     var url: URL { file.url }
 
     init(url: URL) {
-        file = JSONFile(url)
+        file = JSONFile(url, keepBackup: true)
     }
 
     func load() throws -> [Snippet] {

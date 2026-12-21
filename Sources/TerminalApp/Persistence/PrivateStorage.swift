@@ -146,6 +146,7 @@ enum PrivateStorage {
             } else {
                 guard errno == ENOTSUP || errno == EOPNOTSUPP else { throw lastError() }
                 guard link(path, url.path) == 0 else { throw lastError() }
+                renamed = unlink(path) == 0
             }
         } else {
             guard rename(path, url.path) == 0 else { throw lastError() }

@@ -20,7 +20,7 @@ final class RecoveryNotice: NSObject {
         let dismiss = NSButton(title: "Dismiss", target: panel, action: #selector(NSWindow.performClose(_:)))
         reveal.keyEquivalent = "\r"
         dismiss.keyEquivalent = "\u{1b}"
-        let buttons = NSStackView(views: [reveal, dismiss])
+        let buttons = NSStackView(views: [dismiss, reveal])
         let content = NSStackView(views: [scroll, buttons])
         content.orientation = .vertical
         content.alignment = .trailing
