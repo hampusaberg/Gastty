@@ -107,7 +107,12 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         let store = CredentialStore.shared
         credentials = store.credentials
         table.reloadData()
-        guard !credentials.isEmpty else { passwordIDs = []; return }
+        guard !credentials.isEmpty else {
+            passwordIDs = []
+            metadataError = nil
+            refreshTask = nil
+            return
+        }
         refreshTask = Task { [weak self] in
             do {
                 let present = try await store.keychain.passwordIDs()
@@ -116,6 +121,7 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
                 self.passwordIDs = present
             } catch {
                 guard !Task.isCancelled else { return }
+                self?.passwordIDs = []
                 self?.metadataError = error
             }
             self?.table.reloadData()
@@ -141,7 +147,8 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
         Task {
             await refreshTask?.value
             guard w.isVisible, !removing, w.attachedSheet == nil, credentials.contains(existing) else { return }
-            CredentialEditor.present(over: w, editing: existing, hasPassword: passwordIDs.contains(existing.id)) { credential, password in
+            let canClear = metadataError != nil || passwordIDs.contains(existing.id)
+            CredentialEditor.present(over: w, editing: existing, hasPassword: canClear) { credential, password in
                 try await CredentialStore.shared.update(credential, password: password)
             }
         }
@@ -149,31 +156,30 @@ final class CredentialsWindowController: NSWindowController, NSWindowDelegate,
 
     @objc private func removeSelected(_ sender: Any?) {
         let row = table.selectedRow
-        guard !removing, row >= 0, row < credentials.count else { return }
+        guard !removing, row >= 0, row < credentials.count, let window, window.attachedSheet == nil else { return }
         let cred = credentials[row]
         let alert = NSAlert()
         alert.messageText = "Remove credential \"\(cred.name.isEmpty ? "Unnamed" : cred.name)\"?"
         alert.informativeText = "Connections using this credential will fall back to their own user and identity file settings."
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn {
-            removing = true
-            let buttons = [addButton, editButton, removeButton]
-            buttons.forEach { $0.isEnabled = false }
-            Task {
-                defer {
-                    removing = false
-                    buttons.forEach { $0.isEnabled = true }
-                    refresh()
-                }
-                do {
-                    try await CredentialStore.shared.remove(cred)
-                } catch {
-                    if let window, window.isVisible {
-                        _ = await NSAlert(error: error).beginSheetModal(for: window)
-                    } else {
-                        NSAlert(error: error).runModal()
-                    }
+        removing = true
+        let buttons = [addButton, editButton, removeButton]
+        buttons.forEach { $0.isEnabled = false }
+        Task {
+            defer {
+                removing = false
+                buttons.forEach { $0.isEnabled = true }
+                refresh()
+            }
+            guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return }
+            do {
+                try await CredentialStore.shared.remove(cred)
+            } catch {
+                if window.isVisible {
+                    _ = await NSAlert(error: error).beginSheetModal(for: window)
+                } else {
+                    NSAlert(error: error).runModal()
                 }
             }
         }
@@ -299,7 +305,7 @@ final class CredentialEditor: NSObject {
 
         saveButton.target = self
         saveButton.action = #selector(save(_:))
-        alert.beginSheetModal(for: parent) { [self] _ in withExtendedLifetime(self) {} }
+        alert.beginSheetModal(for: parent) { [self] _ in passwordField.stringValue = "" }
     }
 
     @objc private func save(_ sender: NSButton) {
