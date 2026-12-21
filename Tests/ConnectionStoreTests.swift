@@ -93,7 +93,7 @@ final class ConnectionStoreTests: XCTestCase {
         try Data("broken".utf8).write(to: file)
         load().addFolder(name: "New")
         let files = try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)
-        let backup = try XCTUnwrap(files.first { $0.pathExtension.hasPrefix("backup-") })
+        let backup = try XCTUnwrap(files.first { $0.pathExtension == "corrupt" })
         XCTAssertEqual(try Data(contentsOf: backup), Data("broken".utf8))
     }
 
@@ -119,7 +119,7 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertEqual(recovered.connections(in: folder.id).map(\.id), [recordID])
     }
 
-    func testExplicitGlobalEditBacksUpFutureVersionAndFinishesMigration() throws {
+    func testExplicitGlobalEditPreservesFutureVersionAndDefersMigration() throws {
         let file = try workspaceFile(workspace)
         let legacy = Data("[\(record)]".utf8)
         try legacy.write(to: file)
@@ -135,9 +135,12 @@ final class ConnectionStoreTests: XCTestCase {
         connection.name = "Updated"
         store.update(connection)
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        let backup = try XCTUnwrap(files.first { $0.pathExtension.hasPrefix("backup-") })
+        let backup = try XCTUnwrap(files.first { $0.pathExtension == "bak" })
         XCTAssertEqual(try Data(contentsOf: backup), future)
-        XCTAssertEqual(load().connections(in: folder.id), [connection])
+        XCTAssertEqual(try Data(contentsOf: global), future)
+        XCTAssertEqual(try Data(contentsOf: file), legacy)
+        XCTAssertEqual(store.connections(in: folder.id), [connection])
+        XCTAssertTrue(load().connections(in: folder.id).isEmpty)
     }
 
     func testUnwritableGlobalKeepsV2RecordsThroughWorkspaceEdits() throws {
@@ -206,13 +209,16 @@ final class ConnectionStoreTests: XCTestCase {
         store.add(added)
         XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: global.path), target.lastPathComponent)
         let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        let backup = try XCTUnwrap(files.first { $0.pathExtension.hasPrefix("backup-") })
+        let backup = try XCTUnwrap(files.first { $0.pathExtension == "corrupt" })
         XCTAssertEqual(try Data(contentsOf: backup), invalid)
-        XCTAssertEqual(load().connections, [added])
+        XCTAssertEqual(try Data(contentsOf: target), invalid)
+        XCTAssertTrue(load().connections.isEmpty)
 
         try fm.removeItem(at: target)
+        let recovered = load()
+        recovered.add(added)
         added.name = "Updated"
-        store.update(added)
+        recovered.update(added)
         XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: global.path), target.lastPathComponent)
         XCTAssertTrue(fm.fileExists(atPath: target.path))
         XCTAssertEqual(load().connections, [added])
@@ -294,10 +300,12 @@ final class ConnectionStoreTests: XCTestCase {
         try fm.setAttributes([.immutable: false], ofItemAtPath: file.path)
         store.flushPending()
         let files = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        let backups = files.filter { $0.pathExtension.hasPrefix("backup-") }
+        let backups = files.filter { $0.pathExtension == "corrupt" }
         XCTAssertEqual(backups.count, 1)
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), original)
-        XCTAssertEqual(load().folders.map(\.name), ["Pending"])
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertEqual(store.folders.map(\.name), ["Pending"])
+        XCTAssertTrue(load().folders.isEmpty)
     }
 
     func testFailedGlobalWriteDoesNotCommitAddedOrRemovedRefs() throws {

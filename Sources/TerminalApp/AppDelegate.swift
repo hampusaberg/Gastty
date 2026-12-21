@@ -49,6 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         DispatchQueue.global(qos: .utility).async { PIVListener.cleanStale() }
         NSApp.setActivationPolicy(.regular)
+        StorageIssue.present = { issue in
+            DispatchQueue.main.async { RecoveryNotice.shared.show(issue) }
+        }
         NSApp.mainMenu = makeMainMenu()
         _ = SettingsStore.shared
         syncAppFocus()
@@ -61,7 +64,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         _ = WorkspaceStore.shared
-        ConnectionStore.onSharedSaveFailure = Self.showSaveFailure
 
         NotificationCenter.default.addObserver(
             self,
@@ -175,20 +177,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         DispatchQueue.main.async { [weak self] in self?.startUpdater() }
-    }
-
-    private nonisolated static func showSaveFailure(path: String, backup: URL?) {
-        DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Gastty couldn’t write your saved connection changes."
-            alert.informativeText = "File: \(TerminalContent.pastePreview(path, limit: .max))"
-            if let backup { alert.informativeText += "\nBackup: \(TerminalContent.pastePreview(backup.path, limit: .max))" }
-            alert.informativeText += "\n\nGastty will retry on the next edit and when you quit. "
-                + "If saving still fails, you’ll lose unsaved changes when you quit."
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
-        }
     }
 
     private var pendingSwitchFrames: [NSRect] = []
