@@ -29,8 +29,11 @@ struct ShortcutLayout {
 
     private static let inputSourceObserver = InputSourceObserver()
 
-    @MainActor static var current: ShortcutLayout? {
+    @MainActor static func observeInputSourceChanges() {
         _ = inputSourceObserver
+    }
+
+    @MainActor static var current: ShortcutLayout? {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
         return ShortcutLayout(source: source, keyboardType: UInt32(LMGetKbdType()))
     }

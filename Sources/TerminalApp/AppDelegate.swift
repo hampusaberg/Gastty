@@ -118,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
+        ShortcutLayout.observeInputSourceChanges()
         QuickTerminalHotKey.shared.start { [weak self] in self?.toggleQuickTerminal(nil) }
         NotificationCenter.default.addObserver(self, selector: #selector(quickTerminalChanged),
                                                name: SettingsStore.quickTerminalChanged, object: nil)
